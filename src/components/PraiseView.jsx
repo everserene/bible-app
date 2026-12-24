@@ -38,9 +38,232 @@ import {
   transcribePraiseOnDevice,
   warmupOnDeviceWhisper,
 } from '../utils/onDevicePraiseAi';
+import {
+  estimateIntroBytes,
+  extractChromaSignature,
+  matchIntroLocally,
+} from '../utils/introFingerprint';
 import SheetMusicSvg from './SheetMusicSvg';
 
-function CustomSheetViewer({ sheet, onDelete, onClose }) {
+const INTRO_LEARN_SECONDS = 6;
+
+function IntroFingerprintRecorder({ introPrint, onSaveIntro, onNotify }) {
+  const [recording, setRecording] = useState(false);
+  const [secLeft, setSecLeft] = useState(INTRO_LEARN_SECONDS);
+  const [processing, setProcessing] = useState(false);
+  const recorderRef = useRef(null);
+  const streamRef = useRef(null);
+  const timerRef = useRef(null);
+  const autoStopRef = useRef(null);
+  const chunksRef = useRef([]);
+  const canceledRef = useRef(false);
+
+  const cleanup = useCallback(() => {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    if (autoStopRef.current) {
+      clearTimeout(autoStopRef.current);
+      autoStopRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => {
+        try {
+          t.stop();
+        } catch {
+          // Ignore stop error
+        }
+      });
+      streamRef.current = null;
+    }
+  }, []);
+
+  useEffect(
+    () => () => {
+      canceledRef.current = true;
+      try {
+        if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+          recorderRef.current.stop();
+        }
+      } catch {
+        // Ignore
+      }
+      cleanup();
+    },
+    [cleanup]
+  );
+
+  const stopCapture = (cancel = false) => {
+    canceledRef.current = cancel;
+    const mr = recorderRef.current;
+    if (mr && mr.state !== 'inactive') {
+      try {
+        mr.stop();
+      } catch {
+        cleanup();
+      }
+    } else {
+      cleanup();
+    }
+    recorderRef.current = null;
+    setRecording(false);
+  };
+
+  const startCapture = async () => {
+    if (!navigator?.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      onNotify?.('현재 브라우저에서 오디오 녹음을 지원하지 않습니다.');
+      return;
+    }
+    canceledRef.current = false;
+    chunksRef.current = [];
+    setSecLeft(INTRO_LEARN_SECONDS);
+
+    let stream = null;
+    try {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+        });
+      } catch {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      }
+    } catch {
+      onNotify?.('마이크 권한을 허용한 뒤 전주 지문을 녹음해 주세요.');
+      return;
+    }
+
+    streamRef.current = stream;
+    const mimes = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
+    const chosen = mimes.find((m) => MediaRecorder.isTypeSupported?.(m)) || '';
+    let mr;
+    try {
+      mr = chosen ? new MediaRecorder(stream, { mimeType: chosen }) : new MediaRecorder(stream);
+    } catch {
+      mr = new MediaRecorder(stream);
+    }
+
+    mr.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
+    };
+    mr.onstop = async () => {
+      const wasCanceled = canceledRef.current;
+      const blob = new Blob(chunksRef.current, { type: mr.mimeType || chosen || 'audio/webm' });
+      cleanup();
+      setRecording(false);
+      if (wasCanceled || blob.size < 1000) return;
+
+      setProcessing(true);
+      try {
+        const prepared = await preparePraiseAudioBuffers(blob);
+        const sig = prepared?.monoPcm ? extractChromaSignature(prepared.monoPcm, 16000) : null;
+        if (!sig || sig.numFrames < 8) {
+          onNotify?.('전주 소리가 너무 작습니다. 스피커나 피아노에 가까이 대고 다시 녹음해 주세요.');
+          return;
+        }
+        await onSaveIntro(sig);
+      } catch {
+        onNotify?.('전주 지문 추출에 실패했습니다. 다시 시도해 주세요.');
+      } finally {
+        setProcessing(false);
+      }
+    };
+
+    recorderRef.current = mr;
+    mr.start(250);
+    setRecording(true);
+
+    const startedAt = Date.now();
+    timerRef.current = setInterval(() => {
+      const elapsed = Math.floor((Date.now() - startedAt) / 1000);
+      setSecLeft(Math.max(0, INTRO_LEARN_SECONDS - elapsed));
+    }, 250);
+    autoStopRef.current = setTimeout(() => {
+      stopCapture(false);
+    }, INTRO_LEARN_SECONDS * 1000);
+  };
+
+  const kb = introPrint ? Math.max(0.5, estimateIntroBytes(introPrint) / 1024).toFixed(1) : null;
+
+  return (
+    <div
+      style={{
+        padding: '9px 11px',
+        borderRadius: 10,
+        backgroundColor: introPrint ? 'var(--accent-soft)' : 'var(--bg-muted)',
+        border: `1px solid ${introPrint ? 'var(--accent)' : 'var(--border)'}`,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        gap: 8,
+        flexWrap: 'wrap',
+        fontSize: 12,
+      }}
+    >
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+        <span style={{ fontWeight: 700, color: introPrint ? 'var(--accent)' : 'var(--text-primary)' }}>
+          {recording
+            ? `🎹 전주 듣는 중... (${secLeft}초 남음)`
+            : processing
+              ? '전주 지문(크로마) 추출 중...'
+              : introPrint
+                ? `🎹 전주 지문 등록됨 (${introPrint.durationSec}초 · 약 ${kb}KB)`
+                : '🎹 오프라인 전주 지문 미등록 (등록 시 전주만으로 즉시 열림)'}
+        </span>
+        <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+          오디오 원본은 저장하지 않고 1~3KB 주파수 지문만 기기에 보관합니다.
+        </span>
+      </div>
+
+      <div style={{ display: 'flex', gap: 6 }}>
+        {recording ? (
+          <>
+            <button
+              type="button"
+              className="btn-primary"
+              style={{ padding: '5px 10px', fontSize: 11.5 }}
+              onClick={() => stopCapture(false)}
+            >
+              지금 저장
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              style={{ padding: '5px 9px', fontSize: 11.5 }}
+              onClick={() => stopCapture(true)}
+            >
+              취소
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              className={introPrint ? 'btn-secondary' : 'btn-primary'}
+              style={{ padding: '5px 10px', fontSize: 11.5 }}
+              disabled={processing}
+              onClick={startCapture}
+            >
+              {introPrint ? '전주 다시 등록 (6초)' : '전주 6초 등록'}
+            </button>
+            {introPrint && (
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ padding: '5px 8px', fontSize: 11.5 }}
+                onClick={() => onSaveIntro(null)}
+              >
+                지문 삭제
+              </button>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function CustomSheetViewer({ sheet, onUpdateIntro, onDelete, onClose, onNotify }) {
   const [zoom, setZoom] = useState(1);
   const [invertDark, setInvertDark] = useState(false);
 
@@ -89,6 +312,14 @@ function CustomSheetViewer({ sheet, onDelete, onClose }) {
           </button>
         </div>
       </div>
+
+      {onUpdateIntro && (
+        <IntroFingerprintRecorder
+          introPrint={sheet.introPrint || null}
+          onSaveIntro={onUpdateIntro}
+          onNotify={onNotify}
+        />
+      )}
 
       {!isPdf && (
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -216,6 +447,7 @@ export default function PraiseView({
   const [upHymnRef, setUpHymnRef] = useState('');
   const [upKeywords, setUpKeywords] = useState('');
   const [upFile, setUpFile] = useState(null);
+  const [upIntroPrint, setUpIntroPrint] = useState(null);
 
   const recognitionRef = useRef(null);
   const wantListeningRef = useRef(false);
@@ -632,13 +864,6 @@ export default function PraiseView({
       onNotify?.('성경 녹음을 먼저 정지한 뒤 찬양 인식을 사용해 주세요.');
       return;
     }
-    if (!geminiConfig?.apiKey && !auddToken && !onDeviceEnabled) {
-      setStatusMsg(
-        '다른 폰·스피커 노래를 직접 인식하려면 아래 "온디바이스 AI 가속"을 켜거나 무료 Gemini AI 키 / AudD 토큰을 연결해 주세요.'
-      );
-      onNotify?.('온디바이스 AI를 켜거나 Gemini AI 키를 연결해 주세요.');
-      return;
-    }
     if (!navigator?.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       setStatusMsg('현재 브라우저에서 오디오 녹음을 지원하지 않습니다. "말로 찾기"나 아래 검색창을 이용해 주세요.');
       return;
@@ -802,6 +1027,37 @@ export default function PraiseView({
         if (prepared?.wavBlob) replaceLastClipBlob(prepared.wavBlob);
         if (prepared?.vocalWavBlob) replaceLastVocalClipBlob(prepared.vocalWavBlob);
 
+        // Engine 0: Instant (<20ms) 100% Offline On-Device Intro & Hymn Chroma Fingerprint Match!
+        if (prepared?.monoPcm) {
+          const introHit = matchIntroLocally(prepared.monoPcm, customSheets, 16000);
+          if (introHit) {
+            const title =
+              introHit.type === 'custom' ? introHit.item.title : introHit.item.titleKo;
+            setActiveSelection({ type: introHit.type, item: introHit.item });
+            setAiIdentified(null);
+            setTranscript(title);
+            const shiftNote =
+              introHit.semitoneShift > 0 ? ` · ${introHit.semitoneShift}반음 이조 감지` : '';
+            setAudioDiag({
+              audioDescription:
+                introHit.matchMethod === 'intro-fingerprint'
+                  ? `내 악보함 등록 전주 지문 일치 (유사도 ${introHit.score}%${shiftNote})`
+                  : `고전 찬송가 멜로디·화음 일치 (유사도 ${introHit.score}%${shiftNote})`,
+              isInstrumental: true,
+              vocalFilterUsed: false,
+              usedModel: 'On-Device Intro Chroma (0MB · 오프라인)',
+              finishReason: 'STOP',
+              peakPct,
+              candidates: [],
+              source: 'on-device-intro',
+            });
+            setStatusMsg(
+              `🎹 온디바이스 전주 즉시 인식 (${introHit.score}%): "${title}" 악보를 열었습니다.`
+            );
+            return;
+          }
+        }
+
         // Engine 1: AudD acoustic audio fingerprinting (works even on pure 4-second instrumental intros!)
         if (auddToken) {
           setStatusMsg('음원 오디오 지문(전주·반주 파형)으로 곡을 찾는 중...');
@@ -848,7 +1104,7 @@ export default function PraiseView({
           const pcmForWhisper = prepared?.vocalPcm || prepared?.monoPcm;
           if (pcmForWhisper && !onDeviceLyrics) {
             try {
-              setStatusMsg('온디바이스 AI(WebGPU Whisper)가 보이스 가사를 추출 중...');
+              setStatusMsg('온디바이스 AI(Whisper)가 보이스 가사를 추출 중...');
               const res = await transcribePraiseOnDevice({
                 pcm16k: pcmForWhisper,
                 signal: ctrl.signal,
@@ -979,7 +1235,23 @@ export default function PraiseView({
           }
           applyAiPraiseResult(info, peakPct);
         } else {
-          setStatusMsg('음원 지문 DB에서 일치하는 곡을 찾지 못했습니다. 스피커에 가까이 대고 다시 시도해 보세요.');
+          setAudioDiag({
+            audioDescription: auddToken
+              ? '오프라인 전주 매칭 및 AudD 음원 지문 DB에서 일치하는 곡을 찾지 못했습니다.'
+              : '오프라인 전주 지문·수록 찬송가(12곡)에서 일치하는 전주를 찾지 못했습니다.',
+            isInstrumental: true,
+            vocalFilterUsed: false,
+            usedModel: auddToken ? 'Intro Chroma + AudD' : 'On-Device Intro Chroma (오프라인)',
+            finishReason: '',
+            peakPct,
+            candidates: [],
+            source: 'on-device-intro',
+          });
+          setStatusMsg(
+            auddToken
+              ? '전주·음원 지문에서 일치하는 곡을 찾지 못했습니다. 스피커에 가까이 대고 다시 시도하거나 내 악보함에 6초 전주를 등록해 보세요.'
+              : '등록된 전주 지문·수록 찬송가(12곡)에서 일치하는 전주를 찾지 못했습니다. 내 악보함에서 6초 전주 지문을 등록하거나 무료 Gemini AI 키·온디바이스 AI를 켜보세요.'
+          );
         }
       } catch (err) {
         if (!ctrl.signal.aborted) {
@@ -1312,6 +1584,7 @@ export default function PraiseView({
       filename: upFile.name,
       mimeType: upFile.type || 'image/png',
       blob: upFile,
+      introPrint: upIntroPrint || null,
       createdAt: Date.now(),
     };
     await onSaveSheet(record);
@@ -1322,8 +1595,32 @@ export default function PraiseView({
     setUpHymnRef('');
     setUpKeywords('');
     setUpFile(null);
-    onNotify(`"${record.title}" 악보를 내 악보함에 등록했습니다.`);
+    setUpIntroPrint(null);
+    onNotify(
+      record.introPrint
+        ? `"${record.title}" 악보와 오프라인 전주 지문을 등록했습니다.`
+        : `"${record.title}" 악보를 내 악보함에 등록했습니다.`
+    );
   };
+
+  const handleUpdateSheetIntro = useCallback(
+    async (sheet, nextIntroPrint) => {
+      if (!sheet) return;
+      const updated = { ...sheet, introPrint: nextIntroPrint || null };
+      await onSaveSheet(updated);
+      setActiveSelection((prev) =>
+        prev?.type === 'custom' && prev.item?.id === sheet.id
+          ? { type: 'custom', item: updated }
+          : prev
+      );
+      onNotify?.(
+        nextIntroPrint
+          ? `"${sheet.title}" 전주 지문을 저장했습니다. 다음부터 전주 4~6초만 들려줘도 바로 열립니다!`
+          : `"${sheet.title}" 전주 지문을 삭제했습니다.`
+      );
+    },
+    [onSaveSheet, onNotify]
+  );
 
   const openUploadPrefilled = (prefillTitle = '', prefillKey = '', prefillRef = '') => {
     setUpTitle(prefillTitle);
@@ -1331,6 +1628,7 @@ export default function PraiseView({
     setUpHymnRef(prefillRef);
     setUpKeywords(prefillTitle);
     setUpFile(null);
+    setUpIntroPrint(null);
     setUploadOpen(true);
   };
 
@@ -2226,8 +2524,10 @@ export default function PraiseView({
         <div style={{ marginBottom: 24 }}>
           <CustomSheetViewer
             sheet={activeSelection.item}
+            onUpdateIntro={(sig) => handleUpdateSheetIntro(activeSelection.item, sig)}
             onDelete={onDeleteSheet}
             onClose={() => setActiveSelection(null)}
+            onNotify={onNotify}
           />
         </div>
       )}
@@ -2248,7 +2548,14 @@ export default function PraiseView({
               >
                 <span className="book-chip-name">{s.title}</span>
                 <span className="book-chip-meta">
-                  {[s.hymnRef, s.key ? `Key ${s.key}` : '', '내 악보'].filter(Boolean).join(' · ')}
+                  {[
+                    s.introPrint ? '🎹 전주등록' : '',
+                    s.hymnRef,
+                    s.key ? `Key ${s.key}` : '',
+                    '내 악보',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
                 </span>
               </button>
             ))}
@@ -2262,7 +2569,7 @@ export default function PraiseView({
           기본 수록 고전 찬송가 악보 ({filteredPublic.length}곡)
         </h3>
         <p style={{ margin: '0 0 12px', fontSize: 12.5, color: 'var(--text-muted)' }}>
-          저작권이 만료된 고전 찬송가 오선지 악보 · 키 이조(±5) · 멜로디 미리듣기 지원
+          저작권이 만료된 고전 찬송가 오선지 악보 · 키 이조(±5) · 멜로디 미리듣기 · 오프라인 전주·화음 인식 지원
         </p>
         <div className="book-grid" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))' }}>
           {filteredPublic.map((h) => (
@@ -2369,6 +2676,22 @@ export default function PraiseView({
               </div>
 
               <div>
+                <div className="setting-group-label">오프라인 전주 지문 함께 등록 (선택 · 약 1~3KB)</div>
+                <IntroFingerprintRecorder
+                  introPrint={upIntroPrint}
+                  onSaveIntro={async (sig) => {
+                    setUpIntroPrint(sig);
+                    onNotify?.(
+                      sig
+                        ? '전주 지문을 추출했습니다. 아래 저장 버튼을 눌러 함께 등록하세요.'
+                        : '전주 지문을 해제했습니다.'
+                    );
+                  }}
+                  onNotify={onNotify}
+                />
+              </div>
+
+              <div>
                 <div className="setting-group-label">악보 파일 선택 (JPG / PNG / WebP / PDF)</div>
                 <input
                   ref={fileInputRef}
@@ -2390,7 +2713,7 @@ export default function PraiseView({
               </div>
 
               <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.5 }}>
-                등록한 악보는 외부 서버로 전송되지 않고 현재 기기 브라우저(IndexedDB)에만 개인 보관됩니다.
+                등록한 악보와 전주 지문은 외부 서버로 전송되지 않고 현재 기기 브라우저(IndexedDB)에만 보관됩니다.
               </div>
 
               <button type="submit" className="btn-primary" style={{ width: '100%', padding: '11px' }}>

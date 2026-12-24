@@ -3,7 +3,7 @@
    version path, verifies target version availability before navigating, and switches cleanly
    while preserving all shared localStorage & IndexedDB user data across the same origin. */
 
-export const CURRENT_LATEST_VERSION = 'v29';
+export const CURRENT_LATEST_VERSION = 'v30';
 
 export const FALLBACK_VERSIONS = [
   {
@@ -12,8 +12,17 @@ export const FALLBACK_VERSIONS = [
     versionTag: CURRENT_LATEST_VERSION,
     commit: 'HEAD',
     date: '',
-    summary: '갤럭시 Adreno WebGPU 파이프라인 오류 자동 감지 및 고속 SIMD WASM 자동 전환 + 오류 줄바꿈 수정',
+    summary: '오프라인 온디바이스 전주 인식(내 악보 6초 전주 지문 등록 + 찬송가 12곡 크로마 매칭) + 안드로이드 Whisper q8 안정화',
     path: './',
+  },
+  {
+    id: 'v29',
+    label: 'v29',
+    versionTag: 'v29',
+    commit: 'f9f9934',
+    date: '',
+    summary: '갤럭시 Adreno WebGPU 파이프라인 오류 자동 감지 및 고속 SIMD WASM 자동 전환 + 오류 줄바꿈 수정',
+    path: './versions/v29/',
   },
   {
     id: 'v28',

@@ -1,7 +1,13 @@
 {
-  "latestVersion": "v29",
-  "latestSummary": "갤럭시 Adreno WebGPU 파이프라인 오류 자동 감지 및 고속 SIMD WASM 자동 전환 + 오류 줄바꿈 수정",
+  "latestVersion": "v30",
+  "latestSummary": "오프라인 온디바이스 전주 인식(내 악보 6초 전주 지문 등록 + 찬송가 12곡 크로마 매칭) + 안드로이드 Whisper q8 안정화",
   "archived": [
+    {
+      "id": "v29",
+      "commit": "f9f9934",
+      "label": "v29",
+      "summary": "갤럭시 Adreno WebGPU 파이프라인 오류 자동 감지 및 고속 SIMD WASM 자동 전환 + 오류 줄바꿈 수정"
+    },
     {
       "id": "v28",
       "commit": "8a76b13",

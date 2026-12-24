@@ -1,5 +1,8 @@
-/* Dedicated Web Worker for On-Device Whisper (WebGPU with runtime self-test + SIMD WASM fallback).
-   Loaded lazily ONLY when the user turns On-Device AI ON — zero bundle cost otherwise. */
+/* Dedicated Web Worker for On-Device Whisper:
+   - Uses stable 8-bit quantized SIMD WASM (`dtype: 'q8'`) directly on Android mobile (avoids known
+     Qualcomm Adreno WebGPU `OrtRun` compute-pipeline crashes in Chrome Web Workers!)
+   - Uses WebGPU (with 0.1s self-test + automatic WASM fallback) on Desktop browsers.
+   - Loaded lazily ONLY when the user turns On-Device AI ON — zero bundle cost otherwise. */
 
 import { env, pipeline } from '@huggingface/transformers';
 
@@ -37,21 +40,29 @@ function cleanWhisperTranscript(raw) {
 }
 
 function formatFriendlyError(err) {
-  const raw = String(err?.message || err || '').trim();
-  if (/webgpu|wgpu|compute pipeline|instance reference|ortrun/i.test(raw)) {
-    return '모바일 WebGPU 드라이버 호환성 오류로 CPU(WASM) 모드 전환 중 문제가 발생했습니다. 잠시 후 다시 시도해 주세요.';
-  }
+  const raw = String(err?.message || err || '')
+    .replace(/\/mnt\/[^\s]+/g, '[onnx]')
+    .trim();
   if (/fetch|network|failed to fetch/i.test(raw)) {
     return '온디바이스 모델 파일 다운로드 중 네트워크 연결이 끊겼습니다. 와이파이 연결 후 다시 시도해 주세요.';
   }
   if (/out of memory|oom|allocation/i.test(raw)) {
     return '기기 메모리가 부족합니다. 다른 앱을 닫거나 온디바이스 AI를 끄고 사용해 주세요.';
   }
-  return raw.length > 140 ? `${raw.slice(0, 140)}…` : raw || '온디바이스 모델 초기화 실패';
+  return raw.length > 160 ? `${raw.slice(0, 160)}…` : raw || '온디바이스 모델 초기화 실패';
 }
 
-async function detectWebGpuSupport() {
-  if (webgpuDisabled) return false;
+function isAndroidMobile() {
+  try {
+    return typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent || '');
+  } catch {
+    return false;
+  }
+}
+
+async function detectDesktopWebGpuSupport() {
+  // Skip WebGPU on Android mobile (Adreno WebGPU inside Chrome Web Workers crashes during OrtRun!)
+  if (webgpuDisabled || isAndroidMobile()) return false;
   try {
     if (typeof navigator === 'undefined' || !navigator.gpu) return false;
     const adapter = await navigator.gpu.requestAdapter();
@@ -63,12 +74,10 @@ async function detectWebGpuSupport() {
 
 async function createWasmPipeline(progress_callback) {
   activeDevice = 'wasm';
+  // Standard q8 quantized ONNX works universally on Snapdragon SIMD WASM with zero MatMulNBits/q4 crashes!
   return pipeline('automatic-speech-recognition', MODEL_ID, {
     device: 'wasm',
-    dtype: {
-      encoder_model: 'q8',
-      decoder_model_merged: 'q4',
-    },
+    dtype: 'q8',
     progress_callback,
   });
 }
@@ -77,7 +86,7 @@ async function getTranscriber(reportProgress, reportStage) {
   if (transcriberPromise) return transcriberPromise;
 
   transcriberPromise = (async () => {
-    const hasWebGpu = await detectWebGpuSupport();
+    const useWebGpu = await detectDesktopWebGpuSupport();
 
     const progress_callback = (info) => {
       if (!info) return;
@@ -88,16 +97,15 @@ async function getTranscriber(reportProgress, reportStage) {
       });
     };
 
-    if (hasWebGpu) {
+    if (useWebGpu) {
       let gpuPipe = null;
       try {
         activeDevice = 'webgpu';
-        // Use fp32 encoder (more stable than fp16 on mobile Adreno GPUs) and verify with a 0.1s compute self-test
         gpuPipe = await pipeline('automatic-speech-recognition', MODEL_ID, {
           device: 'webgpu',
           dtype: {
             encoder_model: 'fp32',
-            decoder_model_merged: 'q4',
+            decoder_model_merged: 'q8',
           },
           progress_callback,
         });
@@ -108,17 +116,17 @@ async function getTranscriber(reportProgress, reportStage) {
         });
         return gpuPipe;
       } catch {
-        // Mobile WebGPU driver (e.g. Adreno compute pipeline / lost external instance) failed -> fall back cleanly!
         webgpuDisabled = true;
         try {
           await gpuPipe?.dispose?.();
         } catch {
           // Ignore dispose error
         }
-        reportStage?.('모바일 WebGPU 드라이버 제한 감지 · 고속 CPU(SIMD WASM) 엔진으로 자동 전환 중...');
+        reportStage?.('WebGPU 호환성 제한 감지 · 고속 SIMD WASM 엔진으로 전환 중...');
       }
     }
 
+    reportStage?.('온디바이스 고속 SIMD WASM 보이스 엔진 준비 중...');
     return createWasmPipeline(progress_callback);
   })().catch((err) => {
     transcriberPromise = null;
@@ -181,12 +189,11 @@ self.addEventListener('message', async (ev) => {
       try {
         out = await runOnce();
       } catch (firstErr) {
-        // If WebGPU failed mid-inference (e.g. Adreno compute pipeline lost), transparently retry on SIMD WASM!
         if (activeDevice === 'webgpu' && !webgpuDisabled) {
           webgpuDisabled = true;
           transcriberPromise = null;
           activeDevice = '';
-          postStage('WebGPU 실행 오류 감지 · 고속 CPU(SIMD WASM)로 자동 재시도 중...');
+          postStage('WebGPU 실행 오류 · 고속 SIMD WASM으로 자동 재시도 중...');
           out = await runOnce();
         } else {
           throw firstErr;
