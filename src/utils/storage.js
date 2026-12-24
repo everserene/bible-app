@@ -34,6 +34,9 @@ export const DEFAULT_SETTINGS = {
   parallelMode: false,
   englishOverlay: 'none', // 'none' | 'WEB' | 'KJV'
   activeSourceId: '', // custom translation ID or 'api'
+  recordAutoScroll: true, // auto-scroll scripture while recording aloud
+  recordAutoScrollSpeed: 1.0, // 0.5x ~ 2.5x
+  recordAutoScrollVoiceSync: true, // scroll smoothly when voice is detected, pause on silence
 };
 
 export const DEFAULT_POSITION = {

@@ -1443,13 +1443,115 @@ select:focus-visible {
   top: 60px;
   z-index: 24;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  flex-direction: column;
+  gap: 8px;
   padding: 9px 18px;
   background-color: var(--bg-surface);
   border-bottom: 1px solid var(--border-strong);
   box-shadow: var(--shadow-sm);
+}
+
+.recording-bar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.recording-autoscroll-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 7px;
+  border-top: 1px dashed var(--border);
+}
+
+.rec-scroll-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  transition: all 0.15s ease;
+}
+
+.rec-scroll-pill:hover {
+  background-color: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.rec-scroll-pill.active {
+  background-color: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.rec-scroll-pill.voice-on {
+  background-color: var(--sage-soft);
+  border-color: var(--sage);
+  color: var(--sage);
+}
+
+.rec-voice-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background-color: var(--text-muted);
+  opacity: 0.45;
+  transition: all 0.14s ease;
+}
+
+.rec-voice-dot.speaking {
+  background-color: var(--sage);
+  opacity: 1;
+  box-shadow: 0 0 0 3px rgba(79, 107, 84, 0.25);
+}
+
+.rec-speed-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background-color: var(--bg-subtle);
+}
+
+.rec-speed-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-primary);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border);
+}
+
+.rec-speed-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.rec-speed-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.rec-speed-val {
+  min-width: 34px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
 }
 
 .rec-dot {

@@ -178,6 +178,87 @@ export default function SettingsPopover({
         </div>
       </div>
 
+      {/* Recording Auto-Scroll */}
+      <div style={{ paddingTop: 12, borderTop: '1px solid var(--border)' }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            marginBottom: settings.recordAutoScroll ? 10 : 0,
+          }}
+        >
+          <div>
+            <div style={{ fontSize: 13.5, fontWeight: 600 }}>녹음 시 자동 스크롤</div>
+            <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+              성경 낭독 녹음에 맞춰 화면 자동 이동
+            </div>
+          </div>
+          <button
+            id="settings-rec-autoscroll-toggle"
+            type="button"
+            className={settings.recordAutoScroll ? 'btn-primary' : 'btn-secondary'}
+            style={{ padding: '5px 12px', fontSize: 12.5, flexShrink: 0 }}
+            onClick={() => update({ recordAutoScroll: !settings.recordAutoScroll })}
+          >
+            {settings.recordAutoScroll ? '켜짐' : '꺼짐'}
+          </button>
+        </div>
+
+        {settings.recordAutoScroll && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div className="segmented-tabs" style={{ width: '100%' }}>
+              <button
+                id="settings-rec-mode-voice"
+                type="button"
+                className={`segmented-tab ${settings.recordAutoScrollVoiceSync !== false ? 'active' : ''}`}
+                style={{ flex: 1, fontSize: 12, padding: '6px 6px' }}
+                onClick={() => update({ recordAutoScrollVoiceSync: true })}
+              >
+                음성 맞춤 (읽을 때 이동)
+              </button>
+              <button
+                id="settings-rec-mode-steady"
+                type="button"
+                className={`segmented-tab ${settings.recordAutoScrollVoiceSync === false ? 'active' : ''}`}
+                style={{ flex: 1, fontSize: 12, padding: '6px 6px' }}
+                onClick={() => update({ recordAutoScrollVoiceSync: false })}
+              >
+                일정 속도
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ fontSize: 12, color: 'var(--text-secondary)', whiteSpace: 'nowrap' }}>
+                속도
+              </span>
+              <input
+                id="settings-rec-speed-slider"
+                type="range"
+                min={0.5}
+                max={2.5}
+                step={0.25}
+                value={settings.recordAutoScrollSpeed || 1}
+                onChange={(e) => update({ recordAutoScrollSpeed: Number(e.target.value) })}
+                style={{ flex: 1 }}
+              />
+              <strong
+                style={{
+                  fontSize: 12.5,
+                  color: 'var(--accent)',
+                  minWidth: 38,
+                  textAlign: 'right',
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                {(settings.recordAutoScrollSpeed || 1).toFixed(2).replace(/\.00$/, '.0')}x
+              </strong>
+            </div>
+          </div>
+        )}
+      </div>
+
       {/* Parallel Mode (only active when user imported another translation) */}
       {hasMultipleTranslations && (
         <div

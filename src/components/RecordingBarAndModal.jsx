@@ -1,11 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowDownToLine,
   Check,
   Download,
   FolderOpen,
   HardDrive,
+  Mic,
+  Minus,
   Pause,
   Play,
+  Plus,
   Share2,
   Square,
   Trash2,
@@ -26,7 +30,7 @@ import {
 
 /**
  * Slim sticky bar shown under the top bar while recording so the user can read the chapter aloud
- * without blocking the Bible text.
+ * without blocking the Bible text. Includes live auto-scroll toggle, speed control, and voice-sync mode.
  */
 export function ActiveRecordingBar({
   bookId,
@@ -34,75 +38,153 @@ export function ActiveRecordingBar({
   status, // 'recording' | 'paused'
   elapsedSec,
   level,
+  autoScrollEnabled,
+  autoScrollSpeed,
+  autoScrollVoiceSync,
+  isVoiceActive,
+  onToggleAutoScroll,
+  onChangeAutoScrollSpeed,
+  onToggleAutoScrollVoiceSync,
   onTogglePause,
   onStop,
   onCancel,
 }) {
   const isPaused = status === 'paused';
+  const speed = autoScrollSpeed || 1;
+  const speedLabel = `${speed.toFixed(2).replace(/\.00$/, '.0')}x`;
 
   return (
     <div className="recording-sticky-bar" role="region" aria-label="성경 낭독 녹음 진행 중">
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-        <span className={`rec-dot ${isPaused ? 'paused' : ''}`} aria-hidden="true" />
-        <div style={{ minWidth: 0 }}>
-          <div style={{ fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {formatChapterLabel(bookId, chapter)} {isPaused ? '일시정지' : '녹음 중'}
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 2 }}>
-            <span
-              style={{
-                fontSize: 12,
-                fontVariantNumeric: 'tabular-nums',
-                color: 'var(--text-secondary)',
-                fontWeight: 600,
-              }}
-            >
-              {formatDuration(elapsedSec)}
-            </span>
-            <span className="rec-meter-track" aria-hidden="true">
+      <div className="recording-bar-row">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+          <span className={`rec-dot ${isPaused ? 'paused' : ''}`} aria-hidden="true" />
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {formatChapterLabel(bookId, chapter)} {isPaused ? '일시정지' : '녹음 중'}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 2 }}>
               <span
-                className="rec-meter-fill"
-                style={{ width: `${Math.min(100, Math.max(8, Math.round(level * 100)))}%` }}
-              />
-            </span>
+                style={{
+                  fontSize: 12,
+                  fontVariantNumeric: 'tabular-nums',
+                  color: 'var(--text-secondary)',
+                  fontWeight: 600,
+                }}
+              >
+                {formatDuration(elapsedSec)}
+              </span>
+              <span className="rec-meter-track" aria-hidden="true">
+                <span
+                  className="rec-meter-fill"
+                  style={{ width: `${Math.min(100, Math.max(8, Math.round(level * 100)))}%` }}
+                />
+              </span>
+            </div>
           </div>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+          <button
+            id="rec-pause-resume-btn"
+            type="button"
+            className="btn-secondary"
+            style={{ padding: '6px 10px', fontSize: 12.5 }}
+            onClick={onTogglePause}
+            aria-label={isPaused ? '녹음 재개' : '일시정지'}
+          >
+            {isPaused ? <Play size={14} /> : <Pause size={14} />}
+            <span>{isPaused ? '재개' : '일시정지'}</span>
+          </button>
+
+          <button
+            id="rec-stop-btn"
+            type="button"
+            className="btn-primary"
+            style={{ padding: '6px 11px', fontSize: 12.5, backgroundColor: 'var(--danger)' }}
+            onClick={onStop}
+          >
+            <Square size={13} fill="currentColor" />
+            <span>정지·저장</span>
+          </button>
+
+          <button
+            type="button"
+            className="icon-btn"
+            style={{ width: 30, height: 30 }}
+            aria-label="녹음 취소"
+            title="녹음 취소"
+            onClick={onCancel}
+          >
+            <X size={16} />
+          </button>
         </div>
       </div>
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+      {/* Live Auto-Scroll Control Row */}
+      <div className="recording-autoscroll-row">
         <button
-          id="rec-pause-resume-btn"
+          id="rec-autoscroll-toggle"
           type="button"
-          className="btn-secondary"
-          style={{ padding: '6px 10px', fontSize: 12.5 }}
-          onClick={onTogglePause}
-          aria-label={isPaused ? '녹음 재개' : '일시정지'}
+          className={`rec-scroll-pill ${autoScrollEnabled ? 'active' : ''}`}
+          onClick={onToggleAutoScroll}
+          aria-pressed={autoScrollEnabled}
         >
-          {isPaused ? <Play size={14} /> : <Pause size={14} />}
-          <span>{isPaused ? '재개' : '일시정지'}</span>
+          <ArrowDownToLine size={13} />
+          <span>자동 스크롤 {autoScrollEnabled ? 'ON' : 'OFF'}</span>
         </button>
 
-        <button
-          id="rec-stop-btn"
-          type="button"
-          className="btn-primary"
-          style={{ padding: '6px 11px', fontSize: 12.5, backgroundColor: 'var(--danger)' }}
-          onClick={onStop}
-        >
-          <Square size={13} fill="currentColor" />
-          <span>정지·저장</span>
-        </button>
+        {autoScrollEnabled && (
+          <>
+            <button
+              id="rec-voice-sync-toggle"
+              type="button"
+              className={`rec-scroll-pill ${autoScrollVoiceSync ? 'voice-on' : ''}`}
+              onClick={onToggleAutoScrollVoiceSync}
+              title={
+                autoScrollVoiceSync
+                  ? '목소리가 들릴 때만 스크롤합니다. 누르면 일정 속도로 전환'
+                  : '말하는 여부와 관계없이 일정 속도로 스크롤합니다. 누르면 음성 맞춤 전환'
+              }
+            >
+              <Mic size={12} />
+              <span>{autoScrollVoiceSync ? '음성 맞춤' : '일정 속도'}</span>
+              {autoScrollVoiceSync && !isPaused && (
+                <span
+                  className={`rec-voice-dot ${isVoiceActive ? 'speaking' : ''}`}
+                  aria-hidden="true"
+                />
+              )}
+            </button>
 
-        <button
-          type="button"
-          className="icon-btn"
-          style={{ width: 30, height: 30 }}
-          aria-label="녹음 취소"
-          title="녹음 취소"
-          onClick={onCancel}
-        >
-          <X size={16} />
-        </button>
+            <div className="rec-speed-group" aria-label="자동 스크롤 속도 조절">
+              <button
+                id="rec-scroll-slower"
+                type="button"
+                className="rec-speed-btn"
+                aria-label="스크롤 느리게"
+                disabled={speed <= 0.5}
+                onClick={() =>
+                  onChangeAutoScrollSpeed(Math.max(0.5, Math.round((speed - 0.25) * 100) / 100))
+                }
+              >
+                <Minus size={12} />
+              </button>
+              <span className="rec-speed-val">{speedLabel}</span>
+              <button
+                id="rec-scroll-faster"
+                type="button"
+                className="rec-speed-btn"
+                aria-label="스크롤 빠르게"
+                disabled={speed >= 2.5}
+                onClick={() =>
+                  onChangeAutoScrollSpeed(Math.min(2.5, Math.round((speed + 0.25) * 100) / 100))
+                }
+              >
+                <Plus size={12} />
+              </button>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

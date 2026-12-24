@@ -101,6 +101,7 @@ export default function App() {
   const [recChapterInfo, setRecChapterInfo] = useState({ bookId: 0, chapter: 1 });
   const [recElapsedSec, setRecElapsedSec] = useState(0);
   const [recLevel, setRecLevel] = useState(0);
+  const [recVoiceActive, setRecVoiceActive] = useState(false);
   const [recordingDraft, setRecordingDraft] = useState(null);
   const [preferredDirHandle, setPreferredDirHandle] = useState(null);
 
@@ -113,6 +114,7 @@ export default function App() {
   const recTimerRef = useRef(null);
   const audioCtxRef = useRef(null);
   const meterRafRef = useRef(null);
+  const recLevelRef = useRef(0);
 
   // Resume last reading position on startup
   const initialSavedPos = useMemo(() => loadLastPosition(), []);
@@ -209,7 +211,9 @@ export default function App() {
       mediaStreamRef.current = null;
     }
     mediaRecorderRef.current = null;
+    recLevelRef.current = 0;
     setRecLevel(0);
+    setRecVoiceActive(false);
   }, []);
 
   useEffect(() => () => cleanupRecordingHardware(), [cleanupRecordingHardware]);
@@ -302,7 +306,9 @@ export default function App() {
               const v = Math.abs(dataArr[i] - 128) / 128;
               if (v > peak) peak = v;
             }
-            setRecLevel(mediaRecorderRef.current?.state === 'recording' ? Math.min(1, peak * 2.4) : 0);
+            const lv = mediaRecorderRef.current?.state === 'recording' ? Math.min(1, peak * 2.4) : 0;
+            recLevelRef.current = lv;
+            setRecLevel(lv);
             meterRafRef.current = requestAnimationFrame(tick);
           };
           meterRafRef.current = requestAnimationFrame(tick);
@@ -354,6 +360,97 @@ export default function App() {
       setRecState('idle');
     }
   }, [cleanupRecordingHardware]);
+
+  // Auto-scroll engine synced to live recording (supports voice-activity pacing & steady teleprompter)
+  useEffect(() => {
+    if (recState !== 'recording' || activeTab !== 'read' || !settings.recordAutoScroll) {
+      return undefined;
+    }
+
+    const speedMult = Number(settings.recordAutoScrollSpeed) || 1.0;
+    const voiceSync = settings.recordAutoScrollVoiceSync !== false;
+    const fontScale = (Number(settings.fontSize) || 18) / 18;
+    const lineScale = (Number(settings.lineHeight) || 1.9) / 1.9;
+    const basePxPerSec = 28 * speedMult * fontScale * lineScale;
+
+    let rafId = 0;
+    let lastTs = 0;
+    let carryPx = 0;
+    let lastVoiceTs = performance.now();
+    let userPauseUntil = 0;
+    let voiceFlag = false;
+
+    const pauseForManualScroll = () => {
+      userPauseUntil = performance.now() + 1500;
+    };
+
+    window.addEventListener('wheel', pauseForManualScroll, { passive: true });
+    window.addEventListener('touchstart', pauseForManualScroll, { passive: true });
+
+    const step = (now) => {
+      if (!lastTs) lastTs = now;
+      const dtSec = Math.min(0.1, Math.max(0, (now - lastTs) / 1000));
+      lastTs = now;
+
+      const hasAudioAnalyser = Boolean(audioCtxRef.current);
+      if (recLevelRef.current >= 0.055) {
+        lastVoiceTs = now;
+      }
+
+      let paceFactor = 1;
+      if (voiceSync && hasAudioAnalyser) {
+        const silenceMs = now - lastVoiceTs;
+        if (silenceMs <= 1100) {
+          paceFactor = 1;
+        } else if (silenceMs < 1650) {
+          paceFactor = 1 - (silenceMs - 1100) / 550;
+        } else {
+          paceFactor = 0;
+        }
+        const speakingNow = silenceMs <= 1150;
+        if (speakingNow !== voiceFlag) {
+          voiceFlag = speakingNow;
+          setRecVoiceActive(speakingNow);
+        }
+      } else if (!voiceFlag) {
+        voiceFlag = true;
+        setRecVoiceActive(true);
+      }
+
+      if (now >= userPauseUntil && paceFactor > 0) {
+        const maxScroll = Math.max(
+          0,
+          document.documentElement.scrollHeight - window.innerHeight
+        );
+        if (window.scrollY < maxScroll - 1) {
+          carryPx += basePxPerSec * paceFactor * dtSec;
+          const wholePx = Math.floor(carryPx);
+          if (wholePx >= 1) {
+            carryPx -= wholePx;
+            window.scrollBy({ top: wholePx, left: 0, behavior: 'auto' });
+          }
+        }
+      }
+
+      rafId = requestAnimationFrame(step);
+    };
+
+    rafId = requestAnimationFrame(step);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('wheel', pauseForManualScroll);
+      window.removeEventListener('touchstart', pauseForManualScroll);
+    };
+  }, [
+    recState,
+    activeTab,
+    settings.recordAutoScroll,
+    settings.recordAutoScrollSpeed,
+    settings.recordAutoScrollVoiceSync,
+    settings.fontSize,
+    settings.lineHeight,
+  ]);
 
   const handleSelectPreferredFolder = useCallback(async () => {
     if (typeof window.showDirectoryPicker !== 'function') return;
@@ -968,6 +1065,28 @@ export default function App() {
             status={recState}
             elapsedSec={recElapsedSec}
             level={recLevel}
+            autoScrollEnabled={Boolean(settings.recordAutoScroll)}
+            autoScrollSpeed={settings.recordAutoScrollSpeed || 1}
+            autoScrollVoiceSync={settings.recordAutoScrollVoiceSync !== false}
+            isVoiceActive={recState === 'recording' && recVoiceActive}
+            onToggleAutoScroll={() =>
+              setSettings((prev) => ({
+                ...prev,
+                recordAutoScroll: !prev.recordAutoScroll,
+              }))
+            }
+            onChangeAutoScrollSpeed={(nextSpeed) =>
+              setSettings((prev) => ({
+                ...prev,
+                recordAutoScrollSpeed: nextSpeed,
+              }))
+            }
+            onToggleAutoScrollVoiceSync={() =>
+              setSettings((prev) => ({
+                ...prev,
+                recordAutoScrollVoiceSync: prev.recordAutoScrollVoiceSync === false,
+              }))
+            }
             onTogglePause={handleTogglePauseRecording}
             onStop={handleStopRecording}
             onCancel={handleCancelRecording}
