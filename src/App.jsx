@@ -62,7 +62,7 @@ import {
 import { fetchChapterFromApi } from './utils/bibleApi';
 import { fetchEnglishChapterMap } from './utils/studyApi';
 import { pickSupportedAudioMime } from './utils/audioRecording';
-import { matchSpokenVersePosition } from './utils/readingTracker';
+import { ChapterReadingTracker, snapCompletedWordEnd } from './utils/readingTracker';
 import ReaderView from './components/ReaderView';
 import BookPickerModal from './components/BookPickerModal';
 import SettingsPopover from './components/SettingsPopover';
@@ -134,8 +134,12 @@ export default function App() {
   const [recChapterInfo, setRecChapterInfo] = useState({ bookId: 0, chapter: 1 });
   const [recElapsedSec, setRecElapsedSec] = useState(0);
   const [recLevel, setRecLevel] = useState(0);
-  const [trackedVerse, setTrackedVerse] = useState(0);
-  const [trackedCharIdx, setTrackedCharIdx] = useState(0);
+  const [readingSync, setReadingSync] = useState({
+    anchorVerse: 0,
+    confirmedVerse: 0,
+    confirmedCharEnd: 0,
+    confidence: 0,
+  });
   const [trackerStatus, setTrackerStatus] = useState('idle'); // 'idle' | 'speaking'
   const [recordingDraft, setRecordingDraft] = useState(null);
   const [preferredDirHandle, setPreferredDirHandle] = useState(null);
@@ -155,13 +159,20 @@ export default function App() {
   const meterRafRef = useRef(null);
   const recLevelRef = useRef(0);
   const trackedVerseRef = useRef(0);
-  const recCursorRef = useRef({ verse: 1, charFloat: 0, pauseRemainSec: 0 });
+  const recCursorRef = useRef({
+    chapterKey: '',
+    anchorVerse: 1,
+    verse: 1,
+    charFloat: 0,
+    pauseRemainSec: 0,
+    hasSpoken: false,
+  });
   const currentVersesRef = useRef([]);
   const userTouchingScrollRef = useRef(false);
   const followRecRef = useRef(null);
   const followActiveRef = useRef(false);
   const followRestartTimerRef = useRef(null);
-  const followFinalBufRef = useRef('');
+  const followTrackerRef = useRef(null);
 
   // Resume active profile's last reading position on startup
   const initialSavedPos = useMemo(() => loadLastPosition(activeProfileId), [activeProfileId]);
@@ -259,10 +270,16 @@ export default function App() {
     mediaRecorderRef.current = null;
     recLevelRef.current = 0;
     trackedVerseRef.current = 0;
-    recCursorRef.current = { verse: 1, charFloat: 0, pauseRemainSec: 0 };
+    recCursorRef.current = {
+      chapterKey: '',
+      anchorVerse: 1,
+      verse: 1,
+      charFloat: 0,
+      pauseRemainSec: 0,
+      hasSpoken: false,
+    };
     setRecLevel(0);
-    setTrackedVerse(0);
-    setTrackedCharIdx(0);
+    setReadingSync({ anchorVerse: 0, confirmedVerse: 0, confirmedCharEnd: 0, confidence: 0 });
     setTrackerStatus('idle');
   }, []);
 
@@ -283,13 +300,12 @@ export default function App() {
       }
       followRecRef.current = null;
     }
-    followFinalBufRef.current = '';
+    followTrackerRef.current = null;
     setFollowReading(false);
     setFollowHeardText('');
     if (recState === 'idle') {
       trackedVerseRef.current = 0;
-      setTrackedVerse(0);
-      setTrackedCharIdx(0);
+      setReadingSync({ anchorVerse: 0, confirmedVerse: 0, confirmedCharEnd: 0, confidence: 0 });
     }
   }, [recState]);
 
@@ -316,13 +332,13 @@ export default function App() {
     }
   }, [activeTab, stopFollowReading]);
 
-  // Reset follow-reading cursor cleanly when switching chapters
+  // Reset follow-reading tracker cleanly when switching chapters
   useEffect(() => {
     if (followActiveRef.current) {
-      followFinalBufRef.current = '';
+      const tracker = new ChapterReadingTracker(currentVersesRef.current || [], 1);
+      followTrackerRef.current = tracker;
       trackedVerseRef.current = 1;
-      setTrackedVerse(1);
-      setTrackedCharIdx(0);
+      setReadingSync(tracker.getSnapshot());
       setFollowHeardText('');
     }
   }, [bookId, chapter]);
@@ -355,7 +371,7 @@ export default function App() {
       return;
     }
 
-    // Start from the first verse currently visible on screen
+    // Start from the first verse currently visible on screen (0 words bolded until speech confirms!)
     const versesList = currentVersesRef.current || [];
     let startV = 1;
     for (let v = 1; v <= versesList.length; v += 1) {
@@ -366,11 +382,11 @@ export default function App() {
       }
     }
 
+    const tracker = new ChapterReadingTracker(versesList, startV);
+    followTrackerRef.current = tracker;
     followActiveRef.current = true;
-    followFinalBufRef.current = '';
     trackedVerseRef.current = startV;
-    setTrackedVerse(startV);
-    setTrackedCharIdx(0);
+    setReadingSync(tracker.getSnapshot());
     setFollowReading(true);
     setFollowHeardText('');
 
@@ -383,39 +399,46 @@ export default function App() {
         rec.interimResults = true;
         rec.maxAlternatives = 1;
 
+        let lastConsumedFinalIdx = -1;
+
         rec.onresult = (ev) => {
           if (!followActiveRef.current) return;
-          let interim = '';
-          let addedFinal = '';
-          for (let i = ev.resultIndex; i < ev.results.length; i += 1) {
+          const activeTracker = followTrackerRef.current;
+          if (!activeTracker) return;
+
+          let newFinalText = '';
+          let interimText = '';
+          for (let i = Math.max(0, ev.resultIndex); i < ev.results.length; i += 1) {
             const txt = ev.results[i]?.[0]?.transcript || '';
             if (ev.results[i].isFinal) {
-              addedFinal += ` ${txt}`;
+              if (i > lastConsumedFinalIdx) {
+                lastConsumedFinalIdx = i;
+                newFinalText += ` ${txt}`;
+              }
             } else {
-              interim += ` ${txt}`;
+              interimText += ` ${txt}`;
             }
           }
-          if (addedFinal.trim()) {
-            followFinalBufRef.current = `${followFinalBufRef.current} ${addedFinal}`
-              .trim()
-              .slice(-90);
-          }
-          const combined = `${followFinalBufRef.current} ${interim}`.trim();
-          if (!combined) return;
 
-          setFollowHeardText(combined.slice(-30));
-          const hit = matchSpokenVersePosition(
-            combined,
-            currentVersesRef.current || [],
-            trackedVerseRef.current || 1
-          );
-          if (hit) {
-            const verseChanged = hit.verse !== trackedVerseRef.current;
-            trackedVerseRef.current = hit.verse;
-            setTrackedVerse(hit.verse);
-            setTrackedCharIdx(hit.charEnd);
-            if (!userTouchingScrollRef.current && (verseChanged || hit.progressInVerse > 0.45)) {
-              smoothScrollVerseIntoSweetSpot(hit.verse, hit.progressInVerse, 'smooth');
+          const preview = (interimText.trim() || newFinalText.trim()).slice(-30);
+          if (preview) setFollowHeardText(preview);
+
+          const res = activeTracker.processSpeechUpdate({
+            newFinalText: newFinalText.trim(),
+            interimText: interimText.trim(),
+          });
+
+          if (res.changed && res.confirmedVerse > 0) {
+            const verseChanged = res.confirmedVerse !== trackedVerseRef.current;
+            trackedVerseRef.current = res.confirmedVerse;
+            setReadingSync({
+              anchorVerse: res.anchorVerse,
+              confirmedVerse: res.confirmedVerse,
+              confirmedCharEnd: res.confirmedCharEnd,
+              confidence: res.confidence,
+            });
+            if (!userTouchingScrollRef.current && (verseChanged || res.progressInVerse > 0.45)) {
+              smoothScrollVerseIntoSweetSpot(res.confirmedVerse, res.progressInVerse, 'smooth');
             }
           }
         };
@@ -430,6 +453,8 @@ export default function App() {
 
         rec.onend = () => {
           if (!followActiveRef.current) return;
+          // Preserve exact last confirmed reading position across temporary STT restarts
+          followTrackerRef.current?.onRecognitionRestart();
           if (followRestartTimerRef.current) clearTimeout(followRestartTimerRef.current);
           followRestartTimerRef.current = setTimeout(() => {
             if (followActiveRef.current) launchFollowSession();
@@ -448,23 +473,33 @@ export default function App() {
     }
 
     launchFollowSession();
-    showToast('실시간 따라읽기 시작! 소리 내어 읽으면 해당 단어가 바로 굵게 따라갑니다.');
+    showToast('실시간 따라읽기 시작! 소리 내어 읽으신 부분만 순서대로 굵게 표시됩니다.');
   }, [recState, stopFollowReading, smoothScrollVerseIntoSweetSpot, showToast]);
 
-  // 1-tap instant reading cursor sync while recording or follow-reading
+  // 1-tap instant reading anchor reposition while recording or follow-reading
   const handleSelectReadingVerse = useCallback(
     (vNum) => {
       if (!vNum) return;
       recCursorRef.current = {
         chapterKey: `${bookId}:${chapter}`,
+        anchorVerse: vNum,
         verse: vNum,
         charFloat: 0,
         pauseRemainSec: 0,
+        hasSpoken: false,
       };
       trackedVerseRef.current = vNum;
-      setTrackedVerse(vNum);
-      setTrackedCharIdx(0);
-      followFinalBufRef.current = '';
+      if (followTrackerRef.current) {
+        const snap = followTrackerRef.current.setAnchorVerse(vNum);
+        setReadingSync(snap);
+      } else {
+        setReadingSync({
+          anchorVerse: vNum,
+          confirmedVerse: 0,
+          confirmedCharEnd: 0,
+          confidence: 0,
+        });
+      }
       smoothScrollVerseIntoSweetSpot(vNum, 0, 'smooth');
       showToast(`${vNum}절부터 이어서 추적합니다.`);
     },
@@ -688,10 +723,21 @@ export default function App() {
           break;
         }
       }
-      recCursorRef.current = { chapterKey: curChapKey, verse: startV, charFloat: 0, pauseRemainSec: 0 };
+      recCursorRef.current = {
+        chapterKey: curChapKey,
+        anchorVerse: startV,
+        verse: startV,
+        charFloat: 0,
+        pauseRemainSec: 0,
+        hasSpoken: false,
+      };
       trackedVerseRef.current = startV;
-      setTrackedVerse(startV);
-      setTrackedCharIdx(0);
+      setReadingSync({
+        anchorVerse: startV,
+        confirmedVerse: 0,
+        confirmedCharEnd: 0,
+        confidence: 0,
+      });
     }
 
     const isControlTouch = (ev) => Boolean(ev?.target?.closest?.('.recording-sticky-bar'));
@@ -714,6 +760,9 @@ export default function App() {
     window.addEventListener('touchstart', onTouchStart, { passive: true });
     window.addEventListener('touchend', onTouchEnd, { passive: true });
     window.addEventListener('touchcancel', onTouchEnd, { passive: true });
+
+    let lastEmittedVerse = 0;
+    let lastEmittedCharEnd = 0;
 
     const step = (now) => {
       if (!lastTs) lastTs = now;
@@ -753,6 +802,7 @@ export default function App() {
         // Advance syllable reading cursor proportional to actual Korean character count
         const cur = recCursorRef.current;
         if (speakingNow) {
+          cur.hasSpoken = true;
           if (cur.pauseRemainSec > 0) {
             cur.pauseRemainSec = Math.max(0, cur.pauseRemainSec - dtSec);
           } else {
@@ -771,13 +821,22 @@ export default function App() {
           }
         }
 
-        // Push reading cursor to React UI at ~8Hz (or immediately when verse advances)
-        const verseChanged = cur.verse !== trackedVerseRef.current;
-        if (verseChanged || now - lastUiSyncTs >= 120) {
+        // Push progressive completed-word position to React UI (never bolds unread words ahead!)
+        if (cur.hasSpoken && (cur.verse !== lastEmittedVerse || now - lastUiSyncTs >= 120)) {
           lastUiSyncTs = now;
-          trackedVerseRef.current = cur.verse;
-          setTrackedVerse(cur.verse);
-          setTrackedCharIdx(Math.floor(cur.charFloat));
+          const curText = versesList[cur.verse - 1] || '';
+          const completedEnd = snapCompletedWordEnd(curText, cur.charFloat);
+          if (cur.verse !== lastEmittedVerse || completedEnd !== lastEmittedCharEnd) {
+            lastEmittedVerse = cur.verse;
+            lastEmittedCharEnd = completedEnd;
+            trackedVerseRef.current = cur.verse;
+            setReadingSync({
+              anchorVerse: cur.anchorVerse || 1,
+              confirmedVerse: cur.verse,
+              confirmedCharEnd: completedEnd,
+              confidence: 1,
+            });
+          }
         }
 
         // Smoothly glide viewport to keep the active verse comfortably near ~34% from top
@@ -1518,7 +1577,11 @@ export default function App() {
             autoScrollSpeed={settings.recordAutoScrollSpeed || 1}
             autoScrollVoiceSync={settings.recordAutoScrollVoiceSync !== false}
             isVoiceActive={recState === 'recording' && trackerStatus === 'speaking'}
-            trackedVerse={recState !== 'idle' ? trackedVerse : 0}
+            trackedVerse={
+              recState !== 'idle'
+                ? readingSync.confirmedVerse || readingSync.anchorVerse || 0
+                : 0
+            }
             onToggleAutoScroll={() =>
               setSettings((prev) => ({
                 ...prev,
@@ -1554,7 +1617,7 @@ export default function App() {
           <FollowReadingBar
             bookId={bookId}
             chapter={chapter}
-            trackedVerse={trackedVerse}
+            trackedVerse={readingSync.confirmedVerse || readingSync.anchorVerse || 0}
             heardText={followHeardText}
             onNextVerse={() => {
               const total = currentVersesRef.current?.length || 1;
@@ -1608,8 +1671,11 @@ export default function App() {
                   onOpenConnectModal={openConnectModal}
                   isRecording={recState !== 'idle'}
                   isFollowReading={followReading}
-                  trackedVerse={recState !== 'idle' || followReading ? trackedVerse : 0}
-                  trackedCharIdx={recState !== 'idle' || followReading ? trackedCharIdx : 0}
+                  readingSync={
+                    recState !== 'idle' || followReading
+                      ? readingSync
+                      : null
+                  }
                   onStartRecording={handleStartRecording}
                   onToggleFollowReading={handleToggleFollowReading}
                   onSelectReadingVerse={handleSelectReadingVerse}

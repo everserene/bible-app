@@ -24,7 +24,6 @@ import {
   makeChapterKey,
   makeVerseKey,
 } from '../data/booksMeta';
-import { computeReadingPhraseSpan } from '../utils/readingTracker';
 import ChapterInkLayer, { InkToolbar } from './ChapterInkLayer';
 import HandwritingPad from './HandwritingPad';
 
@@ -77,8 +76,7 @@ export default function ReaderView({
   onOpenConnectModal,
   isRecording,
   isFollowReading = false,
-  trackedVerse = 0,
-  trackedCharIdx = 0,
+  readingSync = null,
   onStartRecording,
   onToggleFollowReading,
   onSelectReadingVerse,
@@ -660,7 +658,12 @@ export default function ReaderView({
                       ...markClasses,
                       isSelected ? 'selected' : '',
                       isPulse ? 'pulse-target' : '',
-                      trackedVerse === vNum ? 'reading-live-verse' : '',
+                      readingSync?.confirmedVerse === vNum ? 'reading-live-verse' : '',
+                      readingSync &&
+                      readingSync.confirmedVerse === 0 &&
+                      readingSync.anchorVerse === vNum
+                        ? 'reading-anchor-ready'
+                        : '',
                     ]
                       .filter(Boolean)
                       .join(' ')}
@@ -677,24 +680,26 @@ export default function ReaderView({
 
                     <div className="verse-body">
                       <div className="verse-text-main">
-                        {trackedVerse === vNum && text ? (() => {
-                          const { phraseStart, phraseEnd } = computeReadingPhraseSpan(
-                            text,
-                            trackedCharIdx
-                          );
-                          const before = text.slice(0, phraseStart);
-                          const active = text.slice(phraseStart, phraseEnd);
-                          const after = text.slice(phraseEnd);
-                          return (
-                            <>
-                              {before && <span className="reading-read-prefix">{before}</span>}
-                              {active && <span className="reading-live-word">{active}</span>}
-                              {after}
-                            </>
-                          );
-                        })() : (
-                          text || '—'
-                        )}
+                        {(() => {
+                          if (!text) return '—';
+                          if (!readingSync || readingSync.confirmedVerse <= 0) {
+                            return text;
+                          }
+                          const anchorV = readingSync.anchorVerse || 1;
+                          if (vNum >= anchorV && vNum < readingSync.confirmedVerse) {
+                            return <span className="reading-confirmed-bold">{text}</span>;
+                          }
+                          if (vNum === readingSync.confirmedVerse && readingSync.confirmedCharEnd > 0) {
+                            const cut = Math.min(text.length, readingSync.confirmedCharEnd);
+                            return (
+                              <>
+                                <span className="reading-confirmed-bold">{text.slice(0, cut)}</span>
+                                {text.slice(cut)}
+                              </>
+                            );
+                          }
+                          return text;
+                        })()}
                       </div>
 
                       {settings.englishOverlay &&

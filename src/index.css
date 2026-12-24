@@ -1618,28 +1618,18 @@ select:focus-visible {
   transition: background-color 0.2s ease, box-shadow 0.2s ease;
 }
 
+.verse-row.reading-anchor-ready {
+  box-shadow: inset 3px 0 0 var(--border-strong);
+}
+
 .verse-row.reading-live-verse .verse-text-main {
   color: var(--text-primary);
 }
 
-.reading-read-prefix {
-  font-weight: 500;
+.reading-confirmed-bold {
+  font-weight: 700;
   color: var(--text-primary);
-}
-
-.reading-live-word {
-  font-weight: 800;
-  color: var(--text-primary);
-  text-shadow: 0 0 0.45px currentColor;
-  background-color: rgba(181, 130, 56, 0.16);
-  border-radius: 4px;
-  padding: 0 2px;
-  box-decoration-break: clone;
-  -webkit-box-decoration-break: clone;
-}
-
-[data-theme='dark'] .reading-live-word {
-  background-color: rgba(234, 185, 73, 0.22);
+  text-shadow: 0 0 0.4px currentColor;
 }
 
 .verse-row.reading-live-verse .verse-num {
