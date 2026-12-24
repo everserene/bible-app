@@ -3,7 +3,7 @@
    version path, verifies target version availability before navigating, and switches cleanly
    while preserving all shared localStorage & IndexedDB user data across the same origin. */
 
-export const CURRENT_LATEST_VERSION = 'v21';
+export const CURRENT_LATEST_VERSION = 'v22';
 
 export const FALLBACK_VERSIONS = [
   {
@@ -12,8 +12,17 @@ export const FALLBACK_VERSIONS = [
     versionTag: CURRENT_LATEST_VERSION,
     commit: 'HEAD',
     date: '',
-    summary: '연속 60fps 텔레프롬프터 자동 스크롤 + 실시간 읽기 속도(음절 속도·발화 속도) 자동 싱크',
+    summary: '중간 절부터 읽어도 즉시 정확히 탐색(1절 편향 제거·중간 점프 지원) + 1프레임(~16ms) 초저지연 반영',
     path: './',
+  },
+  {
+    id: 'v21',
+    label: 'v21',
+    versionTag: 'v21',
+    commit: '714e93b',
+    date: '',
+    summary: '연속 60fps 텔레프롬프터 자동 스크롤 + 실시간 읽기 속도 자동 싱크',
+    path: './versions/v21/',
   },
   {
     id: 'v20',

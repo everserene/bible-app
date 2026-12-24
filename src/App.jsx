@@ -540,27 +540,10 @@ export default function App() {
       return;
     }
 
-    // Detect ALL verses currently visible in the viewport so initial lock-on is instant regardless of which visible verse user begins reading!
+    // Full-chapter zero-bias tracker: user can begin reading from ANY verse (beginning, middle, or end)
+    // and it locks onto the exact verse without ever prematurely bolding verse 1!
     const versesList = currentVersesRef.current || [];
-    const vh = window.innerHeight || 780;
-    let minVisibleV = 0;
-    let maxVisibleV = 0;
-    for (let v = 1; v <= versesList.length; v += 1) {
-      const el = document.getElementById(`verse-${v}`);
-      if (!el) continue;
-      const rect = el.getBoundingClientRect();
-      if (rect.bottom > 130 && rect.top < vh - 40) {
-        if (!minVisibleV) minVisibleV = v;
-        maxVisibleV = v;
-      }
-    }
-    const startV = minVisibleV || 1;
-    const endV = Math.max(startV, maxVisibleV || Math.min(versesList.length, startV + 6));
-
-    const tracker = new ChapterReadingTracker(versesList, startV, {
-      minVerse: startV,
-      maxVerse: endV,
-    });
+    const tracker = new ChapterReadingTracker(versesList, 1);
     followTrackerRef.current = tracker;
     followActiveRef.current = true;
     followTeleprompterRef.current = {
@@ -571,7 +554,7 @@ export default function App() {
       liveVelPxSec: 22,
       smoothVelPxSec: 0,
     };
-    trackedVerseRef.current = startV;
+    trackedVerseRef.current = 0;
     setReadingSync(tracker.getSnapshot());
     setFollowReading(true);
     setFollowHeardText('');
@@ -624,8 +607,19 @@ export default function App() {
               confidence: res.confidence,
             });
 
-            // Measure live reading velocity in document px/sec to drive continuous teleprompter sync!
             const tp = followTeleprompterRef.current;
+            if (res.relocated) {
+              // Locked onto a middle/distant verse -> glide directly to it & reset velocity anchor cleanly
+              tp.lastDocY = null;
+              tp.smoothVelPxSec = 0;
+              tp.verse = res.confirmedVerse;
+              tp.progress = res.progressInVerse;
+              tp.lastSpeechTs = now;
+              scrollToReadingVerseOnce(res.confirmedVerse);
+              return;
+            }
+
+            // Measure live reading velocity in document px/sec to drive continuous teleprompter sync!
             const el = document.getElementById(`verse-${res.confirmedVerse}`);
             if (el) {
               const rect = el.getBoundingClientRect();
@@ -634,7 +628,7 @@ export default function App() {
               if (tp.lastDocY !== null && tp.lastSpeechTs > 0) {
                 const dt = (now - tp.lastSpeechTs) / 1000;
                 const dy = docY - tp.lastDocY;
-                if (dt >= 0.12 && dt <= 4.0 && dy >= 0) {
+                if (dt >= 0.1 && dt <= 4.0 && dy >= 0) {
                   const instVel = Math.max(6, Math.min(190, dy / dt));
                   tp.liveVelPxSec = tp.liveVelPxSec * 0.58 + instVel * 0.42;
                 }
@@ -662,7 +656,7 @@ export default function App() {
           if (followRestartTimerRef.current) clearTimeout(followRestartTimerRef.current);
           followRestartTimerRef.current = setTimeout(() => {
             if (followActiveRef.current) launchFollowSession();
-          }, 60);
+          }, 50);
         };
 
         followRecRef.current = rec;
@@ -671,14 +665,14 @@ export default function App() {
         if (followActiveRef.current) {
           followRestartTimerRef.current = setTimeout(() => {
             if (followActiveRef.current) launchFollowSession();
-          }, 220);
+          }, 200);
         }
       }
     }
 
     launchFollowSession();
-    showToast('실시간 따라읽기 시작! 읽는 속도에 맞춰 스크롤이 연속으로 따라갑니다.');
-  }, [recState, cancelCameraScroll, stopFollowReading, showToast]);
+    showToast('실시간 따라읽기 시작! 장의 어느 절(중간 포함)부터 읽어도 바로 찾아 따라갑니다.');
+  }, [recState, cancelCameraScroll, stopFollowReading, scrollToReadingVerseOnce, showToast]);
 
   // 1-tap instant reading anchor reposition while recording or follow-reading
   const handleSelectReadingVerse = useCallback(
@@ -804,7 +798,7 @@ export default function App() {
           const src = ctx.createMediaStreamSource(stream);
           const analyser = ctx.createAnalyser();
           analyser.fftSize = 512;
-          analyser.smoothingTimeConstant = 0.35;
+          analyser.smoothingTimeConstant = 0.15;
           src.connect(analyser);
           const freqArr = new Uint8Array(analyser.frequencyBinCount);
           const timeArr = new Uint8Array(analyser.fftSize);
@@ -923,7 +917,6 @@ export default function App() {
     let noiseFloor = 0.024;
     let userPauseUntil = 0;
     let voiceFlag = false;
-    let lastUiSyncTs = 0;
 
     // Live syllable-onset rate estimator (tracks vocal energy peaks >= 95ms apart over a 2.2s window)
     let fastEnv = 0;
@@ -1090,9 +1083,8 @@ export default function App() {
           }
         }
 
-        // Push progressive completed-word position to React UI at ~9Hz
-        if (cur.hasSpoken && (cur.verse !== lastEmittedVerse || now - lastUiSyncTs >= 110)) {
-          lastUiSyncTs = now;
+        // Emit completed-word updates immediately on the exact frame (~16ms) without artificial throttle
+        if (cur.hasSpoken) {
           const curText = versesList[cur.verse - 1] || '';
           const completedEnd = snapCompletedWordEnd(curText, cur.charFloat);
           if (cur.verse !== lastEmittedVerse || completedEnd !== lastEmittedCharEnd) {

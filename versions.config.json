@@ -1,7 +1,13 @@
 {
-  "latestVersion": "v21",
-  "latestSummary": "연속 60fps 텔레프롬프터 자동 스크롤 + 실시간 읽기 속도(음절 속도·발화 속도) 자동 싱크",
+  "latestVersion": "v22",
+  "latestSummary": "중간 절부터 읽어도 즉시 정확히 탐색(1절 편향 제거·중간 점프 지원) + 1프레임(~16ms) 초저지연 반영",
   "archived": [
+    {
+      "id": "v21",
+      "commit": "714e93b",
+      "label": "v21",
+      "summary": "연속 60fps 텔레프롬프터 자동 스크롤 + 실시간 읽기 속도 자동 싱크"
+    },
     {
       "id": "v20",
       "commit": "24d9f5b",

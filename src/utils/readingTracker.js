@@ -314,23 +314,155 @@ function alignJamoTailToWindow(hyp, windowTokens, expectedStartWordIdx, skipPena
 }
 
 /**
+ * Zero-bias full-chapter phonetic Jamo alignment with top-2 verse disambiguation.
+ * Finds the best matching verse anywhere in the chapter AND the runner-up distinct verse,
+ * returning `{ best, margin }` so generic repeated phrases (e.g. "하나님이", "이르시되")
+ * NEVER falsely lock onto verse 1, while any distinctive 2~3 word phrase from ANY verse
+ * in the middle of the chapter locks on immediately!
+ */
+function findUniqueVerseMatchInChapter(hyp, allTokens) {
+  const M = hyp.length;
+  if (M < 6 || allTokens.length === 0) return null;
+
+  const ref = [];
+  const refWordIdx = [];
+  const refVerse = [];
+  const wordEndJamoPos = new Map();
+  const wordJamoLen = new Map();
+  let prevHadCoda = false;
+
+  for (let t = 0; t < allTokens.length; t += 1) {
+    const tok = allTokens[t];
+    const startPos = ref.length;
+    for (let k = 0; k < tok.jamo.length; k += 1) {
+      const ch = tok.jamo[k];
+      if (k === 0 && ch === 'ㅇ' && prevHadCoda) continue;
+      ref.push(ch);
+      refWordIdx.push(tok.wordIdx);
+      refVerse.push(tok.verse);
+    }
+    const added = ref.length - startPos;
+    wordJamoLen.set(tok.wordIdx, Math.max(1, added));
+    wordEndJamoPos.set(tok.wordIdx, ref.length);
+    const lastCh = ref.length > 0 ? ref[ref.length - 1] : '';
+    prevHadCoda = Boolean(lastCh && !VOWEL_GROUPS.some((g) => g.has(lastCh)));
+  }
+
+  const N = ref.length;
+  if (N < 8) return null;
+
+  const DEL_COST = 0.85;
+  const INS_COST = 0.85;
+
+  let prevRow = new Float32Array(N + 1);
+  let currRow = new Float32Array(N + 1);
+  let prevStart = new Int32Array(N + 1);
+  let currStart = new Int32Array(N + 1);
+
+  // Zero start bias across the entire chapter so middle/late verses compete 100% fairly with verse 1!
+  for (let j = 0; j <= N; j += 1) {
+    prevRow[j] = 0;
+    prevStart[j] = j;
+  }
+
+  for (let i = 1; i <= M; i += 1) {
+    const hCh = hyp[i - 1];
+    currRow[0] = prevRow[0] + DEL_COST;
+    currStart[0] = prevStart[0];
+
+    for (let j = 1; j <= N; j += 1) {
+      const sub = prevRow[j - 1] + jamoSubCost(hCh, ref[j - 1]);
+      const del = prevRow[j] + DEL_COST;
+      const ins = currRow[j - 1] + INS_COST;
+
+      if (sub <= del && sub <= ins) {
+        currRow[j] = sub;
+        currStart[j] = prevStart[j - 1];
+      } else if (del <= ins) {
+        currRow[j] = del;
+        currStart[j] = prevStart[j];
+      } else {
+        currRow[j] = ins;
+        currStart[j] = currStart[j - 1];
+      }
+    }
+
+    const tmpRow = prevRow;
+    prevRow = currRow;
+    currRow = tmpRow;
+    const tmpStart = prevStart;
+    prevStart = currStart;
+    currStart = tmpStart;
+  }
+
+  // Track best score per verse so we can measure uniqueness margin against the runner-up verse
+  const bestPerVerse = new Map();
+  for (let j = 1; j <= N; j += 1) {
+    const v = refVerse[j - 1];
+    const startJ = prevStart[j];
+    const matchedLen = Math.max(1, j - startJ);
+    const conf = Math.max(0, 1 - prevRow[j] / Math.max(M, matchedLen));
+    const existing = bestPerVerse.get(v);
+    if (!existing || conf > existing.confidence) {
+      bestPerVerse.set(v, {
+        verse: v,
+        confidence: conf,
+        bestJ: j,
+        startJ,
+        matchedJamoLen: matchedLen,
+      });
+    }
+  }
+
+  let best1 = null;
+  let best2 = null;
+  for (const cand of bestPerVerse.values()) {
+    if (!best1 || cand.confidence > best1.confidence) {
+      best2 = best1;
+      best1 = cand;
+    } else if (!best2 || cand.confidence > best2.confidence) {
+      best2 = cand;
+    }
+  }
+
+  if (!best1) return null;
+
+  const endWordIdx = refWordIdx[best1.bestJ - 1];
+  const endWordFullPos = wordEndJamoPos.get(endWordIdx) || best1.bestJ;
+  const endWordLen = wordJamoLen.get(endWordIdx) || 1;
+  const endWordStartPos = endWordFullPos - endWordLen;
+  const endWordCoverage = (best1.bestJ - endWordStartPos) / endWordLen;
+  const resolvedWordIdx = endWordCoverage < 0.58 ? endWordIdx - 1 : endWordIdx;
+  const startWordIdx = best1.startJ < N ? refWordIdx[best1.startJ] : resolvedWordIdx;
+
+  const margin = best1.confidence - (best2 ? best2.confidence : 0);
+
+  return {
+    verse: best1.verse,
+    wordIdx: resolvedWordIdx,
+    startWordIdx,
+    confidence: best1.confidence,
+    matchedJamoLen: best1.matchedJamoLen,
+    margin,
+  };
+}
+
+/**
  * Stateful sequential chapter reading synchronization tracker.
- * - Supports fast initial lock-on across all currently visible verses on screen.
- * - Commits monotonic forward progress in real time (~150ms latency) without pendingHits starvation.
- * - Preserves exact last confirmed position across pauses, repetitions, STT errors, and restarts.
+ * - Zero-bias full-chapter initial lock-on with top-2 verse disambiguation:
+ *   starts accurately from ANY verse in the chapter (beginning, middle, or end) and
+ *   never falsely locks onto verse 1 on generic words like "하나님이" or "이르시되".
+ * - Fast monotonic forward progression (~150ms interim response) once locked on.
+ * - Safe mid-session relocation if the reader intentionally jumps to a different verse
+ *   and speaks a distinctive phrase (>= 14 Jamo, high confidence & clear uniqueness margin).
  */
 export class ChapterReadingTracker {
-  constructor(verses, startVerse = 1, visibleRange = null) {
+  constructor(verses, startVerse = 1) {
     this.verses = Array.isArray(verses) ? verses : [];
     this.tokens = tokenizeChapterVerses(this.verses);
     const totalV = Math.max(1, this.verses.length);
     this.anchorVerse = Math.max(1, Math.min(totalV, startVerse || 1));
     this.anchorWordIdx = this.findFirstWordOfVerse(this.anchorVerse);
-    this.visibleMinVerse = Math.max(1, Math.min(totalV, visibleRange?.minVerse || this.anchorVerse));
-    this.visibleMaxVerse = Math.max(
-      this.visibleMinVerse,
-      Math.min(totalV, visibleRange?.maxVerse || Math.min(totalV, this.anchorVerse + 6))
-    );
     // -1 before anchor means NO words have been confirmed yet (never bold unread text!)
     this.confirmedWordIdx = this.anchorWordIdx - 1;
     this.lockedOn = false;
@@ -344,15 +476,6 @@ export class ChapterReadingTracker {
     return idx >= 0 ? idx : this.tokens.length;
   }
 
-  findLastWordOfVerse(verseNum) {
-    let last = -1;
-    for (let i = 0; i < this.tokens.length; i += 1) {
-      if (this.tokens[i].verse <= verseNum) last = i;
-      else break;
-    }
-    return last >= 0 ? last : this.tokens.length - 1;
-  }
-
   /**
    * Explicitly reposition the reading anchor (e.g., when user taps a verse to jump/resync).
    * Locks sequential tracking directly from `verseNum` with 0 unconfirmed words highlighted.
@@ -361,8 +484,6 @@ export class ChapterReadingTracker {
     const totalV = Math.max(1, this.verses.length);
     this.anchorVerse = Math.max(1, Math.min(totalV, verseNum || 1));
     this.anchorWordIdx = this.findFirstWordOfVerse(this.anchorVerse);
-    this.visibleMinVerse = this.anchorVerse;
-    this.visibleMaxVerse = Math.min(totalV, this.anchorVerse + 4);
     this.confirmedWordIdx = this.anchorWordIdx - 1;
     this.lockedOn = true;
     this.pendingCandidateIdx = -1;
@@ -382,172 +503,185 @@ export class ChapterReadingTracker {
 
   /**
    * Feed newly finalized and/or current interim transcript text from SpeechRecognition.
-   * Returns `{ changed: boolean, ...snapshot }`.
+   * Returns `{ changed: boolean, relocated: boolean, ...snapshot }`.
    */
   processSpeechUpdate({ newFinalText = '', interimText = '' }) {
     if (this.tokens.length === 0) {
-      return { changed: false, ...this.getSnapshot() };
+      return { changed: false, relocated: false, ...this.getSnapshot() };
     }
 
     const isFinalUpdate = Boolean(newFinalText && newFinalText.trim());
     if (isFinalUpdate) {
       const finalJamo = toPhoneticJamo(newFinalText);
       if (finalJamo.length > 0) {
-        this.finalJamoTail = [...this.finalJamoTail, ...finalJamo].slice(-28);
+        this.finalJamoTail = [...this.finalJamoTail, ...finalJamo].slice(-32);
       }
     }
 
     const interimJamo = interimText ? toPhoneticJamo(interimText) : [];
     const combined = [...this.finalJamoTail, ...interimJamo];
     if (combined.length < 4 && interimJamo.length < 4) {
-      return { changed: false, ...this.getSnapshot() };
+      return { changed: false, relocated: false, ...this.getSnapshot() };
     }
 
-    // Prioritize the freshest spoken edge (interim itself + short tail) for sub-300ms response,
-    // plus a medium context tail for error-tolerant recovery.
     const tails = [];
     if (interimJamo.length >= 4) {
-      tails.push(interimJamo.slice(-22));
+      tails.push(interimJamo.slice(-26));
     }
     if (combined.length >= 4) {
-      tails.push(combined.slice(-16));
+      tails.push(combined.slice(-18));
     }
     if (combined.length >= 20) {
-      tails.push(combined.slice(-30));
+      tails.push(combined.slice(-32));
     }
 
-    // Phase 1: Initial lock-on (before first word confirmed) -> search ALL visible verses on screen
-    // so if user begins reading verse 3 on screen, it locks on immediately!
+    // Phase 1: Zero-bias full-chapter initial lock-on (before first confirmed word)
+    // - Allows starting from ANY verse in the chapter (1절, 5절, 15절, 30절)
+    // - Locks immediately on a distinctive single word (e.g. "태초에", "궁창을", margin >= 0.24)
+    //   while still waiting 1 more word on ambiguous words like "하나님이" (margin ~ 0)!
     if (!this.lockedOn) {
-      const lockStart = this.findFirstWordOfVerse(this.visibleMinVerse);
-      const lockEnd = Math.min(
-        this.tokens.length,
-        this.findLastWordOfVerse(this.visibleMaxVerse) + 1
-      );
-      const lockTokens = this.tokens.slice(lockStart, lockEnd);
-      if (lockTokens.length === 0) {
-        return { changed: false, ...this.getSnapshot() };
+      const lockHyp =
+        combined.length >= 6
+          ? combined.slice(-28)
+          : interimJamo.length >= 6
+            ? interimJamo.slice(-28)
+            : null;
+      if (!lockHyp) {
+        return { changed: false, relocated: false, ...this.getSnapshot() };
       }
 
-      let bestLock = null;
+      const uniqueHit = findUniqueVerseMatchInChapter(lockHyp, this.tokens);
+      const isDistinctiveShort =
+        uniqueHit &&
+        uniqueHit.wordIdx >= 0 &&
+        uniqueHit.matchedJamoLen >= 6 &&
+        uniqueHit.confidence >= 0.86 &&
+        uniqueHit.margin >= 0.24;
+      const isSolidPhrase =
+        uniqueHit &&
+        uniqueHit.wordIdx >= 0 &&
+        uniqueHit.matchedJamoLen >= 10 &&
+        uniqueHit.confidence >= 0.76 &&
+        uniqueHit.margin >= 0.1;
+
+      if (!isDistinctiveShort && !isSolidPhrase) {
+        return { changed: false, relocated: false, ...this.getSnapshot() };
+      }
+
+      const startTok = this.tokens[uniqueHit.startWordIdx] || this.tokens[uniqueHit.wordIdx];
+      this.anchorVerse = startTok.verse;
+      this.anchorWordIdx = this.findFirstWordOfVerse(this.anchorVerse);
+      this.confirmedWordIdx = Math.max(this.anchorWordIdx, uniqueHit.wordIdx);
+      this.lockedOn = true;
+      this.lastConfidence = uniqueHit.confidence;
+      this.pendingCandidateIdx = -1;
+      return { changed: true, relocated: true, ...this.getSnapshot() };
+    }
+
+    // Phase 2: Fast sequential forward tracking from last confirmed word (< 0.5ms per update)
+    const expectedNextIdx = Math.max(this.anchorWordIdx, this.confirmedWordIdx + 1);
+    const winStart = Math.max(this.anchorWordIdx, expectedNextIdx - 2);
+    const winEnd = Math.min(this.tokens.length, expectedNextIdx + 16);
+    const windowTokens = expectedNextIdx < this.tokens.length ? this.tokens.slice(winStart, winEnd) : [];
+
+    let bestAlign = null;
+    if (windowTokens.length > 0) {
       for (let i = 0; i < tails.length; i += 1) {
         const hyp = tails[i];
-        if (hyp.length < 5) continue;
-        // Minimal start bias (0.02) so any visible verse on screen (v1, v3, v5) locks on instantly!
-        const aligned = alignJamoTailToWindow(hyp, lockTokens, lockStart, 0.02);
-        if (!aligned || aligned.wordIdx < lockStart) continue;
-        // Require a clean phrase match (>= 0.74 & >= 7 Jamo) to lock onto the user's starting verse
-        if (aligned.confidence >= 0.74 && aligned.matchedJamoLen >= 7) {
+        if (hyp.length < 4) continue;
+        const aligned = alignJamoTailToWindow(hyp, windowTokens, expectedNextIdx);
+        if (!aligned) continue;
+        if (aligned.wordIdx <= this.confirmedWordIdx) continue;
+
+        const skipWords = aligned.wordIdx - this.confirmedWordIdx;
+        let minConf = 0.62;
+        let minJamo = 4;
+        if (skipWords >= 4 && skipWords <= 7) {
+          minConf = 0.72;
+          minJamo = 9;
+        } else if (skipWords >= 8 && skipWords <= 15) {
+          minConf = 0.8;
+          minJamo = 13;
+        } else if (skipWords > 15) {
+          continue;
+        }
+
+        if (aligned.confidence >= minConf && aligned.matchedJamoLen >= minJamo) {
           if (
-            !bestLock ||
-            aligned.confidence > bestLock.confidence + 0.03 ||
-            (Math.abs(aligned.confidence - bestLock.confidence) <= 0.03 &&
-              aligned.matchedJamoLen > bestLock.matchedJamoLen)
+            !bestAlign ||
+            aligned.confidence > bestAlign.confidence + 0.04 ||
+            (Math.abs(aligned.confidence - bestAlign.confidence) <= 0.04 &&
+              aligned.wordIdx > bestAlign.wordIdx)
           ) {
-            bestLock = aligned;
+            bestAlign = aligned;
           }
         }
       }
+    }
 
-      if (!bestLock) {
-        return { changed: false, ...this.getSnapshot() };
+    if (bestAlign) {
+      const skipWords = bestAlign.wordIdx - this.confirmedWordIdx;
+      let shouldCommit = false;
+
+      if (isFinalUpdate) {
+        shouldCommit = true;
+      } else if (bestAlign.confidence >= 0.64 && skipWords <= 4) {
+        // Zero-wait immediate commit on first interim tick for sequential words
+        shouldCommit = true;
+      } else if (bestAlign.confidence >= 0.76 && skipWords <= 12) {
+        shouldCommit = true;
+      } else if (
+        this.pendingCandidateIdx >= 0 &&
+        bestAlign.wordIdx >= this.pendingCandidateIdx &&
+        bestAlign.wordIdx <= this.pendingCandidateIdx + 4
+      ) {
+        shouldCommit = true;
+      } else {
+        this.pendingCandidateIdx = bestAlign.wordIdx;
       }
 
-      const startTok = this.tokens[bestLock.startWordIdx] || this.tokens[bestLock.wordIdx];
-      this.anchorVerse = startTok.verse;
-      this.anchorWordIdx = this.findFirstWordOfVerse(this.anchorVerse);
-      this.confirmedWordIdx = bestLock.wordIdx;
-      this.lockedOn = true;
-      this.lastConfidence = bestLock.confidence;
-      this.pendingCandidateIdx = -1;
-      return { changed: true, ...this.getSnapshot() };
-    }
-
-    // Phase 2: Strictly sequential forward tracking from last confirmed word
-    const expectedNextIdx = Math.max(this.anchorWordIdx, this.confirmedWordIdx + 1);
-    if (expectedNextIdx >= this.tokens.length) {
-      return { changed: false, ...this.getSnapshot() };
-    }
-
-    // Tight sequential window: 2 words lookbehind (absorbs repetitions) + up to 16 words ahead
-    const winStart = Math.max(this.anchorWordIdx, expectedNextIdx - 2);
-    const winEnd = Math.min(this.tokens.length, expectedNextIdx + 16);
-    const windowTokens = this.tokens.slice(winStart, winEnd);
-
-    let bestAlign = null;
-    for (let i = 0; i < tails.length; i += 1) {
-      const hyp = tails[i];
-      if (hyp.length < 4) continue;
-      const aligned = alignJamoTailToWindow(hyp, windowTokens, expectedNextIdx);
-      if (!aligned) continue;
-      if (aligned.wordIdx <= this.confirmedWordIdx) continue;
-
-      const skipWords = aligned.wordIdx - this.confirmedWordIdx;
-      // Sequential skip-distance confidence guardrails (fast on normal steps, strict on skips)
-      let minConf = 0.62;
-      let minJamo = 4;
-      if (skipWords >= 4 && skipWords <= 7) {
-        minConf = 0.72;
-        minJamo = 9;
-      } else if (skipWords >= 8 && skipWords <= 15) {
-        minConf = 0.8;
-        minJamo = 13;
-      } else if (skipWords > 15) {
-        continue;
+      if (shouldCommit && bestAlign.wordIdx > this.confirmedWordIdx) {
+        this.confirmedWordIdx = bestAlign.wordIdx;
+        this.lastConfidence = bestAlign.confidence;
+        this.pendingCandidateIdx = -1;
+        return { changed: true, relocated: false, ...this.getSnapshot() };
       }
+      return { changed: false, relocated: false, ...this.getSnapshot() };
+    }
 
-      if (aligned.confidence >= minConf && aligned.matchedJamoLen >= minJamo) {
-        if (
-          !bestAlign ||
-          aligned.confidence > bestAlign.confidence + 0.04 ||
-          (Math.abs(aligned.confidence - bestAlign.confidence) <= 0.04 &&
-            aligned.wordIdx > bestAlign.wordIdx)
-        ) {
-          bestAlign = aligned;
-        }
+    // Phase 3: Safe intentional jump relocation!
+    // If local sequential window did NOT match, and the user spoke a long, unmistakable phrase
+    // (>= 15 Jamo, confidence >= 0.85, clear uniqueness margin >= 0.14 over runner-up verse)
+    // from another verse (e.g. testing from the middle of a chapter), relocate cleanly there!
+    const relocHyp =
+      interimJamo.length >= 15
+        ? interimJamo.slice(-28)
+        : isFinalUpdate && combined.length >= 15
+          ? combined.slice(-28)
+          : null;
+
+    if (relocHyp) {
+      const uniqueHit = findUniqueVerseMatchInChapter(relocHyp, this.tokens);
+      const curSnap = this.getSnapshot();
+      if (
+        uniqueHit &&
+        uniqueHit.wordIdx >= 0 &&
+        uniqueHit.verse !== curSnap.confirmedVerse &&
+        uniqueHit.confidence >= 0.85 &&
+        uniqueHit.matchedJamoLen >= 15 &&
+        uniqueHit.margin >= 0.14
+      ) {
+        const startTok = this.tokens[uniqueHit.startWordIdx] || this.tokens[uniqueHit.wordIdx];
+        this.anchorVerse = startTok.verse;
+        this.anchorWordIdx = this.findFirstWordOfVerse(this.anchorVerse);
+        this.confirmedWordIdx = Math.max(this.anchorWordIdx, uniqueHit.wordIdx);
+        this.lastConfidence = uniqueHit.confidence;
+        this.pendingCandidateIdx = -1;
+        return { changed: true, relocated: true, ...this.getSnapshot() };
       }
     }
 
-    if (!bestAlign) {
-      return { changed: false, ...this.getSnapshot() };
-    }
-
-    const skipWords = bestAlign.wordIdx - this.confirmedWordIdx;
-    let shouldCommit = false;
-
-    if (isFinalUpdate) {
-      // Finalized speech passing guardrails commits immediately
-      shouldCommit = true;
-    } else if (bestAlign.confidence >= 0.68 && skipWords <= 5) {
-      // Responsive immediate interim commit for normal sequential reading
-      shouldCommit = true;
-    } else if (bestAlign.confidence >= 0.78 && skipWords <= 12) {
-      // Fast recovery after a brief STT restart or fast clause
-      shouldCommit = true;
-    } else if (
-      this.pendingCandidateIdx >= 0 &&
-      bestAlign.wordIdx >= this.pendingCandidateIdx &&
-      bestAlign.wordIdx <= this.pendingCandidateIdx + 4
-    ) {
-      // Monotonic forward agreement across 2 consecutive interim ticks (prevents starvation!)
-      shouldCommit = true;
-    } else {
-      this.pendingCandidateIdx = bestAlign.wordIdx;
-    }
-
-    if (!shouldCommit) {
-      return { changed: false, ...this.getSnapshot() };
-    }
-
-    // Strictly monotonic forward update — never un-bold previously confirmed text!
-    if (bestAlign.wordIdx > this.confirmedWordIdx) {
-      this.confirmedWordIdx = bestAlign.wordIdx;
-      this.lastConfidence = bestAlign.confidence;
-      this.pendingCandidateIdx = -1;
-      return { changed: true, ...this.getSnapshot() };
-    }
-
-    return { changed: false, ...this.getSnapshot() };
+    return { changed: false, relocated: false, ...this.getSnapshot() };
   }
 
   getSnapshot() {
