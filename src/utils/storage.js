@@ -41,6 +41,7 @@ export const DEFAULT_PROFILE = {
   avatarEmoji: '📖', // '' means show first character of name
   avatarPhotoDataUrl: '',
   readingGoalPerDay: 3,
+  codeVersion: 'latest',
   createdAt: null,
   updatedAt: null,
 };

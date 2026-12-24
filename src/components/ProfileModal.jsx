@@ -1,8 +1,10 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Check,
   Download,
+  GitBranch,
+  Play,
   Plus,
   Trash2,
   User,
@@ -10,6 +12,12 @@ import {
   X,
 } from 'lucide-react';
 import { DEFAULT_PROFILE, exportPersonalBackup } from '../utils/storage';
+import {
+  CURRENT_LATEST_VERSION,
+  FALLBACK_VERSIONS,
+  fetchAvailableVersions,
+  getRunningVersionId,
+} from '../utils/versionManager';
 
 const AVATAR_COLORS = [
   { id: '#a65e38', label: '테라코타' },
@@ -107,6 +115,7 @@ export default function ProfileModal({
   onSwitchProfile,
   onCreateProfile,
   onSaveProfile,
+  onLaunchCodeVersion,
   onDeleteProfile,
   onNotify,
   onClose,
@@ -115,7 +124,23 @@ export default function ProfileModal({
   const [draft, setDraft] = useState(() => ({ ...DEFAULT_PROFILE, ...(profile || {}) }));
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [photoError, setPhotoError] = useState('');
+  const [versionList, setVersionList] = useState(FALLBACK_VERSIONS);
+  const [latestTag, setLatestTag] = useState(CURRENT_LATEST_VERSION);
+  const [launchingVer, setLaunchingVer] = useState('');
   const photoInputRef = useRef(null);
+  const runningVersionId = getRunningVersionId();
+
+  useEffect(() => {
+    let alive = true;
+    fetchAvailableVersions().then((info) => {
+      if (!alive) return;
+      setVersionList(info.versions);
+      setLatestTag(info.latestVersion);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const handleSelectProfile = (p) => {
     setMode('edit');
@@ -543,6 +568,153 @@ export default function ProfileModal({
               onChange={(e) => setDraft((prev) => ({ ...prev, motto: e.target.value }))}
             />
           </label>
+
+          {/* App Code Version Selector (per-profile deployed build launcher) */}
+          <div
+            style={{
+              padding: '12px 12px',
+              borderRadius: 'var(--radius-md)',
+              backgroundColor: 'var(--bg-subtle)',
+              border: '1px solid var(--border)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+                flexWrap: 'wrap',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 700 }}>
+                <GitBranch size={14} style={{ color: 'var(--accent)' }} />
+                <span>실행할 앱 코드 버전</span>
+              </div>
+              <span
+                style={{
+                  fontSize: 11,
+                  fontWeight: 700,
+                  padding: '2px 8px',
+                  borderRadius: 999,
+                  backgroundColor: 'var(--accent-soft)',
+                  color: 'var(--accent)',
+                }}
+              >
+                현재 실행 중: {runningVersionId === 'latest' ? `최신 (${latestTag})` : runningVersionId}
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {versionList.map((ver) => {
+                const selected = (draft.codeVersion || 'latest') === ver.id;
+                const isRunning = runningVersionId === ver.id;
+                return (
+                  <button
+                    key={ver.id}
+                    id={`profile-version-opt-${ver.id}`}
+                    type="button"
+                    onClick={() => setDraft((prev) => ({ ...prev, codeVersion: ver.id }))}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                      textAlign: 'left',
+                      padding: '8px 10px',
+                      borderRadius: 10,
+                      border: selected ? '1.5px solid var(--accent)' : '1px solid var(--border)',
+                      backgroundColor: selected ? 'var(--bg-surface)' : 'transparent',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--text-primary)' }}>
+                          {ver.label}
+                        </span>
+                        {ver.commit && (
+                          <span
+                            style={{
+                              fontSize: 10.5,
+                              fontFamily: 'monospace',
+                              color: 'var(--text-muted)',
+                            }}
+                          >
+                            {ver.commit}
+                          </span>
+                        )}
+                        {isRunning && (
+                          <span
+                            style={{
+                              fontSize: 10,
+                              fontWeight: 700,
+                              color: 'var(--sage)',
+                            }}
+                          >
+                            ● 실행 중
+                          </span>
+                        )}
+                      </div>
+                      {ver.summary && (
+                        <div
+                          style={{
+                            fontSize: 11.5,
+                            color: 'var(--text-secondary)',
+                            marginTop: 2,
+                            lineHeight: 1.4,
+                          }}
+                        >
+                          {ver.summary}
+                        </div>
+                      )}
+                    </div>
+                    {selected && (
+                      <Check size={15} style={{ color: 'var(--accent)', flexShrink: 0, marginTop: 2 }} />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {mode === 'edit' && (draft.codeVersion || 'latest') !== runningVersionId && (
+              <button
+                id="profile-launch-version-btn"
+                type="button"
+                className="btn-primary"
+                disabled={Boolean(launchingVer)}
+                style={{ width: '100%', justifyContent: 'center', padding: '8px 12px', fontSize: 12.5 }}
+                onClick={async () => {
+                  const targetVer = draft.codeVersion || 'latest';
+                  setLaunchingVer(targetVer);
+                  await onLaunchCodeVersion?.(targetVer, {
+                    ...draft,
+                    name: draft.name.trim() || '기본 프로필',
+                    church: draft.church.trim(),
+                    motto: draft.motto.trim(),
+                    favoriteVerse: draft.favoriteVerse.trim(),
+                    readingGoalPerDay: Math.max(1, Math.min(20, Number(draft.readingGoalPerDay) || 3)),
+                    codeVersion: targetVer,
+                  });
+                  setLaunchingVer('');
+                }}
+              >
+                <Play size={13} fill="currentColor" />
+                <span>
+                  {launchingVer
+                    ? `${launchingVer} 버전으로 전환 중...`
+                    : `${draft.codeVersion === 'latest' ? `최신 (${latestTag})` : draft.codeVersion} 버전으로 바로 실행`}
+                </span>
+              </button>
+            )}
+
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.45 }}>
+              성경 본문·묵상·하이라이트·S펜 필기는 모든 버전에서 공유되며, 이전 버전 실행 중에도 우측 하단 버튼으로 언제든 최신 버전으로 돌아올 수 있습니다.
+            </div>
+          </div>
 
           {/* Activity Stats Strip (for current active profile) */}
           {mode === 'edit' && stats && (

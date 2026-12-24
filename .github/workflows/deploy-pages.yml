@@ -20,6 +20,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
@@ -27,8 +29,8 @@ jobs:
           cache: 'npm'
       - name: Install dependencies
         run: npm ci
-      - name: Build production bundle
-        run: npm run build
+      - name: Build production bundle & archived versions
+        run: npm run build:pages
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload artifact

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bible-nkrv-shell-v18';
+const CACHE_NAME = 'bible-nkrv-shell-v19';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -23,7 +23,12 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) {
+  if (
+    url.origin !== self.location.origin ||
+    url.pathname.startsWith('/api/') ||
+    url.pathname.includes('/versions/') ||
+    url.pathname.endsWith('/versions.json')
+  ) {
     return;
   }
 

@@ -1,0 +1,142 @@
+/* Runtime App Code Version Manager.
+   Reads ./versions.json generated at GitHub Pages deploy time, detects the currently running
+   version path, verifies target version availability before navigating, and switches cleanly
+   while preserving all shared localStorage & IndexedDB user data across the same origin. */
+
+export const CURRENT_LATEST_VERSION = 'v19';
+
+export const FALLBACK_VERSIONS = [
+  {
+    id: 'latest',
+    label: `최신 (${CURRENT_LATEST_VERSION})`,
+    versionTag: CURRENT_LATEST_VERSION,
+    commit: 'HEAD',
+    date: '',
+    summary: '프로필별 코드 버전 선택 실행 + 자모 정밀 음성 동기화 + S펜 지우개 토글',
+    path: './',
+  },
+  {
+    id: 'v18',
+    label: 'v18',
+    versionTag: 'v18',
+    commit: '516af75',
+    date: '',
+    summary: '한국어 자모 정밀 음성 동기화 (읽은 어절 누적 Bold · 오인식/끊김 보정)',
+    path: './versions/v18/',
+  },
+  {
+    id: 'v17',
+    label: 'v17',
+    versionTag: 'v17',
+    commit: '2f89f6d',
+    date: '',
+    summary: '실시간 따라읽기 모드 + 300~3400Hz 글자 수 기반 녹음 추적 + 원탭 절 맞춤',
+    path: './versions/v17/',
+  },
+  {
+    id: 'v16',
+    label: 'v16',
+    versionTag: 'v16',
+    commit: '68b9edc',
+    date: '',
+    summary: 'S펜 가운데 버튼 지우개 토글 선택 + 녹음 시작 1절 Bold 수정',
+    path: './versions/v16/',
+  },
+  {
+    id: 'v15',
+    label: 'v15',
+    versionTag: 'v15',
+    commit: '1e180d1',
+    date: '',
+    summary: '읽는 구절 Bold 강조 + 무음 자동스크롤 정지 + S펜 버튼확인/두손가락 취소',
+    path: './versions/v15/',
+  },
+];
+
+/**
+ * Inspect window.location.pathname to determine whether we are running root ('latest')
+ * or an archived version under `/versions/<id>/`.
+ */
+export function getRunningVersionId() {
+  if (typeof window === 'undefined') return 'latest';
+  const match = window.location.pathname.match(/\/versions\/([a-zA-Z0-9._-]+)\/?/);
+  return match ? match[1] : 'latest';
+}
+
+/**
+ * Compute relative navigation URL from the current page location to the target version.
+ */
+export function resolveVersionUrl(targetVersionId) {
+  const target = targetVersionId || 'latest';
+  const running = getRunningVersionId();
+  if (running === 'latest') {
+    return target === 'latest' ? './' : `./versions/${encodeURIComponent(target)}/`;
+  }
+  return target === 'latest' ? '../../' : `../${encodeURIComponent(target)}/`;
+}
+
+/**
+ * Fetch the live deployed versions manifest (`versions.json`).
+ * Falls back gracefully to FALLBACK_VERSIONS in local dev mode.
+ */
+export async function fetchAvailableVersions() {
+  const running = getRunningVersionId();
+  const manifestUrl = running === 'latest' ? './versions.json' : '../../versions.json';
+  try {
+    const res = await fetch(manifestUrl, { cache: 'no-store' });
+    if (!res.ok) return { latestVersion: CURRENT_LATEST_VERSION, versions: FALLBACK_VERSIONS, live: false };
+    const data = await res.json();
+    if (Array.isArray(data?.versions) && data.versions.length > 0) {
+      return {
+        latestVersion: data.latestVersion || CURRENT_LATEST_VERSION,
+        versions: data.versions,
+        live: true,
+      };
+    }
+  } catch {
+    // Fallback below
+  }
+  return { latestVersion: CURRENT_LATEST_VERSION, versions: FALLBACK_VERSIONS, live: false };
+}
+
+/**
+ * Verify the target version's index.html actually exists on the host (preventing 404 or redirect loops)
+ * and navigate to it cleanly.
+ */
+export async function verifyAndLaunchVersion(targetVersionId) {
+  const target = targetVersionId || 'latest';
+  const running = getRunningVersionId();
+  if (target === running) {
+    return { ok: true, alreadyRunning: true };
+  }
+
+  const targetUrl = resolveVersionUrl(target);
+  const checkUrl = `${targetUrl}index.html`;
+
+  try {
+    const res = await fetch(checkUrl, { method: 'GET', cache: 'no-store' });
+    const ct = res.headers.get('content-type') || '';
+    if (!res.ok || !ct.includes('text/html')) {
+      return {
+        ok: false,
+        reason: `${target} 빌드가 아직 서버에 준비되지 않았습니다. GitHub Pages 배포 완료 후 다시 시도해 주세요.`,
+      };
+    }
+    const html = await res.text();
+    // Guard against SPA fallback returning the same root HTML when running in local `vite dev`
+    if (target !== 'latest' && !html.includes('bible-ver-switcher-root') && !html.includes(target)) {
+      return {
+        ok: false,
+        reason: `로컬 개발 서버에서는 이전 버전(${target}) 빌드가 포함되지 않습니다. 배포된 GitHub Pages에서 실행해 주세요.`,
+      };
+    }
+  } catch {
+    return {
+      ok: false,
+      reason: '네트워크 연결을 확인한 뒤 버전 전환을 다시 시도해 주세요.',
+    };
+  }
+
+  window.location.assign(targetUrl);
+  return { ok: true, navigated: true };
+}

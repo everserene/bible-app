@@ -63,6 +63,7 @@ import { fetchChapterFromApi } from './utils/bibleApi';
 import { fetchEnglishChapterMap } from './utils/studyApi';
 import { pickSupportedAudioMime } from './utils/audioRecording';
 import { ChapterReadingTracker, snapCompletedWordEnd } from './utils/readingTracker';
+import { getRunningVersionId, verifyAndLaunchVersion } from './utils/versionManager';
 import ReaderView from './components/ReaderView';
 import BookPickerModal from './components/BookPickerModal';
 import SettingsPopover from './components/SettingsPopover';
@@ -1330,37 +1331,107 @@ export default function App() {
     }
   }, []);
 
+  const handleLaunchCodeVersion = useCallback(
+    async (targetVersionId, updatedProfileData = null) => {
+      const targetVer = targetVersionId || 'latest';
+      if (updatedProfileData) {
+        const nextList = profiles.map((p) =>
+          p.id === activeProfileId
+            ? { ...p, ...updatedProfileData, id: activeProfileId, codeVersion: targetVer, updatedAt: Date.now() }
+            : p
+        );
+        setProfiles(nextList);
+        saveProfiles(nextList);
+      }
+      const running = getRunningVersionId();
+      if (targetVer === running) {
+        showToast('이미 선택한 버전으로 실행 중입니다.');
+        return;
+      }
+      const result = await verifyAndLaunchVersion(targetVer);
+      if (!result.ok && result.reason) {
+        showToast(result.reason);
+      }
+    },
+    [profiles, activeProfileId, showToast]
+  );
+
+  // On root app startup, if active profile is pinned to a specific deployed version, launch it automatically
+  const versionAutoCheckedRef = useRef(false);
+  useEffect(() => {
+    if (versionAutoCheckedRef.current) return;
+    versionAutoCheckedRef.current = true;
+    const pinned = profile?.codeVersion || 'latest';
+    const running = getRunningVersionId();
+    const stayLatest =
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('stay') === 'latest';
+    if (!stayLatest && running === 'latest' && pinned !== 'latest') {
+      verifyAndLaunchVersion(pinned);
+    }
+  }, [profile]);
+
   const handleSwitchProfile = useCallback(
-    (nextId) => {
+    async (nextId) => {
       const target = profiles.find((p) => p.id === nextId);
       if (!target || nextId === activeProfileId) return;
       applyProfileWorkspace(nextId);
+      const targetVer = target.codeVersion || 'latest';
+      const running = getRunningVersionId();
+      if (targetVer !== running) {
+        showToast(`"${target.name || '프로필'}" (${targetVer}) 버전으로 전환합니다...`);
+        const res = await verifyAndLaunchVersion(targetVer);
+        if (!res.ok && res.reason) {
+          showToast(res.reason);
+        }
+        return;
+      }
       showToast(`"${target.name || '프로필'}"로 전환했습니다.`);
     },
     [profiles, activeProfileId, applyProfileWorkspace, showToast]
   );
 
   const handleCreateProfile = useCallback(
-    (data) => {
+    async (data) => {
       const record = createProfileRecord(data);
       const nextList = [...profiles, record];
       setProfiles(nextList);
       saveProfiles(nextList);
       applyProfileWorkspace(record.id);
+      const targetVer = record.codeVersion || 'latest';
+      const running = getRunningVersionId();
+      if (targetVer !== running) {
+        showToast(`"${record.name}" 프로필 생성 · ${targetVer} 버전으로 실행합니다...`);
+        const res = await verifyAndLaunchVersion(targetVer);
+        if (!res.ok && res.reason) {
+          showToast(res.reason);
+        }
+        return;
+      }
       showToast(`"${record.name}" 프로필을 만들고 전환했습니다.`);
     },
     [profiles, applyProfileWorkspace, showToast]
   );
 
   const handleSaveProfile = useCallback(
-    (updated) => {
+    async (updated) => {
+      const targetVer = updated.codeVersion || 'latest';
       const nextList = profiles.map((p) =>
         p.id === activeProfileId
-          ? { ...p, ...updated, id: activeProfileId, updatedAt: Date.now() }
+          ? { ...p, ...updated, id: activeProfileId, codeVersion: targetVer, updatedAt: Date.now() }
           : p
       );
       setProfiles(nextList);
       saveProfiles(nextList);
+      const running = getRunningVersionId();
+      if (targetVer !== running) {
+        showToast(`"${updated.name || '프로필'}" 저장 · ${targetVer} 버전으로 전환합니다...`);
+        const res = await verifyAndLaunchVersion(targetVer);
+        if (!res.ok && res.reason) {
+          showToast(res.reason);
+        }
+        return;
+      }
       showToast(`"${updated.name || '프로필'}" 설정을 저장했습니다.`);
     },
     [profiles, activeProfileId, showToast]
@@ -1878,6 +1949,7 @@ export default function App() {
           onSwitchProfile={handleSwitchProfile}
           onCreateProfile={handleCreateProfile}
           onSaveProfile={handleSaveProfile}
+          onLaunchCodeVersion={handleLaunchCodeVersion}
           onDeleteProfile={handleDeleteProfile}
           onNotify={showToast}
           onClose={() => setProfileModalOpen(false)}

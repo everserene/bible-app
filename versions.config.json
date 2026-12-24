@@ -1,0 +1,30 @@
+{
+  "latestVersion": "v19",
+  "latestSummary": "프로필별 코드 버전 선택 실행 + 자모 정밀 음성 동기화 + S펜 지우개 토글",
+  "archived": [
+    {
+      "id": "v18",
+      "commit": "516af75",
+      "label": "v18",
+      "summary": "한국어 자모 정밀 음성 동기화 (읽은 어절 누적 Bold · 오인식/끊김 보정)"
+    },
+    {
+      "id": "v17",
+      "commit": "2f89f6d",
+      "label": "v17",
+      "summary": "실시간 따라읽기 모드 + 300~3400Hz 글자 수 기반 녹음 추적 + 원탭 절 맞춤"
+    },
+    {
+      "id": "v16",
+      "commit": "68b9edc",
+      "label": "v16",
+      "summary": "S펜 가운데 버튼 지우개 토글 선택 + 녹음 시작 1절 Bold 수정"
+    },
+    {
+      "id": "v15",
+      "commit": "1e180d1",
+      "label": "v15",
+      "summary": "읽는 구절 Bold 강조 + 무음 자동스크롤 정지 + S펜 버튼확인/두손가락 취소"
+    }
+  ]
+}
