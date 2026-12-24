@@ -11,6 +11,19 @@ const STORAGE_KEYS = {
   READ_CHAPTERS: 'bible_nkrv_read_chapters_v1',
   API_CONFIG: 'bible_nkrv_api_config_v1',
   GEMINI_CONFIG: 'bible_nkrv_gemini_config_v1',
+  PROFILE: 'bible_nkrv_profile_v1',
+};
+
+export const DEFAULT_PROFILE = {
+  name: '',
+  church: '',
+  motto: '',
+  favoriteVerse: '',
+  avatarColor: '#a65e38',
+  avatarEmoji: '📖', // '' means show first character of name
+  avatarPhotoDataUrl: '',
+  readingGoalPerDay: 3,
+  updatedAt: null,
 };
 
 export const DEFAULT_SETTINGS = {
@@ -142,11 +155,24 @@ export function saveReadChapters(readChapters) {
   writeJSON(STORAGE_KEYS.READ_CHAPTERS, readChapters);
 }
 
+export function loadProfile() {
+  return { ...DEFAULT_PROFILE, ...readJSON(STORAGE_KEYS.PROFILE, {}) };
+}
+
+export function saveProfile(profile) {
+  if (!profile) {
+    localStorage.removeItem(STORAGE_KEYS.PROFILE);
+  } else {
+    writeJSON(STORAGE_KEYS.PROFILE, { ...DEFAULT_PROFILE, ...profile, updatedAt: Date.now() });
+  }
+}
+
 export function exportPersonalBackup() {
   return {
     version: 1,
     translation: '개역개정',
     exportedAt: new Date().toISOString(),
+    profile: loadProfile(),
     settings: loadSettings(),
     lastPosition: loadLastPosition(),
     highlights: loadHighlights(),
@@ -156,11 +182,13 @@ export function exportPersonalBackup() {
   };
 }
 
-/* ---------- IndexedDB for Imported 개역개정 Translations & Audio Recordings ---------- */
+/* ---------- IndexedDB for Imported 개역개정 Translations, Recordings, Praise Sheets & Chapter Ink ---------- */
 const IDB_NAME = 'bible_nkrv_translations_db';
-const IDB_VERSION = 2;
+const IDB_VERSION = 4;
 const STORE_NAME = 'translations';
 const RECORDINGS_STORE = 'recordings';
+const SHEETS_STORE = 'sheets';
+const CHAPTER_INK_STORE = 'chapter_ink';
 
 function openTranslationsDB() {
   return new Promise((resolve, reject) => {
@@ -176,6 +204,12 @@ function openTranslationsDB() {
       }
       if (!db.objectStoreNames.contains(RECORDINGS_STORE)) {
         db.createObjectStore(RECORDINGS_STORE, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(SHEETS_STORE)) {
+        db.createObjectStore(SHEETS_STORE, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(CHAPTER_INK_STORE)) {
+        db.createObjectStore(CHAPTER_INK_STORE, { keyPath: 'chapterKey' });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -261,4 +295,80 @@ export async function deleteRecording(id) {
     req.onsuccess = () => resolve(true);
     req.onerror = () => reject(req.error);
   });
+}
+
+export async function listSheets() {
+  try {
+    const db = await openTranslationsDB();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(SHEETS_STORE, 'readonly');
+      const store = tx.objectStore(SHEETS_STORE);
+      const req = store.getAll();
+      req.onsuccess = () => {
+        const items = req.result || [];
+        items.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        resolve(items);
+      };
+      req.onerror = () => reject(req.error);
+    });
+  } catch (err) {
+    console.warn('Failed to load sheets:', err);
+    return [];
+  }
+}
+
+export async function saveSheet(sheetRecord) {
+  const db = await openTranslationsDB();
+  return await new Promise((resolve, reject) => {
+    const tx = db.transaction(SHEETS_STORE, 'readwrite');
+    const store = tx.objectStore(SHEETS_STORE);
+    const req = store.put(sheetRecord);
+    req.onsuccess = () => resolve(sheetRecord);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function deleteSheet(id) {
+  const db = await openTranslationsDB();
+  return await new Promise((resolve, reject) => {
+    const tx = db.transaction(SHEETS_STORE, 'readwrite');
+    const store = tx.objectStore(SHEETS_STORE);
+    const req = store.delete(id);
+    req.onsuccess = () => resolve(true);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function loadChapterInk(chapterKey) {
+  try {
+    const db = await openTranslationsDB();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(CHAPTER_INK_STORE, 'readonly');
+      const store = tx.objectStore(CHAPTER_INK_STORE);
+      const req = store.get(chapterKey);
+      req.onsuccess = () => resolve(req.result?.strokes || []);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function saveChapterInk(chapterKey, strokes) {
+  try {
+    const db = await openTranslationsDB();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(CHAPTER_INK_STORE, 'readwrite');
+      const store = tx.objectStore(CHAPTER_INK_STORE);
+      const req =
+        !strokes || strokes.length === 0
+          ? store.delete(chapterKey)
+          : store.put({ chapterKey, strokes, updatedAt: Date.now() });
+      req.onsuccess = () => resolve(true);
+      req.onerror = () => reject(req.error);
+    });
+  } catch (err) {
+    console.warn('Failed to save chapter ink:', err);
+    return false;
+  }
 }

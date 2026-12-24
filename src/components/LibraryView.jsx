@@ -532,8 +532,19 @@ export default function LibraryView({
                         </div>
                       </div>
                     ) : (
-                      <div style={{ fontSize: 14.5, lineHeight: 1.7, whiteSpace: 'pre-wrap' }}>
-                        {val.text}
+                      <div>
+                        {val.text && (
+                          <div style={{ fontSize: 14.5, lineHeight: 1.7, whiteSpace: 'pre-wrap' }}>
+                            {val.text}
+                          </div>
+                        )}
+                        {val.sketchDataUrl && (
+                          <img
+                            src={val.sketchDataUrl}
+                            alt={`${formatVerseRef(bookId, chapter, verse)} 손글씨 메모`}
+                            className="verse-sketch-img"
+                          />
+                        )}
                       </div>
                     )}
                   </div>

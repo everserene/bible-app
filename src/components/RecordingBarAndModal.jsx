@@ -122,7 +122,7 @@ export function SaveRecordingModal({
 }) {
   const chapterLabel = formatChapterLabel(draft.bookId, draft.chapter);
   const defaultBase = useMemo(() => {
-    const d = new Date(draft.createdAt || Date.now());
+    const d = new Date(draft.createdAt);
     const ymd = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
       d.getDate()
     ).padStart(2, '0')}`;

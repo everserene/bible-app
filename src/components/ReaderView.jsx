@@ -11,6 +11,7 @@ import {
   Image as ImageIcon,
   Languages,
   NotebookPen,
+  PenTool,
   RotateCcw,
   Sparkles,
   X,
@@ -22,6 +23,8 @@ import {
   makeChapterKey,
   makeVerseKey,
 } from '../data/booksMeta';
+import ChapterInkLayer, { InkToolbar } from './ChapterInkLayer';
+import HandwritingPad from './HandwritingPad';
 
 const HIGHLIGHT_OPTIONS = [
   { id: 'amber', label: '노랑', cssVar: 'var(--swatch-amber)' },
@@ -29,6 +32,14 @@ const HIGHLIGHT_OPTIONS = [
   { id: 'sky', label: '하늘', cssVar: 'var(--swatch-sky)' },
   { id: 'rose', label: '분홍', cssVar: 'var(--swatch-rose)' },
   { id: 'stone', label: '회갈', cssVar: 'var(--swatch-stone)' },
+];
+
+const MARK_STYLES = [
+  { id: 'highlight', label: '형광펜' },
+  { id: 'underline', label: '실선 밑줄' },
+  { id: 'wavy', label: '물결 밑줄' },
+  { id: 'dashed', label: '점선 밑줄' },
+  { id: 'bar', label: '강조선' },
 ];
 
 export default function ReaderView({
@@ -49,6 +60,8 @@ export default function ReaderView({
   bookmarks,
   notes,
   readChapters,
+  chapterStrokes = [],
+  onCommitChapterStrokes,
   resumeBanner,
   onDismissResumeBanner,
   onNavigate,
@@ -67,8 +80,21 @@ export default function ReaderView({
 }) {
   const [selection, setSelection] = useState(null); // { chapterKey, verse }
   const [editingNote, setEditingNote] = useState(false);
+  const [noteTab, setNoteTab] = useState('text'); // 'text' | 'handwriting'
   const [noteDraft, setNoteDraft] = useState('');
+  const [sketchDraft, setSketchDraft] = useState('');
   const [lastHighlightColor, setLastHighlightColor] = useState('amber');
+  const [lastMarkStyle, setLastMarkStyle] = useState('highlight');
+
+  // Galaxy S-Pen & finger freehand ink layer state
+  const [inkToolbarOpen, setInkToolbarOpen] = useState(false);
+  const [fingerDrawMode, setFingerDrawMode] = useState(false);
+  const [sPenAuto, setSPenAuto] = useState(true);
+  const [inkTool, setInkTool] = useState('pen'); // 'pen' | 'line' | 'highlighter' | 'eraser'
+  const [inkColor, setInkColor] = useState('red');
+  const [inkWidth, setInkWidth] = useState(3);
+
+  const stageRef = useRef(null);
   const verseRefs = useRef({});
   const scrollTimerRef = useRef(null);
   const longPressTimerRef = useRef(null);
@@ -81,14 +107,12 @@ export default function ReaderView({
   const selectedVerse = selection?.chapterKey === chapterKey ? selection.verse : null;
   const setSelectedVerse = (v) => setSelection(v ? { chapterKey, verse: v } : null);
 
-  // Clean up any pending long-press timer on unmount or chapter change
   useEffect(() => {
     return () => {
       if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
     };
   }, [bookId, chapter]);
 
-  // Scroll to target verse when jumping from search, bookmark, or resume
   useEffect(() => {
     if (!focusVerse) return;
     const targetEl = verseRefs.current[focusVerse];
@@ -101,7 +125,6 @@ export default function ReaderView({
     }
   }, [bookId, chapter, focusVerse, pulseNonce, verses.length]);
 
-  // Track currently visible top verse on scroll to save accurate resume position
   useEffect(() => {
     if (!hasSource || verses.length === 0) return undefined;
     const handleScroll = () => {
@@ -127,7 +150,6 @@ export default function ReaderView({
     };
   }, [bookId, chapter, hasSource, verses.length, onVisibleVerseChange]);
 
-  // Keyboard shortcuts Left/Right for chapter navigation when not typing
   useEffect(() => {
     const onKeyDown = (e) => {
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target?.tagName)) return;
@@ -172,15 +194,21 @@ export default function ReaderView({
 
   const selectedKey = selectedVerse ? makeVerseKey(bookId, chapter, selectedVerse) : null;
   const selectedText = selectedVerse ? verses[selectedVerse - 1] || '' : '';
-  const selectedHighlight = selectedKey ? highlights[selectedKey]?.color : null;
+  const selectedMark = selectedKey ? highlights[selectedKey] || null : null;
+  const selectedHighlight = selectedMark?.color || null;
+  const selectedStyle = selectedMark?.style || lastMarkStyle;
   const selectedBookmarked = selectedKey ? Boolean(bookmarks[selectedKey]) : false;
-  const selectedNote = selectedKey ? notes[selectedKey]?.text || '' : '';
+  const selectedNoteObj = selectedKey ? notes[selectedKey] || null : null;
+  const selectedNote = selectedNoteObj?.text || '';
+  const selectedSketch = selectedNoteObj?.sketchDataUrl || '';
 
   const openVerseMenu = (vNum) => {
     setSelectedVerse(vNum);
     setEditingNote(false);
     const key = makeVerseKey(bookId, chapter, vNum);
     setNoteDraft(notes[key]?.text || '');
+    setSketchDraft(notes[key]?.sketchDataUrl || '');
+    setNoteTab(notes[key]?.sketchDataUrl && !notes[key]?.text ? 'handwriting' : 'text');
   };
 
   const cancelLongPress = () => {
@@ -191,7 +219,10 @@ export default function ReaderView({
   };
 
   const handleVersePointerDown = (vNum, e) => {
+    // If drawing with finger OR S-Pen auto-draw is active, let ChapterInkLayer handle pen/draw strokes
+    if (fingerDrawMode || (e.pointerType === 'pen' && sPenAuto)) return;
     if (e.button && e.button !== 0) return;
+
     longPressTriggeredRef.current = false;
     pointerStartRef.current = { x: e.clientX, y: e.clientY };
     cancelLongPress();
@@ -219,19 +250,18 @@ export default function ReaderView({
   };
 
   const handleVerseShortTap = (vNum) => {
-    // Ignore click immediately following a long press that opened the menu
+    if (fingerDrawMode) return;
     if (longPressTriggeredRef.current) {
       longPressTriggeredRef.current = false;
       return;
     }
-    // If the floating menu is already open, tapping another verse closes it and highlights cleanly
     if (selectedVerse !== null) {
       setSelectedVerse(null);
       setEditingNote(false);
     }
     const key = makeVerseKey(bookId, chapter, vNum);
     const existingColor = highlights[key]?.color;
-    onSetHighlight(key, existingColor ? null : lastHighlightColor);
+    onSetHighlight(key, existingColor ? null : lastHighlightColor, lastMarkStyle);
   };
 
   const handleCopySelected = async () => {
@@ -249,9 +279,10 @@ export default function ReaderView({
 
   const handleSaveNoteSubmit = () => {
     if (!selectedKey) return;
-    onSaveNote(selectedKey, noteDraft.trim());
+    const trimmed = noteDraft.trim();
+    onSaveNote(selectedKey, trimmed, sketchDraft);
     setEditingNote(false);
-    onCopySuccess(noteDraft.trim() ? '묵상 노트를 저장했습니다.' : '묵상 노트를 삭제했습니다.');
+    onCopySuccess(trimmed || sketchDraft ? '묵상 메모를 저장했습니다.' : '묵상 메모를 삭제했습니다.');
   };
 
   const fontClass = settings.fontFamily === 'serif' ? 'font-scripture-serif' : 'font-scripture-sans';
@@ -299,20 +330,74 @@ export default function ReaderView({
           )}
         </div>
 
-        <button
-          id="chapter-record-btn"
-          type="button"
-          className={`record-chapter-pill ${isRecording ? 'recording' : ''}`}
-          onClick={onStartRecording}
-        >
-          <span
-            className={`rec-dot ${isRecording ? '' : 'paused'}`}
-            style={{ width: 9, height: 9, backgroundColor: isRecording ? 'var(--danger)' : '#c8463b' }}
-            aria-hidden="true"
-          />
-          <span>{isRecording ? '녹음 진행 중 (상단 바에서 정지)' : '성경 읽기 녹음'}</span>
-        </button>
+        <div style={{ display: 'flex', justifyContent: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            id="chapter-ink-toggle-btn"
+            type="button"
+            className={`record-chapter-pill ${inkToolbarOpen || fingerDrawMode ? 'recording' : ''}`}
+            style={
+              inkToolbarOpen || fingerDrawMode
+                ? { backgroundColor: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }
+                : undefined
+            }
+            onClick={() => {
+              if (inkToolbarOpen) {
+                setInkToolbarOpen(false);
+                setFingerDrawMode(false);
+              } else {
+                setInkToolbarOpen(true);
+              }
+            }}
+          >
+            <PenTool size={14} style={{ color: 'var(--accent)' }} />
+            <span>
+              {inkToolbarOpen
+                ? '필기 도구 닫기'
+                : `S펜 · 손필기${chapterStrokes.length ? ` (${chapterStrokes.length})` : ''}`}
+            </span>
+          </button>
+
+          <button
+            id="chapter-record-btn"
+            type="button"
+            className={`record-chapter-pill ${isRecording ? 'recording' : ''}`}
+            onClick={onStartRecording}
+          >
+            <span
+              className={`rec-dot ${isRecording ? '' : 'paused'}`}
+              style={{ width: 9, height: 9, backgroundColor: isRecording ? 'var(--danger)' : '#c8463b' }}
+              aria-hidden="true"
+            />
+            <span>{isRecording ? '녹음 진행 중 (상단 바에서 정지)' : '성경 읽기 녹음'}</span>
+          </button>
+        </div>
       </header>
+
+      {/* S-Pen & Finger Ink Toolbar */}
+      {inkToolbarOpen && hasSource && (
+        <InkToolbar
+          drawMode={fingerDrawMode}
+          sPenAuto={sPenAuto}
+          tool={inkTool}
+          color={inkColor}
+          width={inkWidth}
+          strokeCount={chapterStrokes.length}
+          onToggleDrawMode={() => setFingerDrawMode((m) => !m)}
+          onToggleSPenAuto={setSPenAuto}
+          onChangeTool={setInkTool}
+          onChangeColor={setInkColor}
+          onChangeWidth={setInkWidth}
+          onUndo={() => onCommitChapterStrokes(chapterStrokes.slice(0, -1))}
+          onClearAll={() => {
+            onCommitChapterStrokes([]);
+            onCopySuccess('이 장의 손필기를 모두 지웠습니다.');
+          }}
+          onClose={() => {
+            setInkToolbarOpen(false);
+            setFingerDrawMode(false);
+          }}
+        />
+      )}
 
       {/* State 1: No NKRV source connected yet */}
       {!hasSource ? (
@@ -359,8 +444,7 @@ export default function ReaderView({
           >
             <strong>개역개정판</strong>은 대한성서공회 저작권 보호 대상이므로 본문을 앱에 무단으로
             내장하지 않았습니다. 보유하신 개역개정 파일(JSON · TXT · CSV · XML)을 불러오거나
-            정식 성경 API를 연결하면 66권 읽기, 검색, 하이라이트, 묵상 노트, 말씀 카드 기능이 모두
-            활성화됩니다.
+            GitHub 저장소·성경 API를 연결하면 모든 기능이 활성화됩니다.
           </p>
 
           <div
@@ -405,29 +489,11 @@ export default function ReaderView({
               성경 API 연결
             </button>
           </div>
-
-          <div
-            style={{
-              marginTop: 8,
-              padding: '10px 14px',
-              borderRadius: 10,
-              backgroundColor: 'var(--bg-subtle)',
-              fontSize: 12.5,
-              color: 'var(--text-muted)',
-              maxWidth: 480,
-            }}
-          >
-            한 번 불러온 파일은 브라우저 내부 저장소(IndexedDB)에 안전하게 저장되어 다음 접속 시에도
-            오프라인으로 바로 열립니다. 통독표와 화면 설정, 말씀 카드 제작은 지금도 바로 이용하실 수 있습니다.
-          </div>
         </div>
       ) : isLoadingChapter ? (
         <div className="surface-card" style={{ textAlign: 'center', padding: '48px 20px' }}>
           <div style={{ fontSize: 15, fontWeight: 600, marginBottom: 6 }}>
             {formatChapterLabel(bookId, chapter)} 본문을 불러오는 중...
-          </div>
-          <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
-            연결된 개역개정 API에서 본문을 가져오고 있습니다.
           </div>
         </div>
       ) : chapterError ? (
@@ -450,127 +516,171 @@ export default function ReaderView({
         </div>
       ) : (
         <div
-          className={`verse-list ${fontClass}`}
-          style={{
-            fontSize: `${settings.fontSize}px`,
-            lineHeight: settings.lineHeight,
-          }}
+          ref={stageRef}
+          className={`verse-list-stage ${fingerDrawMode ? 'drawing-active' : ''}`}
         >
-          {verses.length === 0 ? (
-            <div className="surface-card" style={{ textAlign: 'center', padding: '42px 20px' }}>
-              <p style={{ margin: '0 0 14px', color: 'var(--text-secondary)', fontSize: 15 }}>
-                불러온 개역개정 파일에 {formatChapterLabel(bookId, chapter)} 본문이 포함되어 있지 않습니다.
-              </p>
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => onOpenConnectModal('file')}
-              >
-                다른 파일 불러오기
-              </button>
-            </div>
-          ) : (
-            verses.map((text, idx) => {
-              const vNum = idx + 1;
-              const vKey = makeVerseKey(bookId, chapter, vNum);
-              const hl = highlights[vKey]?.color;
-              const isBookmarked = Boolean(bookmarks[vKey]);
-              const note = notes[vKey];
-              const isSelected = selectedVerse === vNum;
-              const isPulse = focusVerse === vNum && pulseNonce > 0;
-              const secText = secondaryVerses?.[idx];
-
-              return (
-                <div
-                  key={vNum}
-                  id={`verse-${vNum}`}
-                  ref={(el) => {
-                    verseRefs.current[vNum] = el;
-                  }}
-                  role="button"
-                  tabIndex={0}
-                  onPointerDown={(e) => handleVersePointerDown(vNum, e)}
-                  onPointerMove={handleVersePointerMove}
-                  onPointerUp={handleVersePointerUp}
-                  onPointerCancel={handleVersePointerUp}
-                  onPointerLeave={handleVersePointerUp}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    cancelLongPress();
-                    longPressTriggeredRef.current = true;
-                    openVerseMenu(vNum);
-                  }}
-                  onClick={() => handleVerseShortTap(vNum)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && e.shiftKey) {
-                      e.preventDefault();
-                      openVerseMenu(vNum);
-                    } else if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      handleVerseShortTap(vNum);
-                    }
-                  }}
-                  className={[
-                    'verse-row',
-                    hl ? `hl-${hl}` : '',
-                    isSelected ? 'selected' : '',
-                    isPulse ? 'pulse-target' : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
+          <div
+            className={`verse-list ${fontClass}`}
+            style={{
+              fontSize: `${settings.fontSize}px`,
+              lineHeight: settings.lineHeight,
+            }}
+          >
+            {verses.length === 0 ? (
+              <div className="surface-card" style={{ textAlign: 'center', padding: '42px 20px' }}>
+                <p style={{ margin: '0 0 14px', color: 'var(--text-secondary)', fontSize: 15 }}>
+                  불러온 개역개정 파일에 {formatChapterLabel(bookId, chapter)} 본문이 포함되어 있지 않습니다.
+                </p>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => onOpenConnectModal('file')}
                 >
-                  <div className="verse-num-col">
-                    <span className="verse-num">{vNum}</span>
-                    {(isBookmarked || note) && (
-                      <span className="verse-markers">
-                        {isBookmarked && <Bookmark size={11} fill="currentColor" />}
-                        {note && <NotebookPen size={11} />}
-                      </span>
-                    )}
-                  </div>
+                  다른 파일 불러오기
+                </button>
+              </div>
+            ) : (
+              verses.map((text, idx) => {
+                const vNum = idx + 1;
+                const vKey = makeVerseKey(bookId, chapter, vNum);
+                const mark = highlights[vKey];
+                const hlColor = mark?.color;
+                const markStyle = mark?.style || 'highlight';
+                const isBookmarked = Boolean(bookmarks[vKey]);
+                const note = notes[vKey];
+                const isSelected = selectedVerse === vNum;
+                const isPulse = focusVerse === vNum && pulseNonce > 0;
+                const secText = secondaryVerses?.[idx];
 
-                  <div className="verse-body">
-                    <div>{text || '—'}</div>
+                const markClasses = [];
+                if (hlColor) {
+                  if (markStyle === 'highlight' || markStyle === 'bar') {
+                    markClasses.push(`hl-${hlColor}`);
+                  }
+                  if (markStyle !== 'highlight') {
+                    markClasses.push(`mark-${markStyle}`, `mark-color-${hlColor}`);
+                  }
+                }
 
-                    {settings.englishOverlay &&
-                      settings.englishOverlay !== 'none' &&
-                      englishVerseMap?.get(vNum) && (
-                        <div className="verse-english-line">
-                          <span className="verse-parallel-label">{settings.englishOverlay}</span>
-                          <span>{englishVerseMap.get(vNum)}</span>
+                return (
+                  <div
+                    key={vNum}
+                    id={`verse-${vNum}`}
+                    ref={(el) => {
+                      verseRefs.current[vNum] = el;
+                    }}
+                    role="button"
+                    tabIndex={0}
+                    onPointerDown={(e) => handleVersePointerDown(vNum, e)}
+                    onPointerMove={handleVersePointerMove}
+                    onPointerUp={handleVersePointerUp}
+                    onPointerCancel={handleVersePointerUp}
+                    onPointerLeave={handleVersePointerUp}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      cancelLongPress();
+                      longPressTriggeredRef.current = true;
+                      openVerseMenu(vNum);
+                    }}
+                    onClick={() => handleVerseShortTap(vNum)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && e.shiftKey) {
+                        e.preventDefault();
+                        openVerseMenu(vNum);
+                      } else if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handleVerseShortTap(vNum);
+                      }
+                    }}
+                    className={[
+                      'verse-row',
+                      ...markClasses,
+                      isSelected ? 'selected' : '',
+                      isPulse ? 'pulse-target' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                  >
+                    <div className="verse-num-col">
+                      <span className="verse-num">{vNum}</span>
+                      {(isBookmarked || note) && (
+                        <span className="verse-markers">
+                          {isBookmarked && <Bookmark size={11} fill="currentColor" />}
+                          {note && <NotebookPen size={11} />}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="verse-body">
+                      <div className="verse-text-main">{text || '—'}</div>
+
+                      {settings.englishOverlay &&
+                        settings.englishOverlay !== 'none' &&
+                        englishVerseMap?.get(vNum) && (
+                          <div className="verse-english-line">
+                            <span className="verse-parallel-label">{settings.englishOverlay}</span>
+                            <span>{englishVerseMap.get(vNum)}</span>
+                          </div>
+                        )}
+
+                      {settings.parallelMode && secText && (
+                        <div className="verse-parallel-second">
+                          <span className="verse-parallel-label">{secondaryTranslationName}</span>
+                          <span>{secText}</span>
                         </div>
                       )}
 
-                    {settings.parallelMode && secText && (
-                      <div className="verse-parallel-second">
-                        <span className="verse-parallel-label">{secondaryTranslationName}</span>
-                        <span>{secText}</span>
-                      </div>
-                    )}
-
-                    {note && (
-                      <div
-                        className="verse-note-preview"
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSelectedVerse(vNum);
-                          setNoteDraft(note.text);
-                          setEditingNote(true);
-                        }}
-                      >
-                        <NotebookPen
-                          size={14}
-                          style={{ color: 'var(--accent)', flexShrink: 0, marginTop: 2 }}
-                        />
-                        <span>{note.text}</span>
-                      </div>
-                    )}
+                      {note && (note.text || note.sketchDataUrl) && (
+                        <div
+                          className="verse-note-preview"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedVerse(vNum);
+                            setNoteDraft(note.text || '');
+                            setSketchDraft(note.sketchDataUrl || '');
+                            setNoteTab(note.sketchDataUrl && !note.text ? 'handwriting' : 'text');
+                            setEditingNote(true);
+                          }}
+                        >
+                          <NotebookPen
+                            size={14}
+                            style={{ color: 'var(--accent)', flexShrink: 0, marginTop: 2 }}
+                          />
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            {note.text && <div style={{ whiteSpace: 'pre-wrap' }}>{note.text}</div>}
+                            {note.sketchDataUrl && (
+                              <img
+                                src={note.sketchDataUrl}
+                                alt={`${formatVerseRef(bookId, chapter, vNum)} 손글씨 메모`}
+                                className="verse-sketch-img"
+                              />
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                </div>
-              );
-            })
-          )}
+                );
+              })
+            )}
+          </div>
+
+          {/* Per-chapter S-Pen & finger vector ink overlay */}
+          <ChapterInkLayer
+            stageRef={stageRef}
+            strokes={chapterStrokes}
+            theme={settings.theme}
+            drawMode={fingerDrawMode}
+            sPenAuto={sPenAuto}
+            tool={inkTool}
+            color={inkColor}
+            width={inkWidth}
+            onCommitStrokes={onCommitChapterStrokes}
+            onSPenDetected={() => {
+              if (!inkToolbarOpen) setInkToolbarOpen(true);
+            }}
+          />
         </div>
       )}
 
@@ -644,20 +754,40 @@ export default function ReaderView({
             </button>
           </div>
 
+          {/* Mark Style Selector (Highlight / Solid / Wavy / Dashed / Accent Bar) */}
+          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 10 }}>
+            {MARK_STYLES.map((st) => (
+              <button
+                key={st.id}
+                type="button"
+                className={`ink-tool-btn ${selectedStyle === st.id ? 'active' : ''}`}
+                style={{ padding: '4px 9px', fontSize: 11.5 }}
+                onClick={() => {
+                  setLastMarkStyle(st.id);
+                  const targetColor = selectedHighlight || lastHighlightColor;
+                  onSetHighlight(selectedKey, targetColor, st.id);
+                }}
+              >
+                {st.label}
+              </button>
+            ))}
+          </div>
+
+          {/* 5 Colors */}
           <div className="highlight-swatches">
-            <span style={{ fontSize: 12, color: 'var(--text-muted)', marginRight: 2 }}>형광펜</span>
+            <span style={{ fontSize: 12, color: 'var(--text-muted)', marginRight: 2 }}>색상</span>
             {HIGHLIGHT_OPTIONS.map((opt) => (
               <button
                 key={opt.id}
                 type="button"
                 className={`swatch-btn ${selectedHighlight === opt.id ? 'active' : ''}`}
                 style={{ backgroundColor: opt.cssVar }}
-                aria-label={`${opt.label} 하이라이트`}
-                title={`${opt.label} 하이라이트`}
+                aria-label={`${opt.label} 표시`}
+                title={`${opt.label} 표시`}
                 onClick={() => {
                   const nextColor = selectedHighlight === opt.id ? null : opt.id;
                   if (nextColor) setLastHighlightColor(nextColor);
-                  onSetHighlight(selectedKey, nextColor);
+                  onSetHighlight(selectedKey, nextColor, selectedStyle);
                 }}
               />
             ))}
@@ -665,8 +795,8 @@ export default function ReaderView({
               <button
                 type="button"
                 className="swatch-clear"
-                aria-label="하이라이트 지우기"
-                title="하이라이트 지우기"
+                aria-label="표시 지우기"
+                title="표시 지우기"
                 onClick={() => onSetHighlight(selectedKey, null)}
               >
                 <X size={13} />
@@ -674,7 +804,7 @@ export default function ReaderView({
             )}
           </div>
 
-          {/* Original Language (Hebrew/Greek) + English + Gemini AI quick launch */}
+          {/* Original Language + English + Gemini AI quick launch */}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
             <button
               id="verse-action-languages-btn"
@@ -719,14 +849,15 @@ export default function ReaderView({
 
             <button
               type="button"
-              className={`action-chip-btn ${selectedNote || editingNote ? 'active' : ''}`}
+              className={`action-chip-btn ${selectedNote || selectedSketch || editingNote ? 'active' : ''}`}
               onClick={() => {
                 setNoteDraft(selectedNote);
+                setSketchDraft(selectedSketch);
                 setEditingNote((prev) => !prev);
               }}
             >
               <NotebookPen size={16} />
-              <span>묵상 노트</span>
+              <span>메모·손글씨</span>
             </button>
 
             <button type="button" className="action-chip-btn" onClick={handleCopySelected}>
@@ -752,14 +883,41 @@ export default function ReaderView({
             </button>
           </div>
 
+          {/* Dual Text + S-Pen Handwriting Note Editor */}
           {editingNote && (
             <div className="inline-note-editor">
-              <textarea
-                placeholder="이 구절에 대한 묵상이나 기도를 기록해보세요..."
-                value={noteDraft}
-                onChange={(e) => setNoteDraft(e.target.value)}
-                autoFocus
-              />
+              <div className="segmented-tabs" style={{ width: '100%', marginBottom: 4 }}>
+                <button
+                  type="button"
+                  className={`segmented-tab ${noteTab === 'text' ? 'active' : ''}`}
+                  style={{ flex: 1, fontSize: 12.5, padding: '6px' }}
+                  onClick={() => setNoteTab('text')}
+                >
+                  텍스트 메모
+                </button>
+                <button
+                  type="button"
+                  className={`segmented-tab ${noteTab === 'handwriting' ? 'active' : ''}`}
+                  style={{ flex: 1, fontSize: 12.5, padding: '6px' }}
+                  onClick={() => setNoteTab('handwriting')}
+                >
+                  S펜 · 손글씨 메모
+                </button>
+              </div>
+
+              {noteTab === 'text' ? (
+                <textarea
+                  placeholder="이 구절에 대한 묵상이나 메모를 기록해보세요..."
+                  value={noteDraft}
+                  onChange={(e) => setNoteDraft(e.target.value)}
+                />
+              ) : (
+                <HandwritingPad
+                  initialDataUrl={sketchDraft}
+                  onChangeDataUrl={setSketchDraft}
+                />
+              )}
+
               <div className="inline-note-actions">
                 <button
                   type="button"
@@ -769,7 +927,7 @@ export default function ReaderView({
                   취소
                 </button>
                 <button type="button" className="btn-primary" onClick={handleSaveNoteSubmit}>
-                  저장
+                  메모 저장
                 </button>
               </div>
             </div>

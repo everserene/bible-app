@@ -8,6 +8,7 @@ import {
   Languages,
   Mic,
   Moon,
+  Music,
   Search,
   SlidersHorizontal,
   Sparkles,
@@ -21,30 +22,38 @@ import {
   makeChapterKey,
 } from './data/booksMeta';
 import {
+  DEFAULT_PROFILE,
   deleteCustomTranslation,
   deleteRecording,
+  deleteSheet,
   listCustomTranslations,
   listRecordings,
+  listSheets,
   loadApiConfig,
   loadBookmarks,
+  loadChapterInk,
   loadGeminiConfig,
   loadHighlights,
   loadHistory,
   loadLastPosition,
   loadNotes,
+  loadProfile,
   loadReadChapters,
   loadSettings,
   saveApiConfig,
   saveBookmarks,
+  saveChapterInk,
   saveCustomTranslation,
   saveGeminiConfig,
   saveHighlights,
   saveHistory,
   saveLastPosition,
   saveNotes,
+  saveProfile,
   saveReadChapters,
   saveRecording,
   saveSettings,
+  saveSheet,
 } from './utils/storage';
 import { fetchChapterFromApi } from './utils/bibleApi';
 import { fetchEnglishChapterMap } from './utils/studyApi';
@@ -56,18 +65,24 @@ import SearchView from './components/SearchView';
 import LibraryView from './components/LibraryView';
 import ReadingPlanView from './components/ReadingPlanView';
 import TodayAndCardView from './components/TodayAndCardView';
+import PraiseView from './components/PraiseView';
 import ImportModal from './components/ImportModal';
 import VerseStudyModal from './components/VerseStudyModal';
 import VoiceJumpModal from './components/VoiceJumpModal';
+import ProfileModal, { ProfileAvatar } from './components/ProfileModal';
 import { ActiveRecordingBar, SaveRecordingModal } from './components/RecordingBarAndModal';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState('read'); // 'read' | 'search' | 'library' | 'plan' | 'today'
+  const [activeTab, setActiveTab] = useState('read'); // 'read' | 'search' | 'praise' | 'library' | 'plan' | 'today'
   const [settings, setSettings] = useState(() => loadSettings());
+  const [profile, setProfile] = useState(() => loadProfile());
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
 
   // Dedicated NKRV data sources: user-imported local files (IndexedDB) + optional Bible API config
   const [translations, setTranslations] = useState([]);
   const [recordings, setRecordings] = useState([]);
+  const [customSheets, setCustomSheets] = useState([]);
+  const [chapterInkState, setChapterInkState] = useState({ key: '', strokes: [] });
   const [apiConfig, setApiConfig] = useState(() => loadApiConfig());
   const [geminiConfig, setGeminiConfig] = useState(() => loadGeminiConfig());
   const [bootstrapping, setBootstrapping] = useState(true);
@@ -153,17 +168,19 @@ export default function App() {
     saveSettings(settings);
   }, [settings]);
 
-  // Load locally saved 개역개정 translations & recordings from IndexedDB
+  // Load locally saved 개역개정 translations, recordings, and praise sheets from IndexedDB
   useEffect(() => {
     let cancelled = false;
     async function bootstrap() {
-      const [savedTranslations, savedRecordings] = await Promise.all([
+      const [savedTranslations, savedRecordings, savedSheets] = await Promise.all([
         listCustomTranslations(),
         listRecordings(),
+        listSheets(),
       ]);
       if (!cancelled) {
         setTranslations(savedTranslations);
         setRecordings(savedRecordings);
+        setCustomSheets(savedSheets);
         setBootstrapping(false);
       }
     }
@@ -513,11 +530,11 @@ export default function App() {
     [bookId, chapter]
   );
 
-  const handleSetHighlight = useCallback((verseKey, color) => {
+  const handleSetHighlight = useCallback((verseKey, color, style = 'highlight') => {
     setHighlights((prev) => {
       const next = { ...prev };
       if (!color) delete next[verseKey];
-      else next[verseKey] = { color, updatedAt: Date.now() };
+      else next[verseKey] = { color, style, updatedAt: Date.now() };
       saveHighlights(next);
       return next;
     });
@@ -541,15 +558,62 @@ export default function App() {
     [showToast]
   );
 
-  const handleSaveNote = useCallback((verseKey, text) => {
+  const handleSaveNote = useCallback((verseKey, text, sketchDataUrl) => {
     setNotes((prev) => {
       const next = { ...prev };
-      if (!text) delete next[verseKey];
-      else next[verseKey] = { text, updatedAt: Date.now() };
+      const finalSketch =
+        sketchDataUrl !== undefined ? sketchDataUrl : prev[verseKey]?.sketchDataUrl || '';
+      if (!text && !finalSketch) {
+        delete next[verseKey];
+      } else {
+        next[verseKey] = {
+          text: text || '',
+          sketchDataUrl: finalSketch,
+          updatedAt: Date.now(),
+        };
+      }
       saveNotes(next);
       return next;
     });
   }, []);
+
+  // Load per-chapter S-Pen ink strokes from IndexedDB whenever chapter changes
+  useEffect(() => {
+    let cancelled = false;
+    loadChapterInk(currentChapterKey).then((strokes) => {
+      if (!cancelled) {
+        setChapterInkState({ key: currentChapterKey, strokes });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentChapterKey]);
+
+  const chapterStrokes =
+    chapterInkState.key === currentChapterKey ? chapterInkState.strokes : [];
+
+  const handleCommitChapterStrokes = useCallback(
+    (nextStrokes) => {
+      setChapterInkState({ key: currentChapterKey, strokes: nextStrokes });
+      saveChapterInk(currentChapterKey, nextStrokes);
+    },
+    [currentChapterKey]
+  );
+
+  const handleSaveSheet = useCallback(async (sheetRecord) => {
+    await saveSheet(sheetRecord);
+    setCustomSheets((prev) => [sheetRecord, ...prev.filter((s) => s.id !== sheetRecord.id)]);
+  }, []);
+
+  const handleDeleteSheet = useCallback(
+    async (id) => {
+      await deleteSheet(id);
+      setCustomSheets((prev) => prev.filter((s) => s.id !== id));
+      showToast('내 악보함에서 악보를 삭제했습니다.');
+    },
+    [showToast]
+  );
 
   const handleSaveAiToNote = useCallback(
     (verseKey, aiText) => {
@@ -558,7 +622,14 @@ export default function App() {
         const merged = existing
           ? `${existing}\n\n[Gemini AI 해설]\n${aiText}`
           : `[Gemini AI 해설]\n${aiText}`;
-        const next = { ...prev, [verseKey]: { text: merged, updatedAt: Date.now() } };
+        const next = {
+          ...prev,
+          [verseKey]: {
+            text: merged,
+            sketchDataUrl: prev[verseKey]?.sketchDataUrl || '',
+            updatedAt: Date.now(),
+          },
+        };
         saveNotes(next);
         return next;
       });
@@ -676,6 +747,7 @@ export default function App() {
   const navItems = [
     { id: 'read', label: '성경 읽기', shortLabel: '성경', icon: BookOpen },
     { id: 'search', label: '말씀 검색', shortLabel: '검색', icon: Search },
+    { id: 'praise', label: '찬양 · 악보', shortLabel: '찬양', icon: Music },
     { id: 'library', label: '내 보관함', shortLabel: '보관함', icon: Bookmark, badge: archiveCount || null },
     { id: 'plan', label: '성경 통독표', shortLabel: '통독표', icon: CheckSquare, badge: totalReadCount ? `${totalReadPct}%` : null },
     { id: 'today', label: '오늘의 말씀 · 카드', shortLabel: '오늘', icon: Sparkles },
@@ -686,6 +758,22 @@ export default function App() {
       ...prev,
       theme: prev.theme === 'dark' ? 'light' : 'dark',
     }));
+  };
+
+  const handleSaveProfile = (nextProfile) => {
+    setProfile(nextProfile);
+    saveProfile(nextProfile);
+    showToast(
+      nextProfile.name
+        ? `${nextProfile.name}님의 프로필을 저장했습니다.`
+        : '프로필 설정을 저장했습니다.'
+    );
+  };
+
+  const handleResetProfile = () => {
+    setProfile(DEFAULT_PROFILE);
+    saveProfile(null);
+    showToast('프로필을 초기화했습니다.');
   };
 
   return (
@@ -701,6 +789,27 @@ export default function App() {
             <span>개역개정 성경</span>
           </div>
         </div>
+
+        <button
+          id="sidebar-profile-btn"
+          type="button"
+          className="sidebar-profile-card"
+          onClick={() => {
+            setSettingsOpen(false);
+            setProfileModalOpen(true);
+          }}
+          title="사용자 프로필 설정"
+        >
+          <ProfileAvatar profile={profile} size={34} />
+          <div className="sidebar-profile-info">
+            <span className="sidebar-profile-name">
+              {profile.name || '내 프로필 설정'}
+            </span>
+            <span className="sidebar-profile-sub">
+              {profile.church || profile.favoriteVerse || `하루 ${profile.readingGoalPerDay || 3}장 목표`}
+            </span>
+          </div>
+        </button>
 
         <nav className="sidebar-nav">
           {navItems.map((item) => {
@@ -833,6 +942,21 @@ export default function App() {
             >
               <SlidersHorizontal size={18} />
             </button>
+
+            <button
+              id="topbar-profile-btn"
+              type="button"
+              className="topbar-profile-btn"
+              aria-label="사용자 프로필"
+              title={profile.name ? `${profile.name}님의 프로필` : '사용자 프로필 설정'}
+              onClick={() => {
+                setSettingsOpen(false);
+                setProfileModalOpen(true);
+              }}
+            >
+              <ProfileAvatar profile={profile} size={26} />
+              <span className="topbar-profile-label">{profile.name || '프로필'}</span>
+            </button>
           </div>
         </header>
 
@@ -893,6 +1017,8 @@ export default function App() {
                   onOpenConnectModal={openConnectModal}
                   isRecording={recState !== 'idle'}
                   onStartRecording={handleStartRecording}
+                  chapterStrokes={chapterStrokes}
+                  onCommitChapterStrokes={handleCommitChapterStrokes}
                   onRetryChapter={() => {
                     setApiError('');
                     setApiRetryNonce((n) => n + 1);
@@ -908,6 +1034,17 @@ export default function App() {
                   currentBookId={bookId}
                   onJumpToVerse={(b, c, v) => navigateTo(b, c, v, true)}
                   onOpenConnectModal={openConnectModal}
+                />
+              )}
+
+              {activeTab === 'praise' && (
+                <PraiseView
+                  customSheets={customSheets}
+                  geminiConfig={geminiConfig}
+                  onSaveSheet={handleSaveSheet}
+                  onDeleteSheet={handleDeleteSheet}
+                  onJumpToVerse={(b, c, v) => navigateTo(b, c, v, true)}
+                  onNotify={showToast}
                 />
               )}
 
@@ -1060,6 +1197,23 @@ export default function App() {
           onSaveToArchive={handleSaveRecordingToArchive}
           onNotify={showToast}
           onClose={() => setRecordingDraft(null)}
+        />
+      )}
+
+      {profileModalOpen && (
+        <ProfileModal
+          profile={profile}
+          stats={{
+            readCount: Object.keys(readChapters).length,
+            highlightCount: Object.keys(highlights).length,
+            noteCount: Object.keys(notes).length,
+            recordingCount: recordings.length,
+            sheetCount: customSheets.length,
+          }}
+          onSave={handleSaveProfile}
+          onReset={handleResetProfile}
+          onNotify={showToast}
+          onClose={() => setProfileModalOpen(false)}
         />
       )}
 

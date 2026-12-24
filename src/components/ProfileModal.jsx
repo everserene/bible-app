@@ -1,0 +1,532 @@
+import React, { useRef, useState } from 'react';
+import {
+  Camera,
+  Check,
+  Download,
+  RotateCcw,
+  Trash2,
+  User,
+  X,
+} from 'lucide-react';
+import { DEFAULT_PROFILE, exportPersonalBackup } from '../utils/storage';
+
+const AVATAR_COLORS = [
+  { id: '#a65e38', label: '테라코타' },
+  { id: '#4f6b54', label: '세이지' },
+  { id: '#3e5c76', label: '딥블루' },
+  { id: '#7a5374', label: '플럼' },
+  { id: '#b07d2b', label: '골드' },
+  { id: '#4b433b', label: '에스프레소' },
+];
+
+const AVATAR_EMOJIS = ['', '📖', '✝️', '🕊️', '🌿', '🎵', '🕯️', '☀️', '🙏'];
+
+function cropAndResizeImage(file, size = 180) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('이미지 파일을 읽지 못했습니다.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('지원하지 않는 이미지 형식입니다.'));
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        resolve(canvas.toDataURL('image/jpeg', 0.84));
+      };
+      img.src = String(reader.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+export function ProfileAvatar({ profile, size = 34 }) {
+  const safe = profile || DEFAULT_PROFILE;
+  const initial = (safe.name || '').trim().slice(0, 1);
+
+  if (safe.avatarPhotoDataUrl) {
+    return (
+      <img
+        src={safe.avatarPhotoDataUrl}
+        alt={safe.name ? `${safe.name} 프로필 사진` : '프로필 사진'}
+        style={{
+          width: size,
+          height: size,
+          borderRadius: '50%',
+          objectFit: 'cover',
+          flexShrink: 0,
+          border: '1.5px solid var(--border-strong)',
+          display: 'block',
+        }}
+      />
+    );
+  }
+
+  return (
+    <span
+      aria-hidden="true"
+      style={{
+        width: size,
+        height: size,
+        borderRadius: '50%',
+        backgroundColor: safe.avatarColor || '#a65e38',
+        color: '#ffffff',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        fontSize: Math.round(size * 0.48),
+        fontWeight: 700,
+        flexShrink: 0,
+        lineHeight: 1,
+        userSelect: 'none',
+        boxShadow: 'inset 0 0 0 1px rgba(255,255,255,0.18)',
+      }}
+    >
+      {safe.avatarEmoji ? (
+        safe.avatarEmoji
+      ) : initial ? (
+        initial
+      ) : (
+        <User size={Math.round(size * 0.52)} />
+      )}
+    </span>
+  );
+}
+
+export default function ProfileModal({
+  profile,
+  stats,
+  onSave,
+  onReset,
+  onNotify,
+  onClose,
+}) {
+  const [draft, setDraft] = useState(() => ({ ...DEFAULT_PROFILE, ...(profile || {}) }));
+  const [photoError, setPhotoError] = useState('');
+  const photoInputRef = useRef(null);
+
+  const handlePhotoChange = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setPhotoError('');
+    try {
+      const dataUrl = await cropAndResizeImage(file, 180);
+      setDraft((prev) => ({ ...prev, avatarPhotoDataUrl: dataUrl }));
+    } catch (err) {
+      setPhotoError(err?.message || '사진을 처리하지 못했습니다.');
+    }
+  };
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    const cleaned = {
+      ...draft,
+      name: draft.name.trim(),
+      church: draft.church.trim(),
+      motto: draft.motto.trim(),
+      favoriteVerse: draft.favoriteVerse.trim(),
+      readingGoalPerDay: Math.max(1, Math.min(20, Number(draft.readingGoalPerDay) || 3)),
+    };
+    onSave(cleaned);
+    onClose();
+  };
+
+  const handleDownloadBackup = () => {
+    try {
+      const data = exportPersonalBackup();
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const d = new Date();
+      const ymd = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+        d.getDate()
+      ).padStart(2, '0')}`;
+      a.href = url;
+      a.download = `말씀성경_프로필백업_${ymd}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      onNotify?.('프로필과 묵상 기록 백업(JSON)을 저장했습니다.');
+    } catch {
+      onNotify?.('백업 파일을 만들지 못했습니다.');
+    }
+  };
+
+  const handleReset = () => {
+    onReset();
+    setDraft({ ...DEFAULT_PROFILE });
+  };
+
+  return (
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="사용자 프로필 설정"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="modal-panel" style={{ maxWidth: 520, maxHeight: '90vh' }}>
+        <div className="modal-header">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <User size={19} style={{ color: 'var(--accent)' }} />
+            <div>
+              <h2 className="modal-title" style={{ margin: 0 }}>
+                사용자 프로필
+              </h2>
+              <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-muted)' }}>
+                이름, 교회·소그룹, 애송 성구, 프로필 사진은 이 기기에 안전하게 저장됩니다.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="닫기"
+            onClick={onClose}
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {/* Live Profile Preview Card */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 14,
+              padding: '14px 16px',
+              borderRadius: 'var(--radius-md)',
+              backgroundColor: 'var(--bg-subtle)',
+              border: '1px solid var(--border)',
+            }}
+          >
+            <div style={{ position: 'relative', flexShrink: 0 }}>
+              <ProfileAvatar profile={draft} size={64} />
+              <button
+                type="button"
+                id="profile-photo-upload-btn"
+                onClick={() => photoInputRef.current?.click()}
+                title="프로필 사진 선택"
+                style={{
+                  position: 'absolute',
+                  right: -4,
+                  bottom: -4,
+                  width: 26,
+                  height: 26,
+                  borderRadius: '50%',
+                  backgroundColor: 'var(--bg-surface)',
+                  border: '1px solid var(--border-strong)',
+                  color: 'var(--text-primary)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  cursor: 'pointer',
+                  boxShadow: 'var(--shadow-sm)',
+                }}
+              >
+                <Camera size={13} />
+              </button>
+              <input
+                ref={photoInputRef}
+                type="file"
+                accept="image/*"
+                style={{ display: 'none' }}
+                onChange={handlePhotoChange}
+              />
+            </div>
+
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ fontSize: 16.5, fontWeight: 700, color: 'var(--text-primary)' }}>
+                {draft.name.trim() || '이름을 설정해 주세요'}
+              </div>
+              <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 2 }}>
+                {[draft.church.trim(), draft.favoriteVerse.trim()].filter(Boolean).join(' · ') ||
+                  '출석 교회 · 애송 성구를 입력할 수 있습니다'}
+              </div>
+              {draft.motto.trim() && (
+                <div
+                  style={{
+                    fontSize: 12.5,
+                    color: 'var(--accent)',
+                    marginTop: 5,
+                    fontFamily: 'var(--font-serif)',
+                    lineHeight: 1.4,
+                  }}
+                >
+                  “{draft.motto.trim()}”
+                </div>
+              )}
+            </div>
+
+            {draft.avatarPhotoDataUrl && (
+              <button
+                type="button"
+                className="icon-btn"
+                title="프로필 사진 제거"
+                onClick={() => setDraft((prev) => ({ ...prev, avatarPhotoDataUrl: '' }))}
+              >
+                <Trash2 size={15} />
+              </button>
+            )}
+          </div>
+
+          {photoError && (
+            <div style={{ fontSize: 12.5, color: '#b83d32', marginTop: -8 }}>{photoError}</div>
+          )}
+
+          {/* Avatar Color & Badge Picker */}
+          {!draft.avatarPhotoDataUrl && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-secondary)' }}>
+                  아바타 색상
+                </span>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  {AVATAR_COLORS.map((c) => {
+                    const active = draft.avatarColor === c.id;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        aria-label={c.label}
+                        title={c.label}
+                        onClick={() => setDraft((prev) => ({ ...prev, avatarColor: c.id }))}
+                        style={{
+                          width: 24,
+                          height: 24,
+                          borderRadius: '50%',
+                          backgroundColor: c.id,
+                          border: active ? '2.5px solid var(--text-primary)' : '1px solid rgba(0,0,0,0.12)',
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          color: '#fff',
+                        }}
+                      >
+                        {active && <Check size={12} />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-secondary)' }}>
+                  아이콘 / 이니셜
+                </span>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {AVATAR_EMOJIS.map((em) => {
+                    const active = draft.avatarEmoji === em;
+                    return (
+                      <button
+                        key={em || 'initial'}
+                        type="button"
+                        onClick={() => setDraft((prev) => ({ ...prev, avatarEmoji: em }))}
+                        style={{
+                          minWidth: 32,
+                          height: 30,
+                          padding: em ? '0 6px' : '0 9px',
+                          borderRadius: 999,
+                          fontSize: em ? 15 : 12,
+                          fontWeight: 600,
+                          border: active ? '1.5px solid var(--accent)' : '1px solid var(--border)',
+                          backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                          color: active ? 'var(--accent)' : 'var(--text-secondary)',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {em || '첫 글자'}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Profile Form Fields */}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-secondary)' }}>
+                이름 / 닉네임
+              </span>
+              <input
+                id="profile-name-input"
+                type="text"
+                className="text-input"
+                placeholder="예: 은혜, 홍길동"
+                maxLength={24}
+                value={draft.name}
+                onChange={(e) => setDraft((prev) => ({ ...prev, name: e.target.value }))}
+              />
+            </label>
+
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-secondary)' }}>
+                출석 교회 · 소그룹
+              </span>
+              <input
+                id="profile-church-input"
+                type="text"
+                className="text-input"
+                placeholder="예: 새빛교회 청년부"
+                maxLength={32}
+                value={draft.church}
+                onChange={(e) => setDraft((prev) => ({ ...prev, church: e.target.value }))}
+              />
+            </label>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 124px', gap: 10 }}>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-secondary)' }}>
+                애송 성구
+              </span>
+              <input
+                id="profile-verse-input"
+                type="text"
+                className="text-input"
+                placeholder="예: 시편 23:1, 빌립보서 4:13"
+                maxLength={40}
+                value={draft.favoriteVerse}
+                onChange={(e) => setDraft((prev) => ({ ...prev, favoriteVerse: e.target.value }))}
+              />
+            </label>
+
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-secondary)' }}>
+                하루 통독 목표
+              </span>
+              <select
+                id="profile-goal-select"
+                className="text-input"
+                value={draft.readingGoalPerDay}
+                onChange={(e) =>
+                  setDraft((prev) => ({ ...prev, readingGoalPerDay: Number(e.target.value) }))
+                }
+              >
+                {[1, 2, 3, 4, 5, 7, 10].map((n) => (
+                  <option key={n} value={n}>
+                    하루 {n}장
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+            <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-secondary)' }}>
+              올해의 말씀 · 기도제목
+            </span>
+            <input
+              id="profile-motto-input"
+              type="text"
+              className="text-input"
+              placeholder="예: 범사에 감사하며 말씀과 동행하는 한 해"
+              maxLength={80}
+              value={draft.motto}
+              onChange={(e) => setDraft((prev) => ({ ...prev, motto: e.target.value }))}
+            />
+          </label>
+
+          {/* Activity Stats Strip */}
+          {stats && (
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(4, 1fr)',
+                gap: 8,
+                padding: '10px 12px',
+                borderRadius: 'var(--radius-md)',
+                backgroundColor: 'var(--bg-subtle)',
+                border: '1px solid var(--border)',
+                textAlign: 'center',
+              }}
+            >
+              <div>
+                <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--sage)' }}>
+                  {stats.readCount}장
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>읽은 장</div>
+              </div>
+              <div>
+                <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--accent)' }}>
+                  {stats.highlightCount}
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>표시 구절</div>
+              </div>
+              <div>
+                <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)' }}>
+                  {stats.noteCount}
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>묵상 노트</div>
+              </div>
+              <div>
+                <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--text-primary)' }}>
+                  {stats.recordingCount + stats.sheetCount}
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>녹음·악보</div>
+              </div>
+            </div>
+          )}
+
+          {/* Actions */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 8,
+              paddingTop: 6,
+              borderTop: '1px solid var(--border)',
+            }}
+          >
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={handleDownloadBackup}
+                title="프로필 및 묵상 기록 JSON 백업"
+                style={{ fontSize: 12.5, padding: '7px 11px' }}
+              >
+                <Download size={14} />
+                <span>백업 저장</span>
+              </button>
+              <button
+                type="button"
+                id="profile-reset-btn"
+                className="btn-secondary"
+                onClick={handleReset}
+                title="프로필 초기화"
+                style={{ fontSize: 12.5, padding: '7px 11px' }}
+              >
+                <RotateCcw size={14} />
+                <span>초기화</span>
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button type="button" className="btn-secondary" onClick={onClose}>
+                취소
+              </button>
+              <button id="profile-save-btn" type="submit" className="btn-primary">
+                <Check size={15} />
+                <span>프로필 저장</span>
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
