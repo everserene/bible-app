@@ -1705,11 +1705,14 @@ select:focus-visible {
   cursor: crosshair;
 }
 
+body.spen-mode-no-select,
+body.spen-mode-no-select *,
 .verse-list-stage.spen-mode-no-select,
 .verse-list-stage.spen-mode-no-select * {
   user-select: none !important;
   -webkit-user-select: none !important;
   -webkit-touch-callout: none !important;
+  -webkit-user-drag: none !important;
 }
 
 .chapter-ink-canvas {

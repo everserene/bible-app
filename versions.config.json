@@ -1,7 +1,13 @@
 {
-  "latestVersion": "v23",
-  "latestSummary": "읽는 동안 끊기지 않는 순수 속도 싱크 연속 스크롤(급스크롤 차단) + 중간 절 자동 인식",
+  "latestVersion": "v24",
+  "latestSummary": "S펜 모드 전역 컨텍스트·선택·드래그 메뉴 차단 강화 + 연속 속도 싱크 스크롤",
   "archived": [
+    {
+      "id": "v23",
+      "commit": "e4dc125",
+      "label": "v23",
+      "summary": "읽는 동안 끊기지 않는 순수 속도 싱크 연속 스크롤(급스크롤 차단) + 중간 절 자동 인식"
+    },
     {
       "id": "v22",
       "commit": "87c9ad9",

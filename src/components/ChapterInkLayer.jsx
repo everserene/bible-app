@@ -653,6 +653,7 @@ export default function ChapterInkLayer({
       if (locked) {
         stage.style.touchAction = 'none';
         stage.classList.add('spen-mode-no-select');
+        document.body.classList.add('spen-mode-no-select');
         clearTextSelection();
       } else {
         if (!propsRef.current.drawMode) {
@@ -660,6 +661,7 @@ export default function ChapterInkLayer({
         }
         if (!propsRef.current.inkModeActive) {
           stage.classList.remove('spen-mode-no-select');
+          document.body.classList.remove('spen-mode-no-select');
         }
       }
     };
@@ -681,9 +683,8 @@ export default function ChapterInkLayer({
       return false;
     };
 
-    // Suppress browser text selection handles and long-press menus in S-Pen / drawing mode.
-    // On Galaxy Android Chrome/WebView, pressing the S-Pen side button often fires `contextmenu`,
-    // so toggle the actual Eraser tool immediately!
+    // Suppress browser context menus, text selection popups, and drag menus across the entire window
+    // whenever S-Pen is hovering or handwriting/ink mode is active.
     const onSelectOrContextGuard = (e) => {
       if (
         propsRef.current.inkModeActive ||
@@ -692,6 +693,7 @@ export default function ChapterInkLayer({
         activeStrokeRef.current
       ) {
         if (e.cancelable) e.preventDefault();
+        e.stopPropagation();
         clearTextSelection();
         if (e.type === 'contextmenu' && (penHovering || propsRef.current.inkModeActive)) {
           barrelPressed = true;
@@ -1090,13 +1092,15 @@ export default function ChapterInkLayer({
     stage.addEventListener('touchmove', onTouchMoveGuard, { passive: false });
     stage.addEventListener('touchend', onTouchEndGuard, { passive: true });
     stage.addEventListener('touchcancel', onTouchEndGuard, { passive: true });
-    stage.addEventListener('selectstart', onSelectOrContextGuard, true);
-    stage.addEventListener('contextmenu', onSelectOrContextGuard, true);
-    stage.addEventListener('auxclick', onSelectOrContextGuard, true);
+    window.addEventListener('selectstart', onSelectOrContextGuard, true);
+    window.addEventListener('contextmenu', onSelectOrContextGuard, true);
+    window.addEventListener('dragstart', onSelectOrContextGuard, true);
+    window.addEventListener('auxclick', onSelectOrContextGuard, true);
 
     return () => {
       stage.style.touchAction = '';
       stage.classList.remove('spen-mode-no-select');
+      document.body.classList.remove('spen-mode-no-select');
       stage.removeEventListener('pointerenter', onPointerEnterOrHover);
       stage.removeEventListener('pointerleave', onPointerLeave);
       stage.removeEventListener('pointerdown', onPointerDown);
@@ -1107,9 +1111,10 @@ export default function ChapterInkLayer({
       stage.removeEventListener('touchmove', onTouchMoveGuard);
       stage.removeEventListener('touchend', onTouchEndGuard);
       stage.removeEventListener('touchcancel', onTouchEndGuard);
-      stage.removeEventListener('selectstart', onSelectOrContextGuard, true);
-      stage.removeEventListener('contextmenu', onSelectOrContextGuard, true);
-      stage.removeEventListener('auxclick', onSelectOrContextGuard, true);
+      window.removeEventListener('selectstart', onSelectOrContextGuard, true);
+      window.removeEventListener('contextmenu', onSelectOrContextGuard, true);
+      window.removeEventListener('dragstart', onSelectOrContextGuard, true);
+      window.removeEventListener('auxclick', onSelectOrContextGuard, true);
     };
   }, [stageRef, syncCanvasDimensions, redrawBase]);
 
