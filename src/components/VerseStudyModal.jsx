@@ -137,7 +137,7 @@ export default function VerseStudyModal({
 
   // Optional Gemini API Key state (for in-app responses)
   const [keyDraft, setKeyDraft] = useState(geminiConfig?.apiKey || '');
-  const [modelDraft, setModelDraft] = useState(geminiConfig?.model || 'gemini-2.5-flash');
+  const [modelDraft, setModelDraft] = useState(geminiConfig?.model || 'gemini-3.5-flash-lite');
   const [showApiPanel, setShowApiPanel] = useState(Boolean(geminiConfig?.apiKey));
   const [editingKey, setEditingKey] = useState(false);
   const [aiMessages, setAiMessages] = useState([]);
@@ -268,7 +268,7 @@ export default function VerseStudyModal({
     try {
       const reply = await askGeminiBibleStudy({
         apiKey: geminiConfig.apiKey,
-        model: geminiConfig.model || 'gemini-2.5-flash',
+        model: geminiConfig.model || 'gemini-3.5-flash-lite',
         verseContext,
         history: aiMessages,
         userPrompt: cleanPrompt,
@@ -793,8 +793,9 @@ export default function VerseStudyModal({
                               fontSize: 13,
                             }}
                           >
-                            <option value="gemini-2.5-flash">Gemini 2.5 Flash (빠름 · 추천)</option>
-                            <option value="gemini-2.5-pro">Gemini 2.5 Pro (심층 주해)</option>
+                            <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (빠름 · 추천)</option>
+                            <option value="gemini-3.5-flash">Gemini 3.5 Flash (균형 · 해설)</option>
+                            <option value="gemini-3.5-pro">Gemini 3.5 Pro (심층 주해)</option>
                           </select>
 
                           <button
@@ -820,7 +821,7 @@ export default function VerseStudyModal({
                           }}
                         >
                           <span>
-                            연결 모델: <strong>{geminiConfig?.model || 'gemini-2.5-flash'}</strong>
+                            연결 모델: <strong>{geminiConfig?.model || 'gemini-3.5-flash-lite'}</strong>
                           </span>
                           <button
                             type="button"

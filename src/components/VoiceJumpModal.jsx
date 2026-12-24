@@ -105,7 +105,7 @@ export default function VoiceJumpModal({
         try {
           const aiHit = await resolveVoiceWithGemini({
             apiKey: geminiConfig.apiKey,
-            model: geminiConfig.model || 'gemini-2.5-flash',
+            model: geminiConfig.model || 'gemini-3.5-flash-lite',
             transcript: clean,
           });
           if (aiHit) {

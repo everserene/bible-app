@@ -174,7 +174,11 @@ export function findSpokenPhraseInLocalBible(bibleData, transcript) {
  * Ask Gemini AI to resolve natural-language speech (e.g. "다윗과 골리앗 이야기", "산상수훈 팔복")
  * into an exact canonical { bookId, chapter, verse, reason }.
  */
-export async function resolveVoiceWithGemini({ apiKey, model = 'gemini-2.5-flash', transcript }) {
+export async function resolveVoiceWithGemini({
+  apiKey,
+  model = 'gemini-3.5-flash-lite',
+  transcript,
+}) {
   const cleanKey = String(apiKey || '').replace(/\s+/g, '');
   if (!cleanKey) return null;
 
@@ -186,19 +190,25 @@ export async function resolveVoiceWithGemini({ apiKey, model = 'gemini-2.5-flash
     `사용자 음성: "${transcript}"`,
   ].join('\n');
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cleanKey)}`;
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      generationConfig: {
-        temperature: 0.1,
-        maxOutputTokens: 200,
-        responseMimeType: 'application/json',
-      },
-    }),
+  const body = JSON.stringify({
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    generationConfig: {
+      temperature: 0.1,
+      maxOutputTokens: 200,
+      responseMimeType: 'application/json',
+    },
   });
+
+  const callModel = (m) =>
+    fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(cleanKey)}`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }
+    );
+
+  let res = await callModel(model || 'gemini-3.5-flash-lite');
+  if (res.status === 404 && model !== 'gemini-3.5-flash-lite') {
+    res = await callModel('gemini-3.5-flash-lite');
+  }
 
   if (!res.ok) {
     throw new Error(`Gemini 음성 분석 실패 (HTTP ${res.status})`);

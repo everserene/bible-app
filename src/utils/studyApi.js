@@ -249,12 +249,23 @@ export async function fetchStrongDefinition(strongCode) {
   return parsed;
 }
 
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+
+async function postGeminiGenerate(apiKey, model, payload) {
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  return fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
 /**
  * Call Google Gemini API directly from the browser using the user's own Google AI Studio API key.
  */
 export async function askGeminiBibleStudy({
   apiKey,
-  model = 'gemini-2.5-flash',
+  model = DEFAULT_GEMINI_MODEL,
   verseContext,
   history = [],
   userPrompt,
@@ -296,20 +307,23 @@ export async function askGeminiBibleStudy({
     },
   ];
 
-  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cleanKey)}`;
+  const payload = {
+    systemInstruction: { parts: [{ text: systemText }] },
+    contents,
+    generationConfig: {
+      temperature: 0.45,
+      maxOutputTokens: 2048,
+    },
+  };
 
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: systemText }] },
-      contents,
-      generationConfig: {
-        temperature: 0.45,
-        maxOutputTokens: 2048,
-      },
-    }),
-  });
+  let activeModel = model || DEFAULT_GEMINI_MODEL;
+  let res = await postGeminiGenerate(cleanKey, activeModel, payload);
+
+  // Auto-fallback to gemini-3.5-flash-lite if a saved/selected model returns 404 (deprecated/unavailable)
+  if (res.status === 404 && activeModel !== DEFAULT_GEMINI_MODEL) {
+    activeModel = DEFAULT_GEMINI_MODEL;
+    res = await postGeminiGenerate(cleanKey, activeModel, payload);
+  }
 
   if (!res.ok) {
     const errJson = await res.json().catch(() => null);

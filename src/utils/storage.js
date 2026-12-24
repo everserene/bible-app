@@ -69,11 +69,18 @@ export function saveApiConfig(config) {
   }
 }
 
+const RETIRED_GEMINI_MODELS = new Set(['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash']);
+
 export function loadGeminiConfig() {
+  const saved = readJSON(STORAGE_KEYS.GEMINI_CONFIG, {});
+  const model =
+    !saved.model || RETIRED_GEMINI_MODELS.has(saved.model)
+      ? 'gemini-3.5-flash-lite'
+      : saved.model;
   return {
     apiKey: '',
-    model: 'gemini-2.5-flash',
-    ...readJSON(STORAGE_KEYS.GEMINI_CONFIG, {}),
+    ...saved,
+    model,
   };
 }
 
