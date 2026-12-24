@@ -163,6 +163,10 @@ export default function PraiseView({
   const [upFile, setUpFile] = useState(null);
 
   const recognitionRef = useRef(null);
+  const wantListeningRef = useRef(false);
+  const restartTimerRef = useRef(null);
+  const accumulatedRef = useRef('');
+  const latestDisplayRef = useRef('');
   const fileInputRef = useRef(null);
 
   const SpeechRec =
@@ -171,9 +175,16 @@ export default function PraiseView({
       : null;
 
   const stopListening = useCallback(() => {
+    wantListeningRef.current = false;
+    if (restartTimerRef.current) {
+      clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
+    }
     if (recognitionRef.current) {
       try {
         recognitionRef.current.onend = null;
+        recognitionRef.current.onerror = null;
+        recognitionRef.current.onresult = null;
         recognitionRef.current.stop();
       } catch {
         // Ignore already stopped
@@ -252,50 +263,112 @@ export default function PraiseView({
     [customSheets, geminiConfig, stopListening]
   );
 
+  const launchRecognitionSession = useCallback(
+    function launchSession() {
+      if (!wantListeningRef.current || !SpeechRec) return;
+
+      const rec = new SpeechRec();
+      rec.lang = 'ko-KR';
+      rec.interimResults = true;
+      rec.continuous = true;
+      rec.maxAlternatives = 1;
+
+      rec.onstart = () => {
+        setListening(true);
+        setStatusMsg(
+          accumulatedRef.current
+            ? '계속 듣고 있습니다... 가사를 이어서 불러주시거나 마이크를 눌러 검색하세요.'
+            : '계속 듣고 있습니다... 찬양 제목이나 가사를 한 소절 이상 편하게 불러주세요.'
+        );
+      };
+
+      rec.onresult = (ev) => {
+        if (!wantListeningRef.current) return;
+        let interim = '';
+        let newlyFinal = '';
+        for (let i = ev.resultIndex; i < ev.results.length; i += 1) {
+          const t = ev.results[i][0]?.transcript || '';
+          if (ev.results[i].isFinal) newlyFinal += ` ${t}`;
+          else interim += ` ${t}`;
+        }
+        if (newlyFinal.trim()) {
+          accumulatedRef.current = `${accumulatedRef.current} ${newlyFinal}`
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(-110);
+        }
+        const combined = `${accumulatedRef.current} ${interim}`.replace(/\s+/g, ' ').trim();
+        if (combined) {
+          latestDisplayRef.current = combined;
+          setTranscript(combined);
+          // Check local sheets & built-in hymns in real time without cutting off listening!
+          recognizeQuery(combined, false);
+        }
+      };
+
+      rec.onerror = (ev) => {
+        const code = ev?.error || '';
+        // Ignore brief pauses between sung phrases so the mic never shuts off mid-song
+        if (code === 'no-speech' || code === 'aborted') return;
+        wantListeningRef.current = false;
+        setListening(false);
+        if (code === 'not-allowed' || code === 'service-not-allowed') {
+          setStatusMsg('마이크 권한을 허용해 주세요.');
+        } else {
+          setStatusMsg(`음성 인식 오류: ${code}`);
+        }
+      };
+
+      rec.onend = () => {
+        recognitionRef.current = null;
+        // On Android Chrome, SpeechRecognition often ends after a breath/pause — auto-restart seamlessly!
+        if (wantListeningRef.current) {
+          restartTimerRef.current = setTimeout(() => {
+            launchSession();
+          }, 220);
+        } else {
+          setListening(false);
+        }
+      };
+
+      recognitionRef.current = rec;
+      try {
+        rec.start();
+      } catch {
+        if (wantListeningRef.current) {
+          restartTimerRef.current = setTimeout(() => {
+            launchSession();
+          }, 350);
+        } else {
+          setListening(false);
+        }
+      }
+    },
+    [SpeechRec, recognizeQuery]
+  );
+
   const startListening = () => {
     if (!SpeechRec) {
       setStatusMsg('현재 브라우저에서 음성 인식을 지원하지 않습니다. 아래 검색창에 가사나 제목을 입력해 보세요.');
       return;
     }
     stopListening();
-    const rec = new SpeechRec();
-    rec.lang = 'ko-KR';
-    rec.interimResults = true;
-    rec.continuous = false;
+    accumulatedRef.current = '';
+    latestDisplayRef.current = '';
+    setTranscript('');
+    setAiIdentified(null);
+    wantListeningRef.current = true;
+    setListening(true);
+    launchRecognitionSession();
+  };
 
-    rec.onstart = () => {
-      setListening(true);
-      setStatusMsg('듣고 있습니다... 찬양 제목이나 가사 한 소절을 불러주세요.');
-    };
-    rec.onresult = (ev) => {
-      let interim = '';
-      let finalTxt = '';
-      for (let i = ev.resultIndex; i < ev.results.length; i += 1) {
-        const t = ev.results[i][0]?.transcript || '';
-        if (ev.results[i].isFinal) finalTxt += t;
-        else interim += t;
-      }
-      const display = (finalTxt || interim).trim();
-      if (display) {
-        setTranscript(display);
-        recognizeQuery(display, Boolean(finalTxt));
-      }
-    };
-    rec.onerror = (ev) => {
-      if (ev.error === 'not-allowed') {
-        setStatusMsg('마이크 권한을 허용해 주세요.');
-      } else if (ev.error !== 'aborted') {
-        setStatusMsg(`음성 인식 오류: ${ev.error}`);
-      }
-      setListening(false);
-    };
-    rec.onend = () => setListening(false);
-
-    recognitionRef.current = rec;
-    try {
-      rec.start();
-    } catch {
-      setListening(false);
+  const handleManualStopAndSearch = () => {
+    const captured = (latestDisplayRef.current || accumulatedRef.current || transcript).trim();
+    stopListening();
+    if (captured) {
+      recognizeQuery(captured, true);
+    } else {
+      setStatusMsg('듣기를 중지했습니다. 다시 마이크를 눌러 찬양 제목이나 가사를 불러주세요.');
     }
   };
 
@@ -394,8 +467,8 @@ export default function PraiseView({
           id="praise-voice-btn"
           type="button"
           className={`voice-orb ${listening ? 'listening' : ''}`}
-          onClick={listening ? stopListening : startListening}
-          aria-label={listening ? '찬양 듣기 중지' : '음성으로 찬양곡 인식'}
+          onClick={listening ? handleManualStopAndSearch : startListening}
+          aria-label={listening ? '찬양 듣기 완료 및 검색' : '음성으로 찬양곡 인식'}
         >
           {aiLoading ? (
             <Loader2 size={28} className="spin" />
@@ -413,6 +486,33 @@ export default function PraiseView({
           <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 4 }}>
             {statusMsg}
           </div>
+          {listening && (
+            <div style={{ display: 'flex', justifyContent: 'center', gap: 8, marginTop: 10 }}>
+              {transcript && (
+                <button
+                  id="praise-finish-search-btn"
+                  type="button"
+                  className="btn-primary"
+                  style={{ padding: '6px 14px', fontSize: 12.5 }}
+                  onClick={handleManualStopAndSearch}
+                >
+                  <Search size={13} />
+                  <span>이 가사로 곡 찾기</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ padding: '6px 12px', fontSize: 12.5 }}
+                onClick={() => {
+                  stopListening();
+                  setStatusMsg('듣기를 중지했습니다.');
+                }}
+              >
+                중지
+              </button>
+            </div>
+          )}
         </div>
 
         <form
