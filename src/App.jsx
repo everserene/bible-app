@@ -23,12 +23,15 @@ import {
 } from './data/booksMeta';
 import {
   DEFAULT_PROFILE,
+  createProfileRecord,
   deleteCustomTranslation,
+  deleteProfileData,
   deleteRecording,
   deleteSheet,
   listCustomTranslations,
   listRecordings,
   listSheets,
+  loadActiveProfileId,
   loadApiConfig,
   loadBookmarks,
   loadChapterInk,
@@ -37,9 +40,10 @@ import {
   loadHistory,
   loadLastPosition,
   loadNotes,
-  loadProfile,
+  loadProfiles,
   loadReadChapters,
   loadSettings,
+  saveActiveProfileId,
   saveApiConfig,
   saveBookmarks,
   saveChapterInk,
@@ -49,7 +53,7 @@ import {
   saveHistory,
   saveLastPosition,
   saveNotes,
-  saveProfile,
+  saveProfiles,
   saveReadChapters,
   saveRecording,
   saveSettings,
@@ -74,9 +78,33 @@ import { ActiveRecordingBar, SaveRecordingModal } from './components/RecordingBa
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('read'); // 'read' | 'search' | 'praise' | 'library' | 'plan' | 'today'
-  const [settings, setSettings] = useState(() => loadSettings());
-  const [profile, setProfile] = useState(() => loadProfile());
+
+  // Multi-profile state (existing user data migrates cleanly to 'default' profile)
+  const [profiles, setProfiles] = useState(() => loadProfiles());
+  const [activeProfileId, setActiveProfileId] = useState(() => {
+    const list = loadProfiles();
+    const savedId = loadActiveProfileId();
+    return list.some((p) => p.id === savedId) ? savedId : list[0].id;
+  });
+  const profile = useMemo(
+    () => profiles.find((p) => p.id === activeProfileId) || profiles[0] || DEFAULT_PROFILE,
+    [profiles, activeProfileId]
+  );
   const [profileModalOpen, setProfileModalOpen] = useState(false);
+
+  // Pair settings with their owning profileId so switching profiles never cross-writes settings
+  const [settingsState, setSettingsState] = useState(() => ({
+    profileId: activeProfileId,
+    value: loadSettings(activeProfileId),
+  }));
+  const settings = settingsState.value;
+  const setSettings = useCallback((updater) => {
+    setSettingsState((prev) => {
+      const nextVal = typeof updater === 'function' ? updater(prev.value) : updater;
+      saveSettings(nextVal, prev.profileId);
+      return { profileId: prev.profileId, value: nextVal };
+    });
+  }, []);
 
   // Dedicated NKRV data sources: user-imported local files (IndexedDB) + optional Bible API config
   const [translations, setTranslations] = useState([]);
@@ -116,8 +144,8 @@ export default function App() {
   const meterRafRef = useRef(null);
   const recLevelRef = useRef(0);
 
-  // Resume last reading position on startup
-  const initialSavedPos = useMemo(() => loadLastPosition(), []);
+  // Resume active profile's last reading position on startup
+  const initialSavedPos = useMemo(() => loadLastPosition(activeProfileId), [activeProfileId]);
   const [bookId, setBookId] = useState(initialSavedPos?.bookId ?? 0);
   const [chapter, setChapter] = useState(initialSavedPos?.chapter ?? 1);
   const [focusVerse, setFocusVerse] = useState(initialSavedPos?.verse ?? 1);
@@ -138,12 +166,12 @@ export default function App() {
     return '';
   });
 
-  // User data states
-  const [history, setHistory] = useState(() => loadHistory());
-  const [highlights, setHighlights] = useState(() => loadHighlights());
-  const [bookmarks, setBookmarks] = useState(() => loadBookmarks());
-  const [notes, setNotes] = useState(() => loadNotes());
-  const [readChapters, setReadChapters] = useState(() => loadReadChapters());
+  // Per-profile user data states
+  const [history, setHistory] = useState(() => loadHistory(activeProfileId));
+  const [highlights, setHighlights] = useState(() => loadHighlights(activeProfileId));
+  const [bookmarks, setBookmarks] = useState(() => loadBookmarks(activeProfileId));
+  const [notes, setNotes] = useState(() => loadNotes(activeProfileId));
+  const [readChapters, setReadChapters] = useState(() => loadReadChapters(activeProfileId));
 
   // Modals & transient UI
   const [bookPickerOpen, setBookPickerOpen] = useState(false);
@@ -164,11 +192,10 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toastMsg]);
 
-  // Apply reading theme to document root
+  // Apply active profile's reading theme to document root
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', settings.theme);
-    saveSettings(settings);
-  }, [settings]);
+  }, [settings.theme]);
 
   // Load locally saved 개역개정 translations, recordings, and praise sheets from IndexedDB
   useEffect(() => {
@@ -594,55 +621,67 @@ export default function App() {
     return secondaryLocalTranslation.books?.[bookId]?.chapters?.[chapter - 1] || null;
   }, [settings.parallelMode, secondaryLocalTranslation, bookId, chapter]);
 
-  const navigateTo = useCallback((nextBookId, nextChapter, nextVerse = 1, shouldPulse = false) => {
-    setBookId(nextBookId);
-    setChapter(nextChapter);
-    setFocusVerse(nextVerse);
-    setActiveTab('read');
-    if (shouldPulse) setPulseNonce((n) => n + 1);
-    setResumeBanner('');
+  const navigateTo = useCallback(
+    (nextBookId, nextChapter, nextVerse = 1, shouldPulse = false) => {
+      setBookId(nextBookId);
+      setChapter(nextChapter);
+      setFocusVerse(nextVerse);
+      setActiveTab('read');
+      if (shouldPulse) setPulseNonce((n) => n + 1);
+      setResumeBanner('');
 
-    saveLastPosition({
-      bookId: nextBookId,
-      chapter: nextChapter,
-      verse: nextVerse,
-      scrollY: 0,
-    });
-
-    setHistory((prev) => {
-      const filtered = prev.filter(
-        (h) => !(h.bookId === nextBookId && h.chapter === nextChapter)
+      saveLastPosition(
+        {
+          bookId: nextBookId,
+          chapter: nextChapter,
+          verse: nextVerse,
+          scrollY: 0,
+        },
+        activeProfileId
       );
-      const next = [
-        { bookId: nextBookId, chapter: nextChapter, verse: nextVerse, visitedAt: Date.now() },
-        ...filtered,
-      ].slice(0, 12);
-      saveHistory(next);
-      return next;
-    });
-  }, []);
+
+      setHistory((prev) => {
+        const filtered = prev.filter(
+          (h) => !(h.bookId === nextBookId && h.chapter === nextChapter)
+        );
+        const next = [
+          { bookId: nextBookId, chapter: nextChapter, verse: nextVerse, visitedAt: Date.now() },
+          ...filtered,
+        ].slice(0, 12);
+        saveHistory(next, activeProfileId);
+        return next;
+      });
+    },
+    [activeProfileId]
+  );
 
   const handleVisibleVerseChange = useCallback(
     (visibleVerse, scrollY) => {
-      saveLastPosition({
-        bookId,
-        chapter,
-        verse: visibleVerse,
-        scrollY,
-      });
+      saveLastPosition(
+        {
+          bookId,
+          chapter,
+          verse: visibleVerse,
+          scrollY,
+        },
+        activeProfileId
+      );
     },
-    [bookId, chapter]
+    [bookId, chapter, activeProfileId]
   );
 
-  const handleSetHighlight = useCallback((verseKey, color, style = 'highlight') => {
-    setHighlights((prev) => {
-      const next = { ...prev };
-      if (!color) delete next[verseKey];
-      else next[verseKey] = { color, style, updatedAt: Date.now() };
-      saveHighlights(next);
-      return next;
-    });
-  }, []);
+  const handleSetHighlight = useCallback(
+    (verseKey, color, style = 'highlight') => {
+      setHighlights((prev) => {
+        const next = { ...prev };
+        if (!color) delete next[verseKey];
+        else next[verseKey] = { color, style, updatedAt: Date.now() };
+        saveHighlights(next, activeProfileId);
+        return next;
+      });
+    },
+    [activeProfileId]
+  );
 
   const handleToggleBookmark = useCallback(
     (verseKey) => {
@@ -655,54 +694,58 @@ export default function App() {
           next[verseKey] = { createdAt: Date.now() };
           showToast('북마크에 추가했습니다.');
         }
-        saveBookmarks(next);
+        saveBookmarks(next, activeProfileId);
         return next;
       });
     },
-    [showToast]
+    [showToast, activeProfileId]
   );
 
-  const handleSaveNote = useCallback((verseKey, text, sketchDataUrl) => {
-    setNotes((prev) => {
-      const next = { ...prev };
-      const finalSketch =
-        sketchDataUrl !== undefined ? sketchDataUrl : prev[verseKey]?.sketchDataUrl || '';
-      if (!text && !finalSketch) {
-        delete next[verseKey];
-      } else {
-        next[verseKey] = {
-          text: text || '',
-          sketchDataUrl: finalSketch,
-          updatedAt: Date.now(),
-        };
-      }
-      saveNotes(next);
-      return next;
-    });
-  }, []);
+  const handleSaveNote = useCallback(
+    (verseKey, text, sketchDataUrl) => {
+      setNotes((prev) => {
+        const next = { ...prev };
+        const finalSketch =
+          sketchDataUrl !== undefined ? sketchDataUrl : prev[verseKey]?.sketchDataUrl || '';
+        if (!text && !finalSketch) {
+          delete next[verseKey];
+        } else {
+          next[verseKey] = {
+            text: text || '',
+            sketchDataUrl: finalSketch,
+            updatedAt: Date.now(),
+          };
+        }
+        saveNotes(next, activeProfileId);
+        return next;
+      });
+    },
+    [activeProfileId]
+  );
 
-  // Load per-chapter S-Pen ink strokes from IndexedDB whenever chapter changes
+  // Load per-profile, per-chapter S-Pen ink strokes from IndexedDB whenever chapter or profile changes
+  const scopedInkStateKey = `${activeProfileId}::${currentChapterKey}`;
   useEffect(() => {
     let cancelled = false;
-    loadChapterInk(currentChapterKey).then((strokes) => {
+    loadChapterInk(currentChapterKey, activeProfileId).then((strokes) => {
       if (!cancelled) {
-        setChapterInkState({ key: currentChapterKey, strokes });
+        setChapterInkState({ key: scopedInkStateKey, strokes });
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [currentChapterKey]);
+  }, [currentChapterKey, activeProfileId, scopedInkStateKey]);
 
   const chapterStrokes =
-    chapterInkState.key === currentChapterKey ? chapterInkState.strokes : [];
+    chapterInkState.key === scopedInkStateKey ? chapterInkState.strokes : [];
 
   const handleCommitChapterStrokes = useCallback(
     (nextStrokes) => {
-      setChapterInkState({ key: currentChapterKey, strokes: nextStrokes });
-      saveChapterInk(currentChapterKey, nextStrokes);
+      setChapterInkState({ key: scopedInkStateKey, strokes: nextStrokes });
+      saveChapterInk(currentChapterKey, nextStrokes, activeProfileId);
     },
-    [currentChapterKey]
+    [currentChapterKey, activeProfileId, scopedInkStateKey]
   );
 
   const handleSaveSheet = useCallback(async (sheetRecord) => {
@@ -734,12 +777,12 @@ export default function App() {
             updatedAt: Date.now(),
           },
         };
-        saveNotes(next);
+        saveNotes(next, activeProfileId);
         return next;
       });
       showToast('Gemini AI 해설을 묵상 노트에 저장했습니다.');
     },
-    [showToast]
+    [showToast, activeProfileId]
   );
 
   const handleToggleChapterRead = useCallback(
@@ -754,11 +797,11 @@ export default function App() {
           next[key] = Date.now();
           showToast(`${formatChapterLabel(bId, ch)} 읽기를 완료했습니다!`);
         }
-        saveReadChapters(next);
+        saveReadChapters(next, activeProfileId);
         return next;
       });
     },
-    [showToast]
+    [showToast, activeProfileId]
   );
 
   const handleMarkBookAll = useCallback(
@@ -772,7 +815,7 @@ export default function App() {
           if (markComplete) next[key] = Date.now();
           else delete next[key];
         }
-        saveReadChapters(next);
+        saveReadChapters(next, activeProfileId);
         return next;
       });
       showToast(
@@ -781,7 +824,7 @@ export default function App() {
           : `${meta.name} 완료 표시를 해제했습니다.`
       );
     },
-    [showToast]
+    [showToast, activeProfileId]
   );
 
   const handleSaveCustomTranslation = async (record) => {
@@ -864,21 +907,80 @@ export default function App() {
     }));
   };
 
-  const handleSaveProfile = (nextProfile) => {
-    setProfile(nextProfile);
-    saveProfile(nextProfile);
-    showToast(
-      nextProfile.name
-        ? `${nextProfile.name}님의 프로필을 저장했습니다.`
-        : '프로필 설정을 저장했습니다.'
-    );
-  };
+  const applyProfileWorkspace = useCallback((targetId) => {
+    saveActiveProfileId(targetId);
+    setActiveProfileId(targetId);
+    setSettingsState({ profileId: targetId, value: loadSettings(targetId) });
+    setHistory(loadHistory(targetId));
+    setHighlights(loadHighlights(targetId));
+    setBookmarks(loadBookmarks(targetId));
+    setNotes(loadNotes(targetId));
+    setReadChapters(loadReadChapters(targetId));
 
-  const handleResetProfile = () => {
-    setProfile(DEFAULT_PROFILE);
-    saveProfile(null);
-    showToast('프로필을 초기화했습니다.');
-  };
+    const nextPos = loadLastPosition(targetId);
+    const nextBook = nextPos?.bookId ?? 0;
+    const nextChap = nextPos?.chapter ?? 1;
+    const nextVerse = nextPos?.verse ?? 1;
+    setBookId(nextBook);
+    setChapter(nextChap);
+    setFocusVerse(nextVerse);
+    if (nextPos && (nextBook !== 0 || nextChap !== 1 || nextVerse > 1)) {
+      setResumeBanner(formatVerseRef(nextBook, nextChap, nextVerse));
+    } else {
+      setResumeBanner('');
+    }
+  }, []);
+
+  const handleSwitchProfile = useCallback(
+    (nextId) => {
+      const target = profiles.find((p) => p.id === nextId);
+      if (!target || nextId === activeProfileId) return;
+      applyProfileWorkspace(nextId);
+      showToast(`"${target.name || '프로필'}"로 전환했습니다.`);
+    },
+    [profiles, activeProfileId, applyProfileWorkspace, showToast]
+  );
+
+  const handleCreateProfile = useCallback(
+    (data) => {
+      const record = createProfileRecord(data);
+      const nextList = [...profiles, record];
+      setProfiles(nextList);
+      saveProfiles(nextList);
+      applyProfileWorkspace(record.id);
+      showToast(`"${record.name}" 프로필을 만들고 전환했습니다.`);
+    },
+    [profiles, applyProfileWorkspace, showToast]
+  );
+
+  const handleSaveProfile = useCallback(
+    (updated) => {
+      const nextList = profiles.map((p) =>
+        p.id === activeProfileId
+          ? { ...p, ...updated, id: activeProfileId, updatedAt: Date.now() }
+          : p
+      );
+      setProfiles(nextList);
+      saveProfiles(nextList);
+      showToast(`"${updated.name || '프로필'}" 설정을 저장했습니다.`);
+    },
+    [profiles, activeProfileId, showToast]
+  );
+
+  const handleDeleteProfile = useCallback(
+    async (idToDelete) => {
+      if (profiles.length <= 1) return;
+      const target = profiles.find((p) => p.id === idToDelete);
+      const remaining = profiles.filter((p) => p.id !== idToDelete);
+      setProfiles(remaining);
+      saveProfiles(remaining);
+      await deleteProfileData(idToDelete);
+      const fallbackId = remaining[0].id;
+      applyProfileWorkspace(fallbackId);
+      showToast(`"${target?.name || '프로필'}"을 삭제하고 "${remaining[0].name}"로 전환했습니다.`);
+    },
+    [profiles, applyProfileWorkspace, showToast]
+  );
 
   return (
     <div className="app-shell">
@@ -1328,6 +1430,9 @@ export default function App() {
 
       {profileModalOpen && (
         <ProfileModal
+          key={activeProfileId}
+          profiles={profiles}
+          activeProfileId={activeProfileId}
           profile={profile}
           stats={{
             readCount: Object.keys(readChapters).length,
@@ -1336,8 +1441,10 @@ export default function App() {
             recordingCount: recordings.length,
             sheetCount: customSheets.length,
           }}
-          onSave={handleSaveProfile}
-          onReset={handleResetProfile}
+          onSwitchProfile={handleSwitchProfile}
+          onCreateProfile={handleCreateProfile}
+          onSaveProfile={handleSaveProfile}
+          onDeleteProfile={handleDeleteProfile}
           onNotify={showToast}
           onClose={() => setProfileModalOpen(false)}
         />

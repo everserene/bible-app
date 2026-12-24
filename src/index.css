@@ -1964,6 +1964,49 @@ select:focus-visible {
   text-overflow: ellipsis;
 }
 
+.profile-switcher-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.profile-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px 5px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+  max-width: 170px;
+  transition: all 0.15s ease;
+}
+
+.profile-chip:hover {
+  background-color: var(--bg-hover);
+}
+
+.profile-chip.active {
+  background-color: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.profile-chip-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.profile-chip-add {
+  padding: 5px 11px;
+  border-style: dashed;
+  color: var(--text-secondary);
+}
+
 .profile-form-grid-2 {
   display: grid;
   grid-template-columns: 1fr 1fr;

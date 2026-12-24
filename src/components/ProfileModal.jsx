@@ -3,9 +3,10 @@ import {
   Camera,
   Check,
   Download,
-  RotateCcw,
+  Plus,
   Trash2,
   User,
+  Users,
   X,
 } from 'lucide-react';
 import { DEFAULT_PROFILE, exportPersonalBackup } from '../utils/storage';
@@ -99,16 +100,47 @@ export function ProfileAvatar({ profile, size = 34 }) {
 }
 
 export default function ProfileModal({
+  profiles = [],
+  activeProfileId,
   profile,
   stats,
-  onSave,
-  onReset,
+  onSwitchProfile,
+  onCreateProfile,
+  onSaveProfile,
+  onDeleteProfile,
   onNotify,
   onClose,
 }) {
+  const [mode, setMode] = useState('edit'); // 'edit' | 'create'
   const [draft, setDraft] = useState(() => ({ ...DEFAULT_PROFILE, ...(profile || {}) }));
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [photoError, setPhotoError] = useState('');
   const photoInputRef = useRef(null);
+
+  const handleSelectProfile = (p) => {
+    setMode('edit');
+    setConfirmDelete(false);
+    setPhotoError('');
+    setDraft({ ...DEFAULT_PROFILE, ...p });
+    if (p.id !== activeProfileId) {
+      onSwitchProfile(p.id);
+    }
+  };
+
+  const handleStartCreate = () => {
+    const nextColor = AVATAR_COLORS[profiles.length % AVATAR_COLORS.length].id;
+    const nextEmoji = AVATAR_EMOJIS[(profiles.length % (AVATAR_EMOJIS.length - 1)) + 1];
+    setMode('create');
+    setConfirmDelete(false);
+    setPhotoError('');
+    setDraft({
+      ...DEFAULT_PROFILE,
+      id: '',
+      name: '',
+      avatarColor: nextColor,
+      avatarEmoji: nextEmoji,
+    });
+  };
 
   const handlePhotoChange = async (e) => {
     const file = e.target.files?.[0];
@@ -127,19 +159,25 @@ export default function ProfileModal({
     e.preventDefault();
     const cleaned = {
       ...draft,
-      name: draft.name.trim(),
+      name: draft.name.trim() || (mode === 'create' ? `프로필 ${profiles.length + 1}` : '기본 프로필'),
       church: draft.church.trim(),
       motto: draft.motto.trim(),
       favoriteVerse: draft.favoriteVerse.trim(),
       readingGoalPerDay: Math.max(1, Math.min(20, Number(draft.readingGoalPerDay) || 3)),
     };
-    onSave(cleaned);
-    onClose();
+
+    if (mode === 'create') {
+      onCreateProfile(cleaned);
+      onClose();
+    } else {
+      onSaveProfile(cleaned);
+      onClose();
+    }
   };
 
   const handleDownloadBackup = () => {
     try {
-      const data = exportPersonalBackup();
+      const data = exportPersonalBackup(activeProfileId);
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -147,19 +185,24 @@ export default function ProfileModal({
       const ymd = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
         d.getDate()
       ).padStart(2, '0')}`;
+      const safeName = (profile?.name || '프로필').replace(/[\\/:*?"<>|\s]+/g, '_');
       a.href = url;
-      a.download = `말씀성경_프로필백업_${ymd}.json`;
+      a.download = `말씀성경_${safeName}_백업_${ymd}.json`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      onNotify?.('프로필과 묵상 기록 백업(JSON)을 저장했습니다.');
+      onNotify?.(`"${profile?.name || '현재 프로필'}" 백업(JSON)을 저장했습니다.`);
     } catch {
       onNotify?.('백업 파일을 만들지 못했습니다.');
     }
   };
 
-  const handleReset = () => {
-    onReset();
-    setDraft({ ...DEFAULT_PROFILE });
+  const handleConfirmDelete = async () => {
+    if (!confirmDelete) {
+      setConfirmDelete(true);
+      return;
+    }
+    await onDeleteProfile(activeProfileId);
+    onClose();
   };
 
   return (
@@ -167,21 +210,21 @@ export default function ProfileModal({
       className="modal-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="사용자 프로필 설정"
+      aria-label="사용자 프로필 관리"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="modal-panel" style={{ maxWidth: 520, maxHeight: '90vh' }}>
+      <div className="modal-panel" style={{ maxWidth: 540, maxHeight: '90vh' }}>
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <User size={19} style={{ color: 'var(--accent)' }} />
+            <Users size={19} style={{ color: 'var(--accent)' }} />
             <div>
               <h2 className="modal-title" style={{ margin: 0 }}>
                 사용자 프로필
               </h2>
               <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-muted)' }}>
-                이름, 교회·소그룹, 애송 성구, 프로필 사진은 이 기기에 안전하게 저장됩니다.
+                프로필별로 화면 설정·읽던 위치·밑줄·메모·통독표·S펜 필기가 따로 저장됩니다.
               </p>
             </div>
           </div>
@@ -195,21 +238,84 @@ export default function ProfileModal({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+        <form onSubmit={handleSubmit} className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 15 }}>
+          {/* Multi-Profile Switcher Bar */}
+          <div>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                marginBottom: 8,
+              }}
+            >
+              <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--text-secondary)' }}>
+                프로필 전환 ({profiles.length}개)
+              </span>
+              <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                개역개정 성경 본문은 공유됩니다
+              </span>
+            </div>
+
+            <div className="profile-switcher-strip">
+              {profiles.map((p) => {
+                const isActive = mode === 'edit' && p.id === activeProfileId;
+                return (
+                  <button
+                    key={p.id}
+                    id={`profile-switch-${p.id}`}
+                    type="button"
+                    className={`profile-chip ${isActive ? 'active' : ''}`}
+                    onClick={() => handleSelectProfile(p)}
+                  >
+                    <ProfileAvatar profile={p} size={24} />
+                    <span className="profile-chip-name">{p.name || '기본 프로필'}</span>
+                    {isActive && <Check size={13} style={{ color: 'var(--accent)', flexShrink: 0 }} />}
+                  </button>
+                );
+              })}
+
+              <button
+                id="profile-add-new-btn"
+                type="button"
+                className={`profile-chip profile-chip-add ${mode === 'create' ? 'active' : ''}`}
+                onClick={handleStartCreate}
+              >
+                <Plus size={14} />
+                <span>새 프로필</span>
+              </button>
+            </div>
+          </div>
+
+          {mode === 'create' && (
+            <div
+              style={{
+                padding: '9px 12px',
+                borderRadius: 10,
+                backgroundColor: 'var(--accent-soft)',
+                color: 'var(--accent)',
+                fontSize: 12.5,
+                fontWeight: 600,
+              }}
+            >
+              새 프로필을 만들면 화면 설정·밑줄·메모·통독 진도·S펜 필기가 깨끗하게 새로 시작됩니다.
+            </div>
+          )}
+
           {/* Live Profile Preview Card */}
           <div
             style={{
               display: 'flex',
               alignItems: 'center',
               gap: 14,
-              padding: '14px 16px',
+              padding: '13px 15px',
               borderRadius: 'var(--radius-md)',
               backgroundColor: 'var(--bg-subtle)',
               border: '1px solid var(--border)',
             }}
           >
             <div style={{ position: 'relative', flexShrink: 0 }}>
-              <ProfileAvatar profile={draft} size={64} />
+              <ProfileAvatar profile={draft} size={60} />
               <button
                 type="button"
                 id="profile-photo-upload-btn"
@@ -219,8 +325,8 @@ export default function ProfileModal({
                   position: 'absolute',
                   right: -4,
                   bottom: -4,
-                  width: 26,
-                  height: 26,
+                  width: 25,
+                  height: 25,
                   borderRadius: '50%',
                   backgroundColor: 'var(--bg-surface)',
                   border: '1px solid var(--border-strong)',
@@ -232,7 +338,7 @@ export default function ProfileModal({
                   boxShadow: 'var(--shadow-sm)',
                 }}
               >
-                <Camera size={13} />
+                <Camera size={12} />
               </button>
               <input
                 ref={photoInputRef}
@@ -244,8 +350,8 @@ export default function ProfileModal({
             </div>
 
             <div style={{ minWidth: 0, flex: 1 }}>
-              <div style={{ fontSize: 16.5, fontWeight: 700, color: 'var(--text-primary)' }}>
-                {draft.name.trim() || '이름을 설정해 주세요'}
+              <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--text-primary)' }}>
+                {draft.name.trim() || (mode === 'create' ? '새 프로필 이름 입력' : '기본 프로필')}
               </div>
               <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 2 }}>
                 {[draft.church.trim(), draft.favoriteVerse.trim()].filter(Boolean).join(' · ') ||
@@ -284,7 +390,7 @@ export default function ProfileModal({
 
           {/* Avatar Color & Badge Picker */}
           {!draft.avatarPhotoDataUrl && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
                 <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-secondary)' }}>
                   아바타 색상
@@ -363,7 +469,7 @@ export default function ProfileModal({
                 id="profile-name-input"
                 type="text"
                 className="text-input"
-                placeholder="예: 은혜, 홍길동"
+                placeholder="예: 은혜, 엄마, 설교준비"
                 maxLength={24}
                 value={draft.name}
                 onChange={(e) => setDraft((prev) => ({ ...prev, name: e.target.value }))}
@@ -438,8 +544,8 @@ export default function ProfileModal({
             />
           </label>
 
-          {/* Activity Stats Strip */}
-          {stats && (
+          {/* Activity Stats Strip (for current active profile) */}
+          {mode === 'edit' && stats && (
             <div
               style={{
                 display: 'grid',
@@ -491,37 +597,51 @@ export default function ProfileModal({
               borderTop: '1px solid var(--border)',
             }}
           >
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={handleDownloadBackup}
-                title="프로필 및 묵상 기록 JSON 백업"
-                style={{ fontSize: 12.5, padding: '7px 11px' }}
-              >
-                <Download size={14} />
-                <span>백업 저장</span>
-              </button>
-              <button
-                type="button"
-                id="profile-reset-btn"
-                className="btn-secondary"
-                onClick={handleReset}
-                title="프로필 초기화"
-                style={{ fontSize: 12.5, padding: '7px 11px' }}
-              >
-                <RotateCcw size={14} />
-                <span>초기화</span>
-              </button>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {mode === 'edit' && (
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={handleDownloadBackup}
+                  title="현재 프로필 설정 및 묵상 기록 JSON 백업"
+                  style={{ fontSize: 12.5, padding: '7px 10px' }}
+                >
+                  <Download size={14} />
+                  <span>백업</span>
+                </button>
+              )}
+              {mode === 'edit' && profiles.length > 1 && (
+                <button
+                  type="button"
+                  id="profile-delete-btn"
+                  className="btn-ghost-danger"
+                  onClick={handleConfirmDelete}
+                  style={{ fontSize: 12.5, padding: '7px 10px' }}
+                >
+                  <Trash2 size={14} />
+                  <span>{confirmDelete ? '정말 삭제' : '프로필 삭제'}</span>
+                </button>
+              )}
             </div>
 
             <div style={{ display: 'flex', gap: 8 }}>
-              <button type="button" className="btn-secondary" onClick={onClose}>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => {
+                  if (mode === 'create') {
+                    setMode('edit');
+                    setDraft({ ...DEFAULT_PROFILE, ...(profile || {}) });
+                  } else {
+                    onClose();
+                  }
+                }}
+              >
                 취소
               </button>
               <button id="profile-save-btn" type="submit" className="btn-primary">
                 <Check size={15} />
-                <span>프로필 저장</span>
+                <span>{mode === 'create' ? '프로필 만들기' : '프로필 저장'}</span>
               </button>
             </div>
           </div>
