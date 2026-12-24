@@ -3,7 +3,7 @@
    version path, verifies target version availability before navigating, and switches cleanly
    while preserving all shared localStorage & IndexedDB user data across the same origin. */
 
-export const CURRENT_LATEST_VERSION = 'v28';
+export const CURRENT_LATEST_VERSION = 'v29';
 
 export const FALLBACK_VERSIONS = [
   {
@@ -12,8 +12,17 @@ export const FALLBACK_VERSIONS = [
     versionTag: CURRENT_LATEST_VERSION,
     commit: 'HEAD',
     date: '',
-    summary: '온디바이스 AI 찬양 가속(WebGPU Whisper + Chrome Gemini Nano 하이브리드 · 기기별 켜기/끄기)',
+    summary: '갤럭시 Adreno WebGPU 파이프라인 오류 자동 감지 및 고속 SIMD WASM 자동 전환 + 오류 줄바꿈 수정',
     path: './',
+  },
+  {
+    id: 'v28',
+    label: 'v28',
+    versionTag: 'v28',
+    commit: '8a76b13',
+    date: '',
+    summary: '온디바이스 AI 찬양 가속(WebGPU Whisper + Chrome Gemini Nano 하이브리드 · 기기별 켜기/끄기)',
+    path: './versions/v28/',
   },
   {
     id: 'v27',

@@ -1859,7 +1859,14 @@ export default function PraiseView({
                   )}
 
                   {onDeviceState.status === 'error' && onDeviceState.error && (
-                    <div style={{ color: 'var(--danger, #dc2626)' }}>
+                    <div
+                      style={{
+                        color: 'var(--danger, #dc2626)',
+                        overflowWrap: 'anywhere',
+                        wordBreak: 'break-word',
+                        lineHeight: 1.5,
+                      }}
+                    >
                       오류: {onDeviceState.error}
                     </div>
                   )}

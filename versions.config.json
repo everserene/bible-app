@@ -1,7 +1,13 @@
 {
-  "latestVersion": "v28",
-  "latestSummary": "온디바이스 AI 찬양 가속(WebGPU Whisper + Chrome Gemini Nano 하이브리드 · 기기별 켜기/끄기)",
+  "latestVersion": "v29",
+  "latestSummary": "갤럭시 Adreno WebGPU 파이프라인 오류 자동 감지 및 고속 SIMD WASM 자동 전환 + 오류 줄바꿈 수정",
   "archived": [
+    {
+      "id": "v28",
+      "commit": "8a76b13",
+      "label": "v28",
+      "summary": "온디바이스 AI 찬양 가속(WebGPU Whisper + Chrome Gemini Nano 하이브리드 · 기기별 켜기/끄기)"
+    },
     {
       "id": "v27",
       "commit": "e58aff3",

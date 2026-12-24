@@ -139,6 +139,8 @@ export function warmupOnDeviceWhisper(onProgress, signal = null) {
       if (data.id !== id) return;
       if (data.type === 'progress') {
         onProgress?.(data);
+      } else if (data.type === 'stage') {
+        onProgress?.({ file: data.message, progress: null });
       } else if (data.type === 'ready') {
         workerReadyInfo = { device: data.device, model: data.model };
         cleanup();
