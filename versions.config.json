@@ -1,7 +1,13 @@
 {
-  "latestVersion": "v22",
-  "latestSummary": "중간 절부터 읽어도 즉시 정확히 탐색(1절 편향 제거·중간 점프 지원) + 1프레임(~16ms) 초저지연 반영",
+  "latestVersion": "v23",
+  "latestSummary": "읽는 동안 끊기지 않는 순수 속도 싱크 연속 스크롤(급스크롤 차단) + 중간 절 자동 인식",
   "archived": [
+    {
+      "id": "v22",
+      "commit": "87c9ad9",
+      "label": "v22",
+      "summary": "중간 절부터 읽어도 즉시 탐색(1절 편향 제거) + 1프레임(~16ms) 초저지연 반영"
+    },
     {
       "id": "v21",
       "commit": "714e93b",

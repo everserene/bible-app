@@ -398,8 +398,8 @@ export default function App() {
         cameraRafRef.current = 0;
         return;
       }
-      const maxStep = 720 * dt;
-      const step = Math.max(-maxStep, Math.min(maxStep, diff * Math.min(0.24, dt * 7.2)));
+      const maxStep = 260 * dt;
+      const step = Math.max(-maxStep, Math.min(maxStep, diff * Math.min(0.16, dt * 4.5)));
       carry += step;
       const whole = Math.trunc(carry);
       if (whole !== 0) {
@@ -412,9 +412,10 @@ export default function App() {
     cameraRafRef.current = requestAnimationFrame(glide);
   }, []);
 
-  // Continuous 60fps Speed-Synced Teleprompter for Follow-Reading mode:
-  // - Scrolls continuously (no dead-zone jumps!), matching the user's real-time reading velocity:
-  //   faster reading smoothly accelerates scroll; slower reading slows down; pausing coasts cleanly to 0.
+  // Continuous 60fps Anti-Surge Teleprompter for Follow-Reading mode:
+  // - Keeps scrolling gently little by little while reading so it NEVER pauses-then-surges!
+  // - Uses gentle proportional sync (0.65x), strict speed cap (<= 92 px/s), and acceleration slew limit
+  //   so speed adapts smoothly to fast/slow reading with zero sudden jumps.
   useEffect(() => {
     if (!followReading || activeTab !== 'read') return undefined;
 
@@ -463,40 +464,39 @@ export default function App() {
         if (el) {
           const vh = window.innerHeight || 780;
           const rect = el.getBoundingClientRect();
-          const focalY = Math.max(162, Math.round(vh * 0.32));
+          const focalY = Math.max(162, Math.round(vh * 0.34));
           const intraOffset = Math.max(0, Math.min(1, tp.progress)) * Math.max(0, rect.height - 28);
           const lineY = rect.top + intraOffset;
           const errorPx = lineY - focalY;
 
           const silenceMs = tp.lastSpeechTs ? now - tp.lastSpeechTs : 9999;
+          // Keep scrolling steadily across normal Android STT 1~2s packet gaps while reading
           let coastFactor = 1;
-          if (silenceMs > 900) {
-            coastFactor = Math.max(0, 1 - (silenceMs - 900) / 550);
+          if (silenceMs > 2200) {
+            coastFactor = Math.max(0, 1 - (silenceMs - 2200) / 800);
           }
 
-          // Feedforward measured reading velocity + proportional focal-line sync:
-          // - Reading faster -> higher liveVelPxSec & positive errorPx -> smooth speed-up
-          // - Reading slower -> lower liveVelPxSec & negative errorPx -> smooth slow-down / wait
-          // - Paused -> coasts smoothly down to 0 px/s
           let targetVel = 0;
           if (coastFactor > 0) {
-            const baseFeed = tp.liveVelPxSec * coastFactor;
-            if (errorPx >= -18) {
-              targetVel = Math.max(0, baseFeed + errorPx * 2.2);
-            } else {
-              // Scroll crept slightly ahead of reader -> slow down smoothly and let reader catch up
-              targetVel = Math.max(0, baseFeed * Math.max(0, 1 + errorPx / 70));
-            }
-            targetVel = Math.min(260, targetVel);
-          } else if (errorPx > 45) {
-            // Even right after a pause, if reader ended well below focal line, finish gentle catch-up
-            targetVel = Math.min(140, errorPx * 1.6);
+            // Pure speed-synced continuous scrolling: adjust speed smoothly up/down, never stop abruptly while reading!
+            const baseFeed = Math.max(12, Math.min(68, tp.liveVelPxSec)) * coastFactor;
+            const speedSyncAdj = Math.max(-baseFeed * 0.42, Math.min(28, errorPx * 0.45));
+            targetVel = Math.max(8 * coastFactor, baseFeed + speedSyncAdj);
+            targetVel = Math.min(88, targetVel);
           }
 
-          tp.smoothVelPxSec += (targetVel - tp.smoothVelPxSec) * Math.min(1, dtSec * 6.2);
+          // Slew-rate limited velocity change -> pure gradual speed sync, zero sudden lurches!
+          const maxUp = 36 * dtSec;
+          const maxDown = 48 * dtSec;
+          const vDiff = targetVel - tp.smoothVelPxSec;
+          if (vDiff > 0) {
+            tp.smoothVelPxSec += Math.min(maxUp, vDiff);
+          } else {
+            tp.smoothVelPxSec += Math.max(-maxDown, vDiff);
+          }
 
           const maxScroll = Math.max(0, document.documentElement.scrollHeight - vh);
-          if (tp.smoothVelPxSec > 0.4 && window.scrollY < maxScroll - 0.5) {
+          if (tp.smoothVelPxSec > 0.35 && window.scrollY < maxScroll - 0.5) {
             carryPx += tp.smoothVelPxSec * dtSec;
             const wholePx = Math.trunc(carryPx);
             if (wholePx >= 1) {
@@ -608,19 +608,25 @@ export default function App() {
             });
 
             const tp = followTeleprompterRef.current;
+            const el = document.getElementById(`verse-${res.confirmedVerse}`);
             if (res.relocated) {
-              // Locked onto a middle/distant verse -> glide directly to it & reset velocity anchor cleanly
+              // Locked onto a middle/distant verse: only jump-scroll if off-screen; if visible, just flow continuously!
               tp.lastDocY = null;
-              tp.smoothVelPxSec = 0;
               tp.verse = res.confirmedVerse;
               tp.progress = res.progressInVerse;
               tp.lastSpeechTs = now;
-              scrollToReadingVerseOnce(res.confirmedVerse);
+              if (el) {
+                const r = el.getBoundingClientRect();
+                const vh = window.innerHeight || 780;
+                if (r.top < 110 || r.bottom > vh - 50) {
+                  tp.smoothVelPxSec = 0;
+                  scrollToReadingVerseOnce(res.confirmedVerse);
+                }
+              }
               return;
             }
 
             // Measure live reading velocity in document px/sec to drive continuous teleprompter sync!
-            const el = document.getElementById(`verse-${res.confirmedVerse}`);
             if (el) {
               const rect = el.getBoundingClientRect();
               const intra = Math.max(0, Math.min(1, res.progressInVerse)) * Math.max(0, rect.height - 28);
@@ -1100,7 +1106,7 @@ export default function App() {
           }
         }
 
-        // Continuous 60fps Speed-Synced Teleprompter Scroll (no dead-zone jumps!)
+        // Continuous 60fps Anti-Surge Teleprompter Scroll (always glides gently, never jumps!)
         if (
           settings.recordAutoScroll &&
           !userTouchingScrollRef.current &&
@@ -1113,26 +1119,31 @@ export default function App() {
             const rect = el.getBoundingClientRect();
             const vLen = Math.max(6, (versesList[cur.verse - 1] || '').length);
             const prog = Math.min(1, cur.charFloat / vLen);
-            const focalY = Math.max(162, Math.round(vh * 0.32));
+            const focalY = Math.max(162, Math.round(vh * 0.34));
             const lineY = rect.top + prog * Math.max(0, rect.height - 24);
             const errorPx = lineY - focalY;
 
-            // Compute natural feedforward scroll velocity matching this verse's pixel height & live reading rate
+            // Natural feedforward scroll velocity matching this verse's pixel height & live reading rate
             const pxPerChar = Math.max(0.8, rect.height / vLen);
-            const feedVel = pxPerChar * liveCharsPerSec * coastFactor;
+            const feedVel = Math.min(72, pxPerChar * liveCharsPerSec) * coastFactor;
 
             let targetVel = 0;
             if (coastFactor > 0) {
-              if (errorPx >= -16) {
-                targetVel = Math.max(0, feedVel + errorPx * 2.1);
-              } else {
-                // Reading line is still above focal line (e.g. top of chapter) -> ease softly until reaching focal line
-                targetVel = Math.max(0, feedVel * Math.max(0, 1 + errorPx / 65));
-              }
-              targetVel = Math.min(240, targetVel);
+              // Pure speed-synced continuous scroll while reading (never halts abruptly mid-sentence!)
+              const speedSyncAdj = Math.max(-feedVel * 0.42, Math.min(28, errorPx * 0.45));
+              targetVel = Math.max(8 * coastFactor, feedVel + speedSyncAdj);
+              targetVel = Math.min(88, targetVel);
             }
 
-            smoothScrollVel += (targetVel - smoothScrollVel) * Math.min(1, dtSec * 6.0);
+            // Slew-rate limited velocity change -> silky gradual speed sync, zero sudden surges!
+            const maxUp = 36 * dtSec;
+            const maxDown = 48 * dtSec;
+            const vDiff = targetVel - smoothScrollVel;
+            if (vDiff > 0) {
+              smoothScrollVel += Math.min(maxUp, vDiff);
+            } else {
+              smoothScrollVel += Math.max(-maxDown, vDiff);
+            }
 
             const maxScroll = Math.max(0, document.documentElement.scrollHeight - vh);
             if (smoothScrollVel > 0.35 && window.scrollY < maxScroll - 0.5) {
