@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
+  Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
   ExternalLink,
   KeyRound,
   Languages,
@@ -40,13 +42,31 @@ const QUICK_AI_PROMPTS = [
   },
 ];
 
+function buildGeminiAppPrompt(verseContext, instruction) {
+  const lines = [
+    `[${verseContext.ref} 성경 구절 심화 해설 요청]`,
+    '',
+    verseContext.korean ? `• 한국어(${verseContext.koreanName}): ${verseContext.korean}` : '',
+    verseContext.web ? `• 영어(WEB): ${verseContext.web}` : '',
+    verseContext.kjv ? `• 영어(KJV): ${verseContext.kjv}` : '',
+    verseContext.originalPlain
+      ? `• 원어(${verseContext.originalLangLabel}): ${verseContext.originalPlain}`
+      : '',
+    verseContext.strongsList?.length
+      ? `• 주요 원어 단어: ${verseContext.strongsList.join(', ')}`
+      : '',
+    '',
+    `요청: ${instruction}`,
+  ].filter((line, i, arr) => !(line === '' && arr[i - 1] === ''));
+  return lines.join('\n').trim();
+}
+
 function renderFormattedLines(text) {
   const lines = String(text || '').split('\n');
   return lines.map((line, idx) => {
     const trimmed = line.trim();
     if (!trimmed) return <div key={idx} style={{ height: 8 }} />;
 
-    // Render **bold** spans safely without dangerouslySetInnerHTML
     const parts = line.split(/(\*\*[^*]+\*\*)/g).map((seg, sIdx) => {
       if (seg.startsWith('**') && seg.endsWith('**') && seg.length > 4) {
         return <strong key={sIdx}>{seg.slice(2, -2)}</strong>;
@@ -91,6 +111,7 @@ export default function VerseStudyModal({
   onSaveGeminiConfig,
   onChangeVerse,
   onSaveAiToNote,
+  onNotify,
   onClose,
 }) {
   const [tab, setTab] = useState(initialTab); // 'languages' | 'ai'
@@ -110,10 +131,15 @@ export default function VerseStudyModal({
     entry: null,
   });
 
-  // Gemini AI config & conversation state
+  // Gemini App quick-launch state
+  const [copiedId, setCopiedId] = useState('');
+  const [customAppQuestion, setCustomAppQuestion] = useState('');
+
+  // Optional Gemini API Key state (for in-app responses)
   const [keyDraft, setKeyDraft] = useState(geminiConfig?.apiKey || '');
   const [modelDraft, setModelDraft] = useState(geminiConfig?.model || 'gemini-2.5-flash');
-  const [editingKey, setEditingKey] = useState(!geminiConfig?.apiKey);
+  const [showApiPanel, setShowApiPanel] = useState(Boolean(geminiConfig?.apiKey));
+  const [editingKey, setEditingKey] = useState(false);
   const [aiMessages, setAiMessages] = useState([]);
   const [aiInput, setAiInput] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
@@ -123,6 +149,7 @@ export default function VerseStudyModal({
   const verseKey = makeVerseKey(bookId, chapter, verse);
   const bookMeta = BOOKS_META[bookId];
   const isOT = bookMeta?.testament === 'OT';
+  const hasApiKey = Boolean(geminiConfig?.apiKey);
 
   // Fetch WEB + KJV + WLCa/SBLGNT for the selected verse
   useEffect(() => {
@@ -155,7 +182,12 @@ export default function VerseStudyModal({
     setSelectedToken(tok);
     const primaryCode = tok.strongs?.[0];
     if (!primaryCode) {
-      setDictState({ code: '', loading: false, error: '이 단어에는 연결된 스트롱 번호가 없습니다.', entry: null });
+      setDictState({
+        code: '',
+        loading: false,
+        error: '이 단어에는 연결된 스트롱 번호가 없습니다.',
+        entry: null,
+      });
       return;
     }
     setDictState({ code: primaryCode, loading: true, error: '', entry: null });
@@ -189,22 +221,44 @@ export default function VerseStudyModal({
     };
   }, [verseRef, koreanText, activeTranslationName, bundle, isOT]);
 
+  const handleOpenInGeminiApp = async (instruction, tag = 'default', shouldOpen = true) => {
+    const fullPrompt = buildGeminiAppPrompt(verseContext, instruction);
+    try {
+      await navigator.clipboard.writeText(fullPrompt);
+      setCopiedId(tag);
+      setTimeout(() => setCopiedId(''), 2200);
+      onNotify?.(
+        shouldOpen
+          ? '본문·원어 질문이 복사되었습니다! 열린 Gemini에 붙여넣기 하세요.'
+          : '본문·원어 질문을 클립보드에 복사했습니다.'
+      );
+    } catch {
+      onNotify?.('클립보드 자동 복사가 차단되었습니다. 아래 텍스트를 복사해 주세요.');
+    }
+    if (shouldOpen) {
+      window.open('https://gemini.google.com/app', '_blank', 'noopener,noreferrer');
+    }
+  };
+
   const handleSaveKey = () => {
     const clean = keyDraft.replace(/\s+/g, '');
     onSaveGeminiConfig({ apiKey: clean, model: modelDraft });
-    if (clean) setEditingKey(false);
+    if (clean) {
+      setEditingKey(false);
+      setShowApiPanel(true);
+    }
   };
 
-  const handleAskGemini = async (promptText) => {
+  const handleAskGeminiApi = async (promptText) => {
     const cleanPrompt = promptText.trim();
     if (!cleanPrompt || aiLoading) return;
     if (!geminiConfig?.apiKey) {
-      setEditingKey(true);
-      setTab('ai');
+      await handleOpenInGeminiApp(cleanPrompt, 'custom', true);
       return;
     }
 
     setTab('ai');
+    setShowApiPanel(true);
     setAiError('');
     const nextHistory = [...aiMessages, { role: 'user', text: cleanPrompt }];
     setAiMessages(nextHistory);
@@ -368,6 +422,7 @@ export default function VerseStudyModal({
                         alignItems: 'center',
                         justifyContent: 'space-between',
                         gap: 8,
+                        flexWrap: 'wrap',
                         marginBottom: 10,
                       }}
                     >
@@ -446,7 +501,7 @@ export default function VerseStudyModal({
                           marginBottom: 8,
                         }}
                       >
-                        <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
+                        <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
                           <strong style={{ fontSize: isOT ? 22 : 18 }}>{selectedToken.word}</strong>
                           {selectedToken.strongs.map((s) => (
                             <span
@@ -475,7 +530,7 @@ export default function VerseStudyModal({
                           className="btn-secondary"
                           style={{ padding: '5px 10px', fontSize: 12 }}
                           onClick={() =>
-                            handleAskGemini(
+                            handleAskGeminiApi(
                               `${verseRef}에 나오는 원어 단어 "${selectedToken.word}" (${selectedToken.strongs.join(', ')})의 발음, 어원, 문법, 이 구절에서의 깊은 의미를 한국어로 자세히 설명해 주세요.`
                             )
                           }
@@ -492,7 +547,15 @@ export default function VerseStudyModal({
                       ) : dictState.error ? (
                         <div style={{ fontSize: 13, color: 'var(--danger)' }}>{dictState.error}</div>
                       ) : dictState.entry ? (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13.5, lineHeight: 1.6 }}>
+                        <div
+                          style={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 6,
+                            fontSize: 13.5,
+                            lineHeight: 1.6,
+                          }}
+                        >
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, color: 'var(--text-secondary)' }}>
                             {dictState.entry.transliteration && (
                               <span>
@@ -547,220 +610,342 @@ export default function VerseStudyModal({
             </>
           )}
 
-          {/* TAB 2: Gemini AI Bible Study */}
+          {/* TAB 2: Gemini AI Bible Study (1-Click My Gemini App + Optional In-App API) */}
           {tab === 'ai' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              {/* Gemini API Key Setup / Settings Toggle */}
-              {editingKey ? (
-                <div className="study-card" style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
-                  <div
-                    className="setting-group-label"
-                    style={{ marginBottom: 0, flexWrap: 'wrap', gap: 6 }}
-                  >
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      <KeyRound size={14} style={{ color: 'var(--accent)' }} />
-                      Gemini API 키 연결 (무료 키 발급 가능)
-                    </span>
-                    <a
-                      href="https://aistudio.google.com/apikey"
-                      target="_blank"
-                      rel="noreferrer"
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 4,
-                        color: 'var(--accent)',
-                        textDecoration: 'none',
-                        fontSize: 12,
-                      }}
-                    >
-                      Google AI Studio에서 키 발급
-                      <ExternalLink size={12} />
-                    </a>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              {/* Primary Card: Direct My Gemini Account Launch (No API Key Required) */}
+              <div
+                className="study-card"
+                style={{
+                  borderColor: 'var(--accent)',
+                  backgroundColor: 'var(--bg-page)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 11,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 700, fontSize: 14.5 }}>
+                    <Sparkles size={16} style={{ color: 'var(--accent)' }} />
+                    내 Gemini 앱/웹으로 바로 질문하기
                   </div>
+                  <span
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 700,
+                      padding: '2px 8px',
+                      borderRadius: 999,
+                      backgroundColor: 'var(--accent-soft)',
+                      color: 'var(--accent)',
+                    }}
+                  >
+                    API 키 불필요
+                  </span>
+                </div>
 
-                  <input
-                    id="gemini-api-key-input"
-                    type="password"
-                    value={keyDraft}
-                    onChange={(e) => setKeyDraft(e.target.value)}
-                    placeholder="AIza... (Google AI Studio API Key)"
-                    className="search-input"
-                    style={{ height: 40, padding: '0 12px', fontSize: 13.5 }}
-                  />
+                <p style={{ margin: 0, fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+                  현재 구절의 <strong>개역개정 + 영어(WEB/KJV) + 원어({isOT ? '히브리어' : '헬라어'})·스트롱 번호</strong>를
+                  질문 형태로 자동 복사한 뒤 내 <strong>Gemini Pro 계정</strong>을 바로 엽니다. 붙여넣기 한 번만 하시면 됩니다.
+                </p>
 
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                    <select
-                      aria-label="Gemini 모델 선택"
-                      value={modelDraft}
-                      onChange={(e) => setModelDraft(e.target.value)}
-                      style={{
-                        height: 38,
-                        padding: '0 10px',
-                        borderRadius: 9,
-                        border: '1px solid var(--border-strong)',
-                        backgroundColor: 'var(--bg-surface)',
-                        fontSize: 13,
-                      }}
-                    >
-                      <option value="gemini-2.5-flash">Gemini 2.5 Flash (빠름 · 추천)</option>
-                      <option value="gemini-2.5-pro">Gemini 2.5 Pro (심층 주해)</option>
-                    </select>
-
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 8 }}>
+                  {QUICK_AI_PROMPTS.map((q) => (
                     <button
-                      id="save-gemini-key-btn"
+                      key={q.id}
+                      id={`gemini-app-btn-${q.id}`}
                       type="button"
                       className="btn-primary"
-                      style={{ marginLeft: 'auto' }}
-                      onClick={handleSaveKey}
+                      style={{ padding: '9px 11px', fontSize: 12.5 }}
+                      onClick={() => handleOpenInGeminiApp(q.prompt, q.id, true)}
                     >
-                      API 키 저장
+                      {copiedId === q.id ? <Check size={14} /> : <ExternalLink size={14} />}
+                      {q.label}
                     </button>
-                  </div>
-
-                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.5 }}>
-                    API 키는 외부 서버에 저장되지 않고 현재 브라우저(LocalStorage)에만 보관되며,
-                    음성 구절 찾기 AI와 원어·성경 해설에 함께 사용됩니다.
-                  </div>
+                  ))}
                 </div>
-              ) : (
+
+                {/* Custom question -> copy & open Gemini */}
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const q =
+                      customAppQuestion.trim() || QUICK_AI_PROMPTS[0].prompt;
+                    handleOpenInGeminiApp(q, 'custom-app', true);
+                    setCustomAppQuestion('');
+                  }}
+                  style={{ display: 'flex', gap: 7 }}
+                >
+                  <input
+                    id="gemini-app-custom-input"
+                    type="text"
+                    value={customAppQuestion}
+                    onChange={(e) => setCustomAppQuestion(e.target.value)}
+                    placeholder="직접 질문 입력 후 Gemini 열기 (비우면 원어·문맥 해설)"
+                    className="search-input"
+                    style={{ height: 38, padding: '0 12px', fontSize: 13, flex: 1 }}
+                  />
+                  <button
+                    id="gemini-app-copy-only-btn"
+                    type="button"
+                    className="btn-secondary"
+                    style={{ padding: '0 11px', fontSize: 12.5 }}
+                    title="질문 프롬프트만 복사"
+                    onClick={() =>
+                      handleOpenInGeminiApp(
+                        customAppQuestion.trim() || QUICK_AI_PROMPTS[0].prompt,
+                        'copy-only',
+                        false
+                      )
+                    }
+                  >
+                    <Copy size={14} />
+                    복사
+                  </button>
+                  <button
+                    id="gemini-app-open-btn"
+                    type="submit"
+                    className="btn-primary"
+                    style={{ padding: '0 13px', fontSize: 12.5 }}
+                  >
+                    <ExternalLink size={14} />
+                    열기
+                  </button>
+                </form>
+              </div>
+
+              {/* Optional Collapsible Section: In-App API Key Integration */}
+              <div className="study-card" style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
                 <div
                   style={{
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
                     gap: 8,
-                    fontSize: 12.5,
-                    color: 'var(--text-secondary)',
+                    flexWrap: 'wrap',
                   }}
                 >
-                  <span>
-                    연결됨: <strong>{geminiConfig?.model || 'gemini-2.5-flash'}</strong>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13.5, fontWeight: 700 }}>
+                    <KeyRound size={14} style={{ color: 'var(--accent)' }} />
+                    앱 안에서 바로 답변 보기 (선택 · API 키 연동)
                   </span>
                   <button
+                    id="toggle-gemini-api-section"
                     type="button"
                     className="btn-secondary"
                     style={{ padding: '4px 10px', fontSize: 12 }}
-                    onClick={() => setEditingKey(true)}
+                    onClick={() => {
+                      setShowApiPanel((v) => !v);
+                      if (!hasApiKey) setEditingKey(true);
+                    }}
                   >
-                    키·모델 변경
+                    {showApiPanel ? '접기' : hasApiKey ? '열기' : 'API 키 설정'}
                   </button>
                 </div>
-              )}
 
-              {/* 1-Tap Study Prompts */}
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
-                {QUICK_AI_PROMPTS.map((q) => (
-                  <button
-                    key={q.id}
-                    type="button"
-                    className="btn-secondary"
-                    disabled={aiLoading}
-                    style={{ padding: '7px 12px', fontSize: 12.5 }}
-                    onClick={() => handleAskGemini(q.prompt)}
-                  >
-                    <Sparkles size={13} style={{ color: 'var(--accent)' }} />
-                    {q.label}
-                  </button>
-                ))}
-              </div>
+                {showApiPanel && (
+                  <>
+                    {!hasApiKey || editingKey ? (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                        <div
+                          className="setting-group-label"
+                          style={{ marginBottom: 0, flexWrap: 'wrap', gap: 6 }}
+                        >
+                          <span>Google AI Studio 무료 API 키</span>
+                          <a
+                            href="https://aistudio.google.com/apikey"
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                              color: 'var(--accent)',
+                              textDecoration: 'none',
+                              fontSize: 12,
+                            }}
+                          >
+                            키 발급 페이지
+                            <ExternalLink size={12} />
+                          </a>
+                        </div>
 
-              {/* Conversation Messages */}
-              {aiMessages.length > 0 && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  {aiMessages.map((msg, idx) => (
-                    <div
-                      key={idx}
-                      className="study-card"
-                      style={
-                        msg.role === 'user'
-                          ? {
-                              backgroundColor: 'var(--accent-soft)',
-                              borderColor: 'var(--accent)',
-                              alignSelf: 'flex-end',
-                              maxWidth: '90%',
-                            }
-                          : { backgroundColor: 'var(--bg-page)' }
-                      }
-                    >
-                      <div style={{ fontSize: 13.5 }}>
-                        {msg.role === 'model' ? renderFormattedLines(msg.text) : msg.text}
+                        <input
+                          id="gemini-api-key-input"
+                          type="password"
+                          value={keyDraft}
+                          onChange={(e) => setKeyDraft(e.target.value)}
+                          placeholder="AIza... (Google AI Studio API Key)"
+                          className="search-input"
+                          style={{ height: 38, padding: '0 12px', fontSize: 13.5 }}
+                        />
+
+                        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                          <select
+                            aria-label="Gemini 모델 선택"
+                            value={modelDraft}
+                            onChange={(e) => setModelDraft(e.target.value)}
+                            style={{
+                              height: 36,
+                              padding: '0 10px',
+                              borderRadius: 9,
+                              border: '1px solid var(--border-strong)',
+                              backgroundColor: 'var(--bg-surface)',
+                              fontSize: 13,
+                            }}
+                          >
+                            <option value="gemini-2.5-flash">Gemini 2.5 Flash (빠름 · 추천)</option>
+                            <option value="gemini-2.5-pro">Gemini 2.5 Pro (심층 주해)</option>
+                          </select>
+
+                          <button
+                            id="save-gemini-key-btn"
+                            type="button"
+                            className="btn-primary"
+                            style={{ marginLeft: 'auto', padding: '7px 13px', fontSize: 13 }}
+                            onClick={handleSaveKey}
+                          >
+                            API 키 저장
+                          </button>
+                        </div>
                       </div>
-                      {msg.role === 'model' && (
-                        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 10 }}>
+                    ) : (
+                      <>
+                        <div
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            fontSize: 12.5,
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
+                          <span>
+                            연결 모델: <strong>{geminiConfig?.model || 'gemini-2.5-flash'}</strong>
+                          </span>
                           <button
                             type="button"
                             className="btn-secondary"
-                            style={{ padding: '5px 10px', fontSize: 12 }}
-                            onClick={() => onSaveAiToNote(verseKey, msg.text)}
+                            style={{ padding: '4px 9px', fontSize: 11.5 }}
+                            onClick={() => setEditingKey(true)}
                           >
-                            <NotebookPen size={13} />
-                            묵상 노트에 저장
+                            키·모델 변경
                           </button>
                         </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
 
-              {aiLoading && (
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    fontSize: 13.5,
-                    color: 'var(--text-secondary)',
-                    padding: '6px 4px',
-                  }}
-                >
-                  <Loader2 size={16} className="spin" />
-                  Gemini AI가 원어와 문맥을 분석하고 있습니다...
-                </div>
-              )}
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
+                          {QUICK_AI_PROMPTS.map((q) => (
+                            <button
+                              key={q.id}
+                              type="button"
+                              className="btn-secondary"
+                              disabled={aiLoading}
+                              style={{ padding: '6px 11px', fontSize: 12.5 }}
+                              onClick={() => handleAskGeminiApi(q.prompt)}
+                            >
+                              <Sparkles size={13} style={{ color: 'var(--accent)' }} />
+                              {q.label}
+                            </button>
+                          ))}
+                        </div>
 
-              {aiError && (
-                <div
-                  style={{
-                    padding: '10px 13px',
-                    borderRadius: 10,
-                    backgroundColor: 'var(--danger-soft)',
-                    color: 'var(--danger)',
-                    fontSize: 13,
-                  }}
-                >
-                  {aiError}
-                </div>
-              )}
+                        {aiMessages.length > 0 && (
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                            {aiMessages.map((msg, idx) => (
+                              <div
+                                key={idx}
+                                className="study-card"
+                                style={
+                                  msg.role === 'user'
+                                    ? {
+                                        backgroundColor: 'var(--accent-soft)',
+                                        borderColor: 'var(--accent)',
+                                        alignSelf: 'flex-end',
+                                        maxWidth: '90%',
+                                      }
+                                    : { backgroundColor: 'var(--bg-page)' }
+                                }
+                              >
+                                <div style={{ fontSize: 13.5 }}>
+                                  {msg.role === 'model' ? renderFormattedLines(msg.text) : msg.text}
+                                </div>
+                                {msg.role === 'model' && (
+                                  <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 10 }}>
+                                    <button
+                                      type="button"
+                                      className="btn-secondary"
+                                      style={{ padding: '5px 10px', fontSize: 12 }}
+                                      onClick={() => onSaveAiToNote(verseKey, msg.text)}
+                                    >
+                                      <NotebookPen size={13} />
+                                      묵상 노트에 저장
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        )}
 
-              {/* Free Question Form */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  handleAskGemini(aiInput);
-                }}
-                style={{ display: 'flex', gap: 8 }}
-              >
-                <input
-                  id="gemini-question-input"
-                  type="text"
-                  value={aiInput}
-                  onChange={(e) => setAiInput(e.target.value)}
-                  placeholder="이 구절에 대해 궁금한 점을 물어보세요..."
-                  className="search-input"
-                  style={{ height: 42, padding: '0 14px', fontSize: 14, flex: 1 }}
-                />
-                <button
-                  type="submit"
-                  className="btn-primary"
-                  disabled={aiLoading || !aiInput.trim()}
-                  style={{ padding: '0 15px' }}
-                  aria-label="질문 보내기"
-                >
-                  <Send size={16} />
-                </button>
-              </form>
+                        {aiLoading && (
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: 8,
+                              fontSize: 13,
+                              color: 'var(--text-secondary)',
+                            }}
+                          >
+                            <Loader2 size={15} className="spin" />
+                            Gemini AI가 원어와 문맥을 분석하고 있습니다...
+                          </div>
+                        )}
+
+                        {aiError && (
+                          <div
+                            style={{
+                              padding: '10px 13px',
+                              borderRadius: 10,
+                              backgroundColor: 'var(--danger-soft)',
+                              color: 'var(--danger)',
+                              fontSize: 13,
+                            }}
+                          >
+                            {aiError}
+                          </div>
+                        )}
+
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            handleAskGeminiApi(aiInput);
+                          }}
+                          style={{ display: 'flex', gap: 8 }}
+                        >
+                          <input
+                            id="gemini-question-input"
+                            type="text"
+                            value={aiInput}
+                            onChange={(e) => setAiInput(e.target.value)}
+                            placeholder="앱 안에서 Gemini에게 직접 질문..."
+                            className="search-input"
+                            style={{ height: 40, padding: '0 12px', fontSize: 13.5, flex: 1 }}
+                          />
+                          <button
+                            type="submit"
+                            className="btn-primary"
+                            disabled={aiLoading || !aiInput.trim()}
+                            style={{ padding: '0 14px' }}
+                            aria-label="질문 보내기"
+                          >
+                            <Send size={15} />
+                          </button>
+                        </form>
+                      </>
+                    )}
+                  </>
+                )}
+              </div>
             </div>
           )}
         </div>

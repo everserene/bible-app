@@ -791,6 +791,7 @@ export default function App() {
           onSaveGeminiConfig={handleSaveGeminiConfig}
           onChangeVerse={(nextV) => setStudyModal((s) => ({ ...s, verse: nextV }))}
           onSaveAiToNote={handleSaveAiToNote}
+          onNotify={showToast}
           onClose={() => setStudyModal((s) => ({ ...s, open: false }))}
         />
       )}
