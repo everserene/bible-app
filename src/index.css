@@ -549,6 +549,9 @@ select:focus-visible {
   padding: 8px 12px;
   border-radius: 10px;
   cursor: pointer;
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
   transition: background-color 0.16s ease, box-shadow 0.16s ease;
   scroll-margin-top: 84px;
 }

@@ -62,14 +62,25 @@ export default function ReaderView({
   const [selection, setSelection] = useState(null); // { chapterKey, verse }
   const [editingNote, setEditingNote] = useState(false);
   const [noteDraft, setNoteDraft] = useState('');
+  const [lastHighlightColor, setLastHighlightColor] = useState('amber');
   const verseRefs = useRef({});
   const scrollTimerRef = useRef(null);
+  const longPressTimerRef = useRef(null);
+  const pointerStartRef = useRef(null);
+  const longPressTriggeredRef = useRef(false);
 
   const bookMeta = BOOKS_META[bookId];
   const chapterKey = makeChapterKey(bookId, chapter);
   const isChapterRead = Boolean(readChapters[chapterKey]);
   const selectedVerse = selection?.chapterKey === chapterKey ? selection.verse : null;
   const setSelectedVerse = (v) => setSelection(v ? { chapterKey, verse: v } : null);
+
+  // Clean up any pending long-press timer on unmount or chapter change
+  useEffect(() => {
+    return () => {
+      if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+    };
+  }, [bookId, chapter]);
 
   // Scroll to target verse when jumping from search, bookmark, or resume
   useEffect(() => {
@@ -159,16 +170,62 @@ export default function ReaderView({
   const selectedBookmarked = selectedKey ? Boolean(bookmarks[selectedKey]) : false;
   const selectedNote = selectedKey ? notes[selectedKey]?.text || '' : '';
 
-  const handleSelectVerse = (vNum) => {
-    if (selectedVerse === vNum) {
-      setSelectedVerse(null);
-      setEditingNote(false);
-      return;
-    }
+  const openVerseMenu = (vNum) => {
     setSelectedVerse(vNum);
     setEditingNote(false);
     const key = makeVerseKey(bookId, chapter, vNum);
     setNoteDraft(notes[key]?.text || '');
+  };
+
+  const cancelLongPress = () => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  const handleVersePointerDown = (vNum, e) => {
+    if (e.button && e.button !== 0) return;
+    longPressTriggeredRef.current = false;
+    pointerStartRef.current = { x: e.clientX, y: e.clientY };
+    cancelLongPress();
+    longPressTimerRef.current = setTimeout(() => {
+      longPressTriggeredRef.current = true;
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(18);
+      }
+      openVerseMenu(vNum);
+    }, 430);
+  };
+
+  const handleVersePointerMove = (e) => {
+    if (!pointerStartRef.current || !longPressTimerRef.current) return;
+    const dx = Math.abs(e.clientX - pointerStartRef.current.x);
+    const dy = Math.abs(e.clientY - pointerStartRef.current.y);
+    if (dx > 10 || dy > 10) {
+      cancelLongPress();
+    }
+  };
+
+  const handleVersePointerUp = () => {
+    cancelLongPress();
+    pointerStartRef.current = null;
+  };
+
+  const handleVerseShortTap = (vNum) => {
+    // Ignore click immediately following a long press that opened the menu
+    if (longPressTriggeredRef.current) {
+      longPressTriggeredRef.current = false;
+      return;
+    }
+    // If the floating menu is already open, tapping another verse closes it and highlights cleanly
+    if (selectedVerse !== null) {
+      setSelectedVerse(null);
+      setEditingNote(false);
+    }
+    const key = makeVerseKey(bookId, chapter, vNum);
+    const existingColor = highlights[key]?.color;
+    onSetHighlight(key, existingColor ? null : lastHighlightColor);
   };
 
   const handleCopySelected = async () => {
@@ -412,11 +469,25 @@ export default function ReaderView({
                   }}
                   role="button"
                   tabIndex={0}
-                  onClick={() => handleSelectVerse(vNum)}
+                  onPointerDown={(e) => handleVersePointerDown(vNum, e)}
+                  onPointerMove={handleVersePointerMove}
+                  onPointerUp={handleVersePointerUp}
+                  onPointerCancel={handleVersePointerUp}
+                  onPointerLeave={handleVersePointerUp}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    cancelLongPress();
+                    longPressTriggeredRef.current = true;
+                    openVerseMenu(vNum);
+                  }}
+                  onClick={() => handleVerseShortTap(vNum)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
+                    if (e.key === 'Enter' && e.shiftKey) {
                       e.preventDefault();
-                      handleSelectVerse(vNum);
+                      openVerseMenu(vNum);
+                    } else if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      handleVerseShortTap(vNum);
                     }
                   }}
                   className={[
@@ -451,6 +522,7 @@ export default function ReaderView({
                     {note && (
                       <div
                         className="verse-note-preview"
+                        onPointerDown={(e) => e.stopPropagation()}
                         onClick={(e) => {
                           e.stopPropagation();
                           setSelectedVerse(vNum);
@@ -553,9 +625,11 @@ export default function ReaderView({
                 style={{ backgroundColor: opt.cssVar }}
                 aria-label={`${opt.label} 하이라이트`}
                 title={`${opt.label} 하이라이트`}
-                onClick={() =>
-                  onSetHighlight(selectedKey, selectedHighlight === opt.id ? null : opt.id)
-                }
+                onClick={() => {
+                  const nextColor = selectedHighlight === opt.id ? null : opt.id;
+                  if (nextColor) setLastHighlightColor(nextColor);
+                  onSetHighlight(selectedKey, nextColor);
+                }}
               />
             ))}
             {selectedHighlight && (
