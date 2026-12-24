@@ -477,12 +477,36 @@ export default function ChapterInkLayer({
 
     let penHovering = false;
     let penDetectedDuringStroke = false;
+    let hoverBarrelUntil = 0;
 
     const clearTextSelection = () => {
       try {
         window.getSelection?.()?.removeAllRanges?.();
       } catch {
         // Ignore selection errors
+      }
+    };
+
+    const showHoverEraserRing = (x, y) => {
+      const liveCanvas = liveCanvasRef.current;
+      if (!liveCanvas) return;
+      const w = Math.max(1, stage.clientWidth);
+      const h = Math.max(1, stage.scrollHeight);
+      liveCanvas.style.visibility = 'visible';
+      const liveCtx = syncCanvasDimensions(liveCanvas, w, h);
+      if (liveCtx) {
+        liveCtx.clearRect(0, 0, w, h);
+        drawEraserCursor(liveCtx, x, y, 20);
+      }
+    };
+
+    const hideHoverEraserRing = () => {
+      if (activeStrokeRef.current) return;
+      const liveCanvas = liveCanvasRef.current;
+      if (liveCanvas && liveCanvas.style.visibility !== 'hidden') {
+        const ctx = liveCanvas.getContext('2d');
+        ctx?.clearRect(0, 0, liveCanvas.width, liveCanvas.height);
+        liveCanvas.style.visibility = 'hidden';
       }
     };
 
@@ -518,7 +542,9 @@ export default function ChapterInkLayer({
       return false;
     };
 
-    // Suppress browser text selection handles and long-press menus in S-Pen / drawing mode
+    // Suppress browser text selection handles and long-press menus in S-Pen / drawing mode.
+    // On Galaxy Android Chrome/WebView, pressing the S-Pen side button fires `contextmenu`,
+    // so we also arm the temporary eraser window when contextmenu fires during S-Pen hover/ink mode!
     const onSelectOrContextGuard = (e) => {
       if (
         propsRef.current.inkModeActive ||
@@ -528,10 +554,17 @@ export default function ChapterInkLayer({
       ) {
         if (e.cancelable) e.preventDefault();
         clearTextSelection();
+        if (e.type === 'contextmenu' && (penHovering || propsRef.current.inkModeActive)) {
+          hoverBarrelUntil = performance.now() + 1800;
+          if (typeof e.clientX === 'number' && typeof e.clientY === 'number') {
+            const rect = stage.getBoundingClientRect();
+            showHoverEraserRing(e.clientX - rect.left, e.clientY - rect.top);
+          }
+        }
       }
     };
 
-    // Galaxy S-Pen hover detection: lock touch-action & no-select BEFORE nib hits glass!
+    // Galaxy S-Pen hover detection: lock touch-action & detect side button BEFORE nib hits glass!
     const onPointerEnterOrHover = (e) => {
       if (e.pointerType === 'pen' && propsRef.current.sPenAuto) {
         if (!penHovering) {
@@ -540,6 +573,8 @@ export default function ChapterInkLayer({
         }
       } else if (e.pointerType === 'touch' && !propsRef.current.drawMode && !activeStrokeRef.current) {
         penHovering = false;
+        hoverBarrelUntil = 0;
+        hideHoverEraserRing();
         setPenTouchLock(false);
       }
     };
@@ -547,6 +582,8 @@ export default function ChapterInkLayer({
     const onPointerLeave = (e) => {
       if (e.pointerType === 'pen' && !activeStrokeRef.current) {
         penHovering = false;
+        hoverBarrelUntil = 0;
+        hideHoverEraserRing();
         setPenTouchLock(false);
       }
     };
@@ -565,6 +602,8 @@ export default function ChapterInkLayer({
       if (!shouldCapturePointer(e)) {
         if (e.pointerType === 'touch' && !propsRef.current.drawMode) {
           penHovering = false;
+          hoverBarrelUntil = 0;
+          hideHoverEraserRing();
           setPenTouchLock(false);
         }
         return;
@@ -588,11 +627,17 @@ export default function ChapterInkLayer({
       const pt = getCoordsFromEvent(e, rect, w);
 
       const liveCanvas = liveCanvasRef.current;
-      const barrelEraser = isSPenBarrelButton(e);
+      // 3-way S-Pen side button check:
+      // 1) Standard pointer barrel/eraser flags (button 2/5, buttons & 2/32)
+      // 2) Android Chrome hover workaround (pressure===0 && buttons>0 right before contact)
+      // 3) Android WebView contextmenu armed window
+      const barrelEraser =
+        isSPenBarrelButton(e) ||
+        (e.pointerType === 'pen' && performance.now() <= hoverBarrelUntil);
 
       if (curTool === 'eraser' || barrelEraser) {
         const remaining = (strokesRef.current || []).filter(
-          (st) => !pointHitsStroke(pt.x, pt.y, st, w, 22)
+          (st) => !pointHitsStroke(pt.x, pt.y, st, w, 24)
         );
         if (remaining.length !== (strokesRef.current || []).length) {
           commit(remaining);
@@ -674,9 +719,23 @@ export default function ChapterInkLayer({
     const onPointerMove = (e) => {
       const cur = activeStrokeRef.current;
       if (!cur) {
-        if (e.pointerType === 'pen' && propsRef.current.sPenAuto && !penHovering) {
-          penHovering = true;
-          setPenTouchLock(true);
+        if (e.pointerType === 'pen') {
+          if (propsRef.current.sPenAuto && !penHovering) {
+            penHovering = true;
+            setPenTouchLock(true);
+          }
+          // Android Chrome maps S-Pen side button during hover to `pressure === 0 && buttons > 0`!
+          if (e.pressure === 0 && (e.buttons > 0 || isSPenBarrelButton(e))) {
+            hoverBarrelUntil = performance.now() + 900;
+            const rect = stage.getBoundingClientRect();
+            showHoverEraserRing(e.clientX - rect.left, e.clientY - rect.top);
+          } else if (e.pressure === 0 && e.buttons === 0) {
+            // If button was released while hovering (not armed by recent contextmenu), disarm immediately
+            if (performance.now() > hoverBarrelUntil - 1300) {
+              hoverBarrelUntil = 0;
+              hideHoverEraserRing();
+            }
+          }
         }
         return;
       }
@@ -706,7 +765,7 @@ export default function ChapterInkLayer({
         for (let i = 0; i < samples.length; i += 1) {
           const pt = getCoordsFromEvent(samples[i], rect, w);
           lastPt = pt;
-          const next = list.filter((st) => !pointHitsStroke(pt.x, pt.y, st, w, 22));
+          const next = list.filter((st) => !pointHitsStroke(pt.x, pt.y, st, w, 24));
           if (next.length !== list.length) {
             list = next;
             changed = true;
@@ -777,6 +836,7 @@ export default function ChapterInkLayer({
       const cur = activeStrokeRef.current;
       if (!cur || cur.pointerId !== e.pointerId) return;
       activeStrokeRef.current = null;
+      hoverBarrelUntil = 0;
       try {
         stage.releasePointerCapture?.(e.pointerId);
       } catch {

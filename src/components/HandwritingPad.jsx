@@ -31,6 +31,7 @@ export default function HandwritingPad({ initialDataUrl = '', onChangeDataUrl })
   const drawingRef = useRef(false);
   const activePointerIdRef = useRef(null);
   const activeErasingRef = useRef(false);
+  const hoverBarrelUntilRef = useRef(0);
   const lastPtRef = useRef(null);
   const lastMidRef = useRef(null);
   const smoothPRef = useRef(0.5);
@@ -114,7 +115,10 @@ export default function HandwritingPad({ initialDataUrl = '', onChangeDataUrl })
       // Ignore capture errors
     }
 
-    const erasingNow = isEraser || isSPenBarrelButton(e);
+    const erasingNow =
+      isEraser ||
+      isSPenBarrelButton(e) ||
+      (e.pointerType === 'pen' && performance.now() <= hoverBarrelUntilRef.current);
     activeErasingRef.current = erasingNow;
 
     const rect = canvas.getBoundingClientRect();
@@ -142,7 +146,18 @@ export default function HandwritingPad({ initialDataUrl = '', onChangeDataUrl })
   };
 
   const handlePointerMove = (e) => {
-    if (!drawingRef.current || activePointerIdRef.current !== e.pointerId) return;
+    if (!drawingRef.current) {
+      // Android Chrome S-Pen hover side button detection: pressure === 0 && buttons > 0
+      if (e.pointerType === 'pen') {
+        if (e.pressure === 0 && (e.buttons > 0 || isSPenBarrelButton(e))) {
+          hoverBarrelUntilRef.current = performance.now() + 900;
+        } else if (e.pressure === 0 && e.buttons === 0) {
+          hoverBarrelUntilRef.current = 0;
+        }
+      }
+      return;
+    }
+    if (activePointerIdRef.current !== e.pointerId) return;
     if (e.cancelable) e.preventDefault();
 
     const canvas = canvasRef.current;
@@ -198,6 +213,7 @@ export default function HandwritingPad({ initialDataUrl = '', onChangeDataUrl })
     activePointerIdRef.current = null;
     const erasingNow = activeErasingRef.current;
     activeErasingRef.current = false;
+    hoverBarrelUntilRef.current = 0;
 
     const canvas = canvasRef.current;
     if (canvas) {
@@ -285,7 +301,10 @@ export default function HandwritingPad({ initialDataUrl = '', onChangeDataUrl })
       <canvas
         ref={canvasRef}
         className="handwriting-pad-canvas"
-        onContextMenu={(e) => e.preventDefault()}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          hoverBarrelUntilRef.current = performance.now() + 1800;
+        }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
