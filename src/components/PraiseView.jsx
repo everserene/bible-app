@@ -144,7 +144,7 @@ function CustomSheetViewer({ sheet, onDelete, onClose }) {
   );
 }
 
-const MUSIC_CAPTURE_SECONDS = 10;
+const MUSIC_CAPTURE_SECONDS = 8;
 const EMPTY_BARS = Array.from({ length: 14 }, () => 8);
 
 export default function PraiseView({
@@ -180,8 +180,9 @@ export default function PraiseView({
   );
   const [aiLoading, setAiLoading] = useState(false);
   const [aiIdentified, setAiIdentified] = useState(null);
-  const [audioDiag, setAudioDiag] = useState(null); // { audioDescription, isInstrumental, usedModel, finishReason, peakPct, candidates }
+  const [audioDiag, setAudioDiag] = useState(null);
   const [lastClipUrl, setLastClipUrl] = useState('');
+  const [lastVocalClipUrl, setLastVocalClipUrl] = useState('');
   const [activeSelection, setActiveSelection] = useState(null); // { type: 'public'|'custom', item }
 
   // Upload custom sheet modal state
@@ -202,7 +203,7 @@ export default function PraiseView({
   const latestDisplayRef = useRef('');
   const fileInputRef = useRef(null);
 
-  // Raw music audio capture refs
+  // Raw music audio capture & AI cancellation refs
   const mediaStreamRef = useRef(null);
   const mediaRecorderRef = useRef(null);
   const musicChunksRef = useRef([]);
@@ -213,6 +214,9 @@ export default function PraiseView({
   const musicPeakRmsRef = useRef(0);
   const musicCanceledRef = useRef(false);
   const lastClipUrlRef = useRef('');
+  const lastVocalClipUrlRef = useRef('');
+  const lastRawBlobRef = useRef(null);
+  const aiAbortRef = useRef(null);
 
   const SpeechRec =
     typeof window !== 'undefined'
@@ -231,6 +235,33 @@ export default function PraiseView({
     } else {
       setLastClipUrl('');
     }
+  }, []);
+
+  const replaceLastVocalClipBlob = useCallback((blob) => {
+    if (lastVocalClipUrlRef.current) {
+      URL.revokeObjectURL(lastVocalClipUrlRef.current);
+      lastVocalClipUrlRef.current = '';
+    }
+    if (blob) {
+      const nextUrl = URL.createObjectURL(blob);
+      lastVocalClipUrlRef.current = nextUrl;
+      setLastVocalClipUrl(nextUrl);
+    } else {
+      setLastVocalClipUrl('');
+    }
+  }, []);
+
+  const cancelAiAnalysis = useCallback(() => {
+    if (aiAbortRef.current) {
+      try {
+        aiAbortRef.current.abort();
+      } catch {
+        // Ignore already aborted
+      }
+      aiAbortRef.current = null;
+    }
+    setAiLoading(false);
+    setStatusMsg('분석을 취소했습니다. 다시 눌러 시도해 주세요.');
   }, []);
 
   const clearTimers = useCallback(() => {
@@ -326,9 +357,21 @@ export default function PraiseView({
     () => () => {
       stopListening();
       stopMusicListening(true);
+      if (aiAbortRef.current) {
+        try {
+          aiAbortRef.current.abort();
+        } catch {
+          // Ignore already aborted
+        }
+        aiAbortRef.current = null;
+      }
       if (lastClipUrlRef.current) {
         URL.revokeObjectURL(lastClipUrlRef.current);
         lastClipUrlRef.current = '';
+      }
+      if (lastVocalClipUrlRef.current) {
+        URL.revokeObjectURL(lastVocalClipUrlRef.current);
+        lastVocalClipUrlRef.current = '';
       }
     },
     [stopListening, stopMusicListening]
@@ -346,6 +389,7 @@ export default function PraiseView({
       setAudioDiag({
         audioDescription: info.audioDescription || '',
         isInstrumental: Boolean(info.isInstrumental),
+        vocalFilterUsed: Boolean(info.vocalFilterUsed),
         usedModel: info.usedModel || '',
         finishReason: info.finishReason || '',
         peakPct,
@@ -626,9 +670,11 @@ export default function PraiseView({
       }
 
       const blob = new Blob(chunks, { type: mimeType });
+      lastRawBlobRef.current = blob;
       if (blob.size > 0) {
         replaceLastClipBlob(blob);
       }
+      replaceLastVocalClipBlob(null);
       if (blob.size < 1200 || peakRms < 0.004) {
         setStatusMsg(
           '소리가 거의 녹음되지 않았습니다. 노래가 나오는 다른 폰 스피커에 가까이 대고 볼륨을 조금 높여 다시 시도해 주세요.'
@@ -636,7 +682,18 @@ export default function PraiseView({
         return;
       }
 
+      if (aiAbortRef.current) {
+        try {
+          aiAbortRef.current.abort();
+        } catch {
+          // Ignore
+        }
+      }
+      const ctrl = new AbortController();
+      aiAbortRef.current = ctrl;
+
       setAiLoading(true);
+      setStatusMsg('녹음 완료 · 오디오 분석을 시작합니다...');
       try {
         // Engine 1: AudD acoustic audio fingerprinting (works even on pure 4-second instrumental intros!)
         if (auddToken) {
@@ -645,12 +702,14 @@ export default function PraiseView({
             const auddHit = await identifyPraiseWithAudD({
               apiToken: auddToken,
               audioBlob: blob,
+              signal: ctrl.signal,
             });
             if (auddHit && auddHit.title) {
               applyAiPraiseResult(auddHit, peakPct);
               return;
             }
           } catch (auddErr) {
+            if (ctrl.signal.aborted) return;
             if (!geminiConfig?.apiKey) {
               setStatusMsg(auddErr?.message || 'AudD 음원 인식에 실패했습니다.');
               return;
@@ -659,24 +718,32 @@ export default function PraiseView({
           }
         }
 
-        // Engine 2: 2-stage Gemini Audio (24kHz normalized WAV + 4096-token budget + Google Search Grounding)
+        // Engine 2: Fast Gemini Audio + Auto Vocal-Isolation Fallback + Google Search Grounding
         if (geminiConfig?.apiKey) {
           const info = await identifyPraiseFromAudioWithGemini({
             apiKey: geminiConfig.apiKey,
-            model: geminiConfig.model || 'gemini-3.5-flash',
+            model: geminiConfig.model || 'gemini-3.8-flash',
             audioBlob: blob,
-            onProgress: (msg) => setStatusMsg(msg),
+            onProgress: (msg) => {
+              if (!ctrl.signal.aborted) setStatusMsg(msg);
+            },
+            signal: ctrl.signal,
           });
-          if (info?.wavBlob) {
-            replaceLastClipBlob(info.wavBlob);
-          }
+          if (ctrl.signal.aborted) return;
+          if (info?.wavBlob) replaceLastClipBlob(info.wavBlob);
+          if (info?.vocalWavBlob) replaceLastVocalClipBlob(info.vocalWavBlob);
           applyAiPraiseResult(info, peakPct);
         } else {
           setStatusMsg('음원 지문 DB에서 일치하는 곡을 찾지 못했습니다. 스피커에 가까이 대고 다시 시도해 보세요.');
         }
       } catch (err) {
-        setStatusMsg(err?.message || '오디오 찬양 인식 중 오류가 발생했습니다.');
+        if (!ctrl.signal.aborted) {
+          setStatusMsg(err?.message || '오디오 찬양 인식 중 오류가 발생했습니다.');
+        }
       } finally {
+        if (aiAbortRef.current === ctrl) {
+          aiAbortRef.current = null;
+        }
         setAiLoading(false);
       }
     };
@@ -715,8 +782,47 @@ export default function PraiseView({
     stopMusicListening,
     cleanupMusicAudioResources,
     replaceLastClipBlob,
+    replaceLastVocalClipBlob,
     applyAiPraiseResult,
   ]);
+
+  const handleRetryWithVocalFilter = useCallback(async () => {
+    const blob = lastRawBlobRef.current;
+    if (!blob || !geminiConfig?.apiKey || aiLoading) return;
+    if (aiAbortRef.current) {
+      try {
+        aiAbortRef.current.abort();
+      } catch {
+        // Ignore
+      }
+    }
+    const ctrl = new AbortController();
+    aiAbortRef.current = ctrl;
+    setAiLoading(true);
+    setStatusMsg('보이스 추출 필터(240~3600Hz · 반주/잡음 제거) 적용 중...');
+    try {
+      const info = await identifyPraiseFromAudioWithGemini({
+        apiKey: geminiConfig.apiKey,
+        model: geminiConfig.model || 'gemini-3.8-flash',
+        audioBlob: blob,
+        forceVocalIsolate: true,
+        onProgress: (msg) => {
+          if (!ctrl.signal.aborted) setStatusMsg(msg);
+        },
+        signal: ctrl.signal,
+      });
+      if (ctrl.signal.aborted) return;
+      if (info?.vocalWavBlob) replaceLastVocalClipBlob(info.vocalWavBlob);
+      applyAiPraiseResult(info, audioDiag?.peakPct ?? null);
+    } catch (err) {
+      if (!ctrl.signal.aborted) {
+        setStatusMsg(err?.message || '보이스 추출 재분석 중 오류가 발생했습니다.');
+      }
+    } finally {
+      if (aiAbortRef.current === ctrl) aiAbortRef.current = null;
+      setAiLoading(false);
+    }
+  }, [geminiConfig, aiLoading, audioDiag, replaceLastVocalClipBlob, applyAiPraiseResult]);
 
   const launchRecognitionSession = useCallback(
     function launchSession() {
@@ -1179,19 +1285,36 @@ export default function PraiseView({
 
         <div style={{ textAlign: 'center', width: '100%', maxWidth: 520 }}>
           <div style={{ fontSize: 15.5, fontWeight: 700, minHeight: 22 }}>
-            {musicListening
-              ? musicSignalDetected
-                ? `음악 소리 감지됨 · ${musicRemainingSec}초 남음`
-                : `노래 소리를 기다리는 중... (${musicRemainingSec}초)`
-              : transcript
-                ? `“${transcript}”`
-                : listenMode === 'music'
-                  ? '다른 폰·스피커 노래를 들려주세요'
-                  : '찬양 제목이나 가사를 말로 불러보세요'}
+            {aiLoading
+              ? 'AI가 방금 들은 노래를 분석 중...'
+              : musicListening
+                ? musicSignalDetected
+                  ? `음악 소리 감지됨 · ${musicRemainingSec}초 남음`
+                  : `노래 소리를 기다리는 중... (${musicRemainingSec}초)`
+                : transcript
+                  ? `“${transcript}”`
+                  : listenMode === 'music'
+                    ? '다른 폰·스피커 노래를 들려주세요'
+                    : '찬양 제목이나 가사를 말로 불러보세요'}
           </div>
           <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 4, lineHeight: 1.55 }}>
             {statusMsg}
           </div>
+
+          {/* Cancel button while AI analysis is running so UI never traps the user */}
+          {aiLoading && (
+            <div style={{ display: 'flex', justifyContent: 'center', marginTop: 10 }}>
+              <button
+                id="praise-cancel-ai-btn"
+                type="button"
+                className="btn-secondary"
+                style={{ padding: '6px 14px', fontSize: 12.5 }}
+                onClick={cancelAiAnalysis}
+              >
+                분석 취소
+              </button>
+            </div>
+          )}
 
           {/* Action buttons while Music Listening */}
           {musicListening && (
@@ -1248,7 +1371,7 @@ export default function PraiseView({
             </div>
           )}
 
-          {/* Recorded audio playback check + diagnostic summary */}
+          {/* Recorded audio playback check + vocal-extraction filter playback & manual retry */}
           {listenMode === 'music' && !musicListening && !aiLoading && lastClipUrl && (
             <div
               style={{
@@ -1260,18 +1383,44 @@ export default function PraiseView({
                 textAlign: 'left',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 6,
+                gap: 7,
               }}
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, fontSize: 11.5, color: 'var(--text-muted)' }}>
-                <span>방금 녹음된 소리 확인 (스피커 소리가 선명한지 들어보세요)</span>
+                <span>방금 녹음된 원음 확인</span>
                 {audioDiag?.peakPct != null && <span>입력 음량 {audioDiag.peakPct}%</span>}
               </div>
               <audio controls src={lastClipUrl} style={{ width: '100%', height: 34 }} />
+
+              {lastVocalClipUrl && (
+                <>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginTop: 2 }}>
+                    보이스 추출 필터 적용본 (240~3600Hz · 저음/반주/잡음 감쇠)
+                  </div>
+                  <audio controls src={lastVocalClipUrl} style={{ width: '100%', height: 34 }} />
+                </>
+              )}
+
               {audioDiag?.audioDescription && (
                 <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                   AI가 들은 소리: {audioDiag.audioDescription}
+                  {audioDiag.vocalFilterUsed ? ' · 보이스 추출 필터 적용' : ''}
                   {audioDiag.usedModel ? ` (${audioDiag.usedModel})` : ''}
+                </div>
+              )}
+
+              {hasGeminiKey && (
+                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 2 }}>
+                  <button
+                    id="praise-vocal-retry-btn"
+                    type="button"
+                    className="btn-secondary"
+                    style={{ padding: '5px 11px', fontSize: 12 }}
+                    onClick={handleRetryWithVocalFilter}
+                  >
+                    <Mic size={13} />
+                    <span>보이스만 추출해서 다시 분석</span>
+                  </button>
                 </div>
               )}
             </div>

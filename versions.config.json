@@ -1,7 +1,13 @@
 {
-  "latestVersion": "v26",
-  "latestSummary": "미완료 절 화면 이탈 방지 자동스크롤 정지 + 찬양 오디오 AI 인식 수정(4096토큰·웹교차·전주 AudD·녹음확인)",
+  "latestVersion": "v27",
+  "latestSummary": "찬양 오디오 무한로딩 수정(타임아웃·취소·OfflineAudio 제거) + 보이스 추출 노이즈캔슬 필터 자동 재분석",
   "archived": [
+    {
+      "id": "v26",
+      "commit": "3595b5e",
+      "label": "v26",
+      "summary": "미완료 절 화면 이탈 방지 자동스크롤 정지 + 찬양 오디오 AI 인식 수정(4096토큰·웹교차·전주 AudD·녹음확인)"
+    },
     {
       "id": "v25",
       "commit": "17a57b4",
