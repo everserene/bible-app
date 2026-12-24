@@ -60,6 +60,8 @@ export default function ReaderView({
   onCreateVerseCard,
   onOpenStudy,
   onOpenConnectModal,
+  isRecording,
+  onStartRecording,
   onRetryChapter,
   onCopySuccess,
 }) {
@@ -296,6 +298,20 @@ export default function ReaderView({
             </>
           )}
         </div>
+
+        <button
+          id="chapter-record-btn"
+          type="button"
+          className={`record-chapter-pill ${isRecording ? 'recording' : ''}`}
+          onClick={onStartRecording}
+        >
+          <span
+            className={`rec-dot ${isRecording ? '' : 'paused'}`}
+            style={{ width: 9, height: 9, backgroundColor: isRecording ? 'var(--danger)' : '#c8463b' }}
+            aria-hidden="true"
+          />
+          <span>{isRecording ? '녹음 진행 중 (상단 바에서 정지)' : '성경 읽기 녹음'}</span>
+        </button>
       </header>
 
       {/* State 1: No NKRV source connected yet */}

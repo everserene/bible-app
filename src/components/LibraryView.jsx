@@ -1,14 +1,25 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpRight,
   Bookmark,
   Download,
+  FolderOpen,
   Highlighter,
+  Mic,
   NotebookPen,
+  Share2,
   Trash2,
 } from 'lucide-react';
-import { formatVerseRef, parseVerseKey } from '../data/booksMeta';
+import { formatChapterLabel, formatVerseRef, parseVerseKey } from '../data/booksMeta';
 import { exportPersonalBackup } from '../utils/storage';
+import {
+  canShareAudioFile,
+  downloadAudioBlob,
+  formatDuration,
+  saveBlobWithFilePicker,
+  shareAudioBlob,
+  supportsSaveFilePicker,
+} from '../utils/audioRecording';
 
 const COLOR_LABELS = {
   all: '전체',
@@ -19,18 +30,141 @@ const COLOR_LABELS = {
   stone: '회갈',
 };
 
+function RecordingRow({ item, onJumpToVerse, onDeleteRecording, onNotify }) {
+  const audioUrl = useMemo(() => (item.blob ? URL.createObjectURL(item.blob) : ''), [item.blob]);
+  useEffect(() => {
+    return () => {
+      if (audioUrl) URL.revokeObjectURL(audioUrl);
+    };
+  }, [audioUrl]);
+
+  const hasPicker = supportsSaveFilePicker();
+  const canShare = useMemo(() => {
+    if (!item.blob) return false;
+    const f = new File([item.blob], item.filename, { type: item.mimeType || 'audio/webm' });
+    return canShareAudioFile(f);
+  }, [item.blob, item.filename, item.mimeType]);
+
+  const dateText = item.createdAt
+    ? new Intl.DateTimeFormat('ko-KR', {
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      }).format(new Date(item.createdAt))
+    : '';
+
+  const handleSavePicker = async () => {
+    try {
+      const res = await saveBlobWithFilePicker(item.blob, item.filename, item.ext || 'webm');
+      if (res.saved) onNotify(`"${res.filename}" 파일을 선택한 폴더에 저장했습니다.`);
+    } catch (err) {
+      onNotify(err?.message || '폴더 저장에 실패했습니다.');
+    }
+  };
+
+  const handleShare = async () => {
+    try {
+      const res = await shareAudioBlob(item.blob, item.filename, item.filename);
+      if (res.shared) onNotify(`"${item.filename}" 파일을 공유/저장했습니다.`);
+    } catch (err) {
+      onNotify(err?.message || '파일 공유에 실패했습니다.');
+    }
+  };
+
+  return (
+    <div className="surface-card" style={{ padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
+        <div style={{ minWidth: 0 }}>
+          <button
+            type="button"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              fontSize: 13.5,
+              fontWeight: 700,
+              color: 'var(--accent)',
+              marginBottom: 3,
+            }}
+            onClick={() => onJumpToVerse(item.bookId, item.chapter, 1)}
+          >
+            <Mic size={14} />
+            {formatChapterLabel(item.bookId, item.chapter)}
+            <ArrowUpRight size={14} />
+          </button>
+          <div style={{ fontSize: 14.5, fontWeight: 600, wordBreak: 'break-all' }}>{item.filename}</div>
+          <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+            {formatDuration(item.durationSec)} · {dateText}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          className="btn-ghost-danger"
+          onClick={() => onDeleteRecording(item.id)}
+        >
+          <Trash2 size={14} />
+          삭제
+        </button>
+      </div>
+
+      {audioUrl && <audio controls src={audioUrl} style={{ width: '100%', height: 38 }} />}
+
+      <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
+        {hasPicker && (
+          <button
+            type="button"
+            className="btn-secondary"
+            style={{ padding: '6px 10px', fontSize: 12.5 }}
+            onClick={handleSavePicker}
+          >
+            <FolderOpen size={14} />
+            폴더 선택 저장
+          </button>
+        )}
+        {canShare && (
+          <button
+            type="button"
+            className="btn-secondary"
+            style={{ padding: '6px 10px', fontSize: 12.5 }}
+            onClick={handleShare}
+          >
+            <Share2 size={14} />
+            공유 / 다른 폴더
+          </button>
+        )}
+        <button
+          type="button"
+          className="btn-secondary"
+          style={{ padding: '6px 10px', fontSize: 12.5 }}
+          onClick={() => {
+            downloadAudioBlob(item.blob, item.filename);
+            onNotify(`"${item.filename}" 다운로드를 시작했습니다.`);
+          }}
+        >
+          <Download size={14} />
+          파일 다운로드
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export default function LibraryView({
   bibleData,
   highlights,
   bookmarks,
   notes,
+  recordings = [],
   onJumpToVerse,
   onRemoveHighlight,
   onRemoveBookmark,
   onSaveNote,
+  onDeleteRecording,
   onNotify,
 }) {
-  const [tab, setTab] = useState('highlights'); // 'highlights' | 'bookmarks' | 'notes'
+  const [tab, setTab] = useState('highlights'); // 'highlights' | 'bookmarks' | 'notes' | 'recordings'
   const [colorFilter, setColorFilter] = useState('all');
   const [editingKey, setEditingKey] = useState(null);
   const [editDraft, setEditDraft] = useState('');
@@ -81,7 +215,7 @@ export default function LibraryView({
         <div>
           <h2 className="section-heading">내 보관함</h2>
           <p className="section-sub" style={{ marginBottom: 0 }}>
-            성경을 읽으며 표시한 하이라이트, 북마크, 묵상 노트가 자동으로 저장됩니다.
+            하이라이트, 북마크, 묵상 노트, 그리고 성경 낭독 녹음 파일이 보관됩니다.
           </p>
         </div>
         <button type="button" className="btn-secondary" onClick={handleDownloadBackup}>
@@ -90,7 +224,7 @@ export default function LibraryView({
         </button>
       </div>
 
-      <div style={{ marginBottom: 18 }}>
+      <div style={{ marginBottom: 18, overflowX: 'auto' }}>
         <div className="segmented-tabs">
           <button
             type="button"
@@ -112,6 +246,14 @@ export default function LibraryView({
             onClick={() => setTab('notes')}
           >
             묵상 노트 ({noteItems.length})
+          </button>
+          <button
+            id="library-tab-recordings"
+            type="button"
+            className={`segmented-tab ${tab === 'recordings' ? 'active' : ''}`}
+            onClick={() => setTab('recordings')}
+          >
+            녹음 ({recordings.length})
           </button>
         </div>
       </div>
@@ -154,7 +296,7 @@ export default function LibraryView({
             <EmptyBox
               icon={<Highlighter size={26} />}
               title="저장된 하이라이트가 없습니다"
-              desc="성경 본문에서 마음에 남는 구절을 눌러 형광펜 색상을 선택해보세요."
+              desc="성경 본문에서 마음에 남는 구절을 한 번 탭해 바로 하이라이트해 보세요."
             />
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -219,7 +361,7 @@ export default function LibraryView({
             <EmptyBox
               icon={<Bookmark size={26} />}
               title="저장된 북마크가 없습니다"
-              desc="다시 찾고 싶은 구절을 누르고 북마크 아이콘을 선택해 보관하세요."
+              desc="다시 찾고 싶은 구절을 꾹 길게 눌러 북마크 아이콘을 선택해 보관하세요."
             />
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -281,7 +423,7 @@ export default function LibraryView({
             <EmptyBox
               icon={<NotebookPen size={26} />}
               title="작성한 묵상 노트가 없습니다"
-              desc="본문 구절을 눌러 나만의 묵상과 기도를 기록해보세요."
+              desc="본문 구절을 꾹 길게 눌러 나만의 묵상과 기도를 기록해보세요."
             />
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -397,6 +539,31 @@ export default function LibraryView({
                   </div>
                 );
               })}
+            </div>
+          )}
+        </>
+      )}
+
+      {/* Recordings Tab */}
+      {tab === 'recordings' && (
+        <>
+          {recordings.length === 0 ? (
+            <EmptyBox
+              icon={<Mic size={26} />}
+              title="저장된 성경 낭독 녹음이 없습니다"
+              desc="성경 읽기 화면 상단의 '성경 읽기 녹음' 버튼을 눌러 말씀을 소리 내어 읽고 파일로 저장해 보세요."
+            />
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {recordings.map((rec) => (
+                <RecordingRow
+                  key={rec.id}
+                  item={rec}
+                  onJumpToVerse={onJumpToVerse}
+                  onDeleteRecording={onDeleteRecording}
+                  onNotify={onNotify}
+                />
+              ))}
             </div>
           )}
         </>

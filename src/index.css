@@ -1437,6 +1437,91 @@ select:focus-visible {
   100% { box-shadow: 0 0 0 0 rgba(139, 94, 52, 0); }
 }
 
+/* ---------- Bible Reading Voice Recorder ---------- */
+.recording-sticky-bar {
+  position: sticky;
+  top: 60px;
+  z-index: 24;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 18px;
+  background-color: var(--bg-surface);
+  border-bottom: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+
+.rec-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+  background-color: var(--danger);
+  flex-shrink: 0;
+  animation: recBlink 1.15s infinite ease-in-out;
+}
+
+.rec-dot.paused {
+  background-color: var(--text-muted);
+  animation: none;
+}
+
+.rec-meter-track {
+  display: inline-block;
+  width: 68px;
+  height: 5px;
+  border-radius: 999px;
+  background-color: var(--bg-subtle);
+  overflow: hidden;
+}
+
+.rec-meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background-color: var(--danger);
+  transition: width 0.08s linear;
+}
+
+.record-chapter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+  transition: all 0.16s ease;
+}
+
+.record-chapter-pill:hover {
+  background-color: var(--bg-subtle);
+  border-color: var(--accent);
+}
+
+.record-chapter-pill.recording {
+  background-color: var(--danger-soft);
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+@keyframes recBlink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
+
+@media (max-width: 768px) {
+  .recording-sticky-bar {
+    top: 56px;
+    padding: 8px 12px;
+  }
+}
+
 /* ---------- Animations ---------- */
 @keyframes fadeIn {
   from { opacity: 0; }

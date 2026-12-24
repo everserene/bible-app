@@ -156,10 +156,11 @@ export function exportPersonalBackup() {
   };
 }
 
-/* ---------- IndexedDB for Imported 개역개정 Translations ---------- */
+/* ---------- IndexedDB for Imported 개역개정 Translations & Audio Recordings ---------- */
 const IDB_NAME = 'bible_nkrv_translations_db';
-const IDB_VERSION = 1;
+const IDB_VERSION = 2;
 const STORE_NAME = 'translations';
+const RECORDINGS_STORE = 'recordings';
 
 function openTranslationsDB() {
   return new Promise((resolve, reject) => {
@@ -172,6 +173,9 @@ function openTranslationsDB() {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(RECORDINGS_STORE)) {
+        db.createObjectStore(RECORDINGS_STORE, { keyPath: 'id' });
       }
     };
     req.onsuccess = () => resolve(req.result);
@@ -211,6 +215,48 @@ export async function deleteCustomTranslation(id) {
   return await new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
     const store = tx.objectStore(STORE_NAME);
+    const req = store.delete(id);
+    req.onsuccess = () => resolve(true);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function listRecordings() {
+  try {
+    const db = await openTranslationsDB();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(RECORDINGS_STORE, 'readonly');
+      const store = tx.objectStore(RECORDINGS_STORE);
+      const req = store.getAll();
+      req.onsuccess = () => {
+        const items = req.result || [];
+        items.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        resolve(items);
+      };
+      req.onerror = () => reject(req.error);
+    });
+  } catch (err) {
+    console.warn('Failed to load recordings:', err);
+    return [];
+  }
+}
+
+export async function saveRecording(record) {
+  const db = await openTranslationsDB();
+  return await new Promise((resolve, reject) => {
+    const tx = db.transaction(RECORDINGS_STORE, 'readwrite');
+    const store = tx.objectStore(RECORDINGS_STORE);
+    const req = store.put(record);
+    req.onsuccess = () => resolve(record);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function deleteRecording(id) {
+  const db = await openTranslationsDB();
+  return await new Promise((resolve, reject) => {
+    const tx = db.transaction(RECORDINGS_STORE, 'readwrite');
+    const store = tx.objectStore(RECORDINGS_STORE);
     const req = store.delete(id);
     req.onsuccess = () => resolve(true);
     req.onerror = () => reject(req.error);

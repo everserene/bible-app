@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Bookmark,
@@ -22,7 +22,9 @@ import {
 } from './data/booksMeta';
 import {
   deleteCustomTranslation,
+  deleteRecording,
   listCustomTranslations,
+  listRecordings,
   loadApiConfig,
   loadBookmarks,
   loadGeminiConfig,
@@ -41,10 +43,12 @@ import {
   saveLastPosition,
   saveNotes,
   saveReadChapters,
+  saveRecording,
   saveSettings,
 } from './utils/storage';
 import { fetchChapterFromApi } from './utils/bibleApi';
 import { fetchEnglishChapterMap } from './utils/studyApi';
+import { pickSupportedAudioMime } from './utils/audioRecording';
 import ReaderView from './components/ReaderView';
 import BookPickerModal from './components/BookPickerModal';
 import SettingsPopover from './components/SettingsPopover';
@@ -55,6 +59,7 @@ import TodayAndCardView from './components/TodayAndCardView';
 import ImportModal from './components/ImportModal';
 import VerseStudyModal from './components/VerseStudyModal';
 import VoiceJumpModal from './components/VoiceJumpModal';
+import { ActiveRecordingBar, SaveRecordingModal } from './components/RecordingBarAndModal';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('read'); // 'read' | 'search' | 'library' | 'plan' | 'today'
@@ -62,6 +67,7 @@ export default function App() {
 
   // Dedicated NKRV data sources: user-imported local files (IndexedDB) + optional Bible API config
   const [translations, setTranslations] = useState([]);
+  const [recordings, setRecordings] = useState([]);
   const [apiConfig, setApiConfig] = useState(() => loadApiConfig());
   const [geminiConfig, setGeminiConfig] = useState(() => loadGeminiConfig());
   const [bootstrapping, setBootstrapping] = useState(true);
@@ -74,6 +80,24 @@ export default function App() {
 
   // Optional inline English overlay map (WEB / KJV)
   const [englishOverlayData, setEnglishOverlayData] = useState({ key: '', map: null });
+
+  // Bible Reading Voice Recorder state
+  const [recState, setRecState] = useState('idle'); // 'idle' | 'recording' | 'paused'
+  const [recChapterInfo, setRecChapterInfo] = useState({ bookId: 0, chapter: 1 });
+  const [recElapsedSec, setRecElapsedSec] = useState(0);
+  const [recLevel, setRecLevel] = useState(0);
+  const [recordingDraft, setRecordingDraft] = useState(null);
+  const [preferredDirHandle, setPreferredDirHandle] = useState(null);
+
+  const mediaRecorderRef = useRef(null);
+  const mediaStreamRef = useRef(null);
+  const audioChunksRef = useRef([]);
+  const recMetaRef = useRef({ ext: 'webm', mimeType: 'audio/webm', bookId: 0, chapter: 1 });
+  const recElapsedRef = useRef(0);
+  const recCancelledRef = useRef(false);
+  const recTimerRef = useRef(null);
+  const audioCtxRef = useRef(null);
+  const meterRafRef = useRef(null);
 
   // Resume last reading position on startup
   const initialSavedPos = useMemo(() => loadLastPosition(), []);
@@ -119,7 +143,7 @@ export default function App() {
 
   useEffect(() => {
     if (!toastMsg) return undefined;
-    const t = setTimeout(() => setToastMsg(''), 2600);
+    const t = setTimeout(() => setToastMsg(''), 2800);
     return () => clearTimeout(t);
   }, [toastMsg]);
 
@@ -129,13 +153,17 @@ export default function App() {
     saveSettings(settings);
   }, [settings]);
 
-  // Load locally saved 개역개정 translations from IndexedDB
+  // Load locally saved 개역개정 translations & recordings from IndexedDB
   useEffect(() => {
     let cancelled = false;
     async function bootstrap() {
-      const saved = await listCustomTranslations();
+      const [savedTranslations, savedRecordings] = await Promise.all([
+        listCustomTranslations(),
+        listRecordings(),
+      ]);
       if (!cancelled) {
-        setTranslations(saved);
+        setTranslations(savedTranslations);
+        setRecordings(savedRecordings);
         setBootstrapping(false);
       }
     }
@@ -144,6 +172,198 @@ export default function App() {
       cancelled = true;
     };
   }, []);
+
+  // Cleanup active recording resources on unmount
+  const cleanupRecordingHardware = useCallback(() => {
+    if (recTimerRef.current) {
+      clearInterval(recTimerRef.current);
+      recTimerRef.current = null;
+    }
+    if (meterRafRef.current) {
+      cancelAnimationFrame(meterRafRef.current);
+      meterRafRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+    }
+    mediaRecorderRef.current = null;
+    setRecLevel(0);
+  }, []);
+
+  useEffect(() => () => cleanupRecordingHardware(), [cleanupRecordingHardware]);
+
+  const handleStartRecording = useCallback(async () => {
+    if (recState !== 'idle') {
+      showToast('이미 녹음이 진행 중입니다. 상단 바에서 일시정지하거나 정지·저장하세요.');
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      showToast('현재 브라우저에서는 오디오 녹음(MediaRecorder)을 지원하지 않습니다.');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const { mimeType, ext } = pickSupportedAudioMime();
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+
+      mediaStreamRef.current = stream;
+      mediaRecorderRef.current = recorder;
+      audioChunksRef.current = [];
+      recCancelledRef.current = false;
+      recElapsedRef.current = 0;
+      recMetaRef.current = {
+        ext,
+        mimeType: recorder.mimeType || mimeType || 'audio/webm',
+        bookId,
+        chapter,
+      };
+
+      setRecChapterInfo({ bookId, chapter });
+      setRecElapsedSec(0);
+      setRecState('recording');
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          audioChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        const wasCancelled = recCancelledRef.current;
+        const meta = recMetaRef.current;
+        const duration = recElapsedRef.current;
+        const chunks = audioChunksRef.current;
+        cleanupRecordingHardware();
+        setRecState('idle');
+
+        if (wasCancelled || chunks.length === 0) {
+          if (wasCancelled) showToast('녹음을 취소했습니다.');
+          return;
+        }
+        const blob = new Blob(chunks, { type: meta.mimeType });
+        setRecordingDraft({
+          blob,
+          ext: meta.ext,
+          mimeType: meta.mimeType,
+          durationSec: Math.max(1, duration),
+          bookId: meta.bookId,
+          chapter: meta.chapter,
+          createdAt: Date.now(),
+        });
+      };
+
+      // Live elapsed timer
+      recTimerRef.current = setInterval(() => {
+        if (mediaRecorderRef.current?.state === 'recording') {
+          recElapsedRef.current += 1;
+          setRecElapsedSec(recElapsedRef.current);
+        }
+      }, 1000);
+
+      // Live volume meter via Web Audio API
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) {
+          const ctx = new AudioCtx();
+          audioCtxRef.current = ctx;
+          const src = ctx.createMediaStreamSource(stream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 256;
+          src.connect(analyser);
+          const dataArr = new Uint8Array(analyser.frequencyBinCount);
+          const tick = () => {
+            if (!audioCtxRef.current) return;
+            analyser.getByteTimeDomainData(dataArr);
+            let peak = 0;
+            for (let i = 0; i < dataArr.length; i += 1) {
+              const v = Math.abs(dataArr[i] - 128) / 128;
+              if (v > peak) peak = v;
+            }
+            setRecLevel(mediaRecorderRef.current?.state === 'recording' ? Math.min(1, peak * 2.4) : 0);
+            meterRafRef.current = requestAnimationFrame(tick);
+          };
+          meterRafRef.current = requestAnimationFrame(tick);
+        }
+      } catch {
+        // Ignore AudioContext restriction; recording itself continues cleanly
+      }
+
+      recorder.start(500);
+      showToast(`${formatChapterLabel(bookId, chapter)} 낭독 녹음을 시작했습니다.`);
+    } catch (err) {
+      cleanupRecordingHardware();
+      setRecState('idle');
+      if (err?.name === 'NotAllowedError') {
+        showToast('마이크 권한이 거부되었습니다. 브라우저 설정에서 마이크 권한을 허용해 주세요.');
+      } else {
+        showToast(`녹음을 시작할 수 없습니다: ${err?.message || '마이크 장치 오류'}`);
+      }
+    }
+  }, [recState, bookId, chapter, cleanupRecordingHardware, showToast]);
+
+  const handleTogglePauseRecording = useCallback(() => {
+    const rec = mediaRecorderRef.current;
+    if (!rec) return;
+    if (rec.state === 'recording') {
+      rec.pause();
+      setRecState('paused');
+    } else if (rec.state === 'paused') {
+      rec.resume();
+      setRecState('recording');
+    }
+  }, []);
+
+  const handleStopRecording = useCallback(() => {
+    const rec = mediaRecorderRef.current;
+    if (rec && rec.state !== 'inactive') {
+      recCancelledRef.current = false;
+      rec.stop();
+    }
+  }, []);
+
+  const handleCancelRecording = useCallback(() => {
+    const rec = mediaRecorderRef.current;
+    recCancelledRef.current = true;
+    if (rec && rec.state !== 'inactive') {
+      rec.stop();
+    } else {
+      cleanupRecordingHardware();
+      setRecState('idle');
+    }
+  }, [cleanupRecordingHardware]);
+
+  const handleSelectPreferredFolder = useCallback(async () => {
+    if (typeof window.showDirectoryPicker !== 'function') return;
+    try {
+      const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
+      setPreferredDirHandle(handle);
+      showToast(`저장 폴더를 "${handle.name}"으로 지정했습니다.`);
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        showToast('폴더 선택을 취소했거나 접근할 수 없습니다.');
+      }
+    }
+  }, [showToast]);
+
+  const handleSaveRecordingToArchive = useCallback(async (record) => {
+    await saveRecording(record);
+    setRecordings((prev) => [record, ...prev.filter((r) => r.id !== record.id)]);
+  }, []);
+
+  const handleDeleteRecording = useCallback(
+    async (id) => {
+      await deleteRecording(id);
+      setRecordings((prev) => prev.filter((r) => r.id !== id));
+      showToast('녹음 파일을 보관함에서 삭제했습니다.');
+    },
+    [showToast]
+  );
 
   // Resolve active source (local file ID or 'api')
   const resolvedSourceId = useMemo(() => {
@@ -335,7 +555,9 @@ export default function App() {
     (verseKey, aiText) => {
       setNotes((prev) => {
         const existing = prev[verseKey]?.text || '';
-        const merged = existing ? `${existing}\n\n[Gemini AI 해설]\n${aiText}` : `[Gemini AI 해설]\n${aiText}`;
+        const merged = existing
+          ? `${existing}\n\n[Gemini AI 해설]\n${aiText}`
+          : `[Gemini AI 해설]\n${aiText}`;
         const next = { ...prev, [verseKey]: { text: merged, updatedAt: Date.now() } };
         saveNotes(next);
         return next;
@@ -446,7 +668,10 @@ export default function App() {
   const totalReadCount = Object.keys(readChapters).length;
   const totalReadPct = ((totalReadCount / TOTAL_CHAPTERS) * 100).toFixed(1);
   const archiveCount =
-    Object.keys(highlights).length + Object.keys(bookmarks).length + Object.keys(notes).length;
+    Object.keys(highlights).length +
+    Object.keys(bookmarks).length +
+    Object.keys(notes).length +
+    recordings.length;
 
   const navItems = [
     { id: 'read', label: '성경 읽기', shortLabel: '성경', icon: BookOpen },
@@ -611,6 +836,20 @@ export default function App() {
           </div>
         </header>
 
+        {/* Active Recording Bar (non-blocking while reading Scripture aloud) */}
+        {recState !== 'idle' && (
+          <ActiveRecordingBar
+            bookId={recChapterInfo.bookId}
+            chapter={recChapterInfo.chapter}
+            status={recState}
+            elapsedSec={recElapsedSec}
+            level={recLevel}
+            onTogglePause={handleTogglePauseRecording}
+            onStop={handleStopRecording}
+            onCancel={handleCancelRecording}
+          />
+        )}
+
         {/* Main Content Switcher */}
         <main style={{ flex: 1 }}>
           {bootstrapping ? (
@@ -652,6 +891,8 @@ export default function App() {
                   }}
                   onOpenStudy={openStudyModal}
                   onOpenConnectModal={openConnectModal}
+                  isRecording={recState !== 'idle'}
+                  onStartRecording={handleStartRecording}
                   onRetryChapter={() => {
                     setApiError('');
                     setApiRetryNonce((n) => n + 1);
@@ -676,10 +917,12 @@ export default function App() {
                   highlights={highlights}
                   bookmarks={bookmarks}
                   notes={notes}
+                  recordings={recordings}
                   onJumpToVerse={(b, c, v) => navigateTo(b, c, v, true)}
                   onRemoveHighlight={(key) => handleSetHighlight(key, null)}
                   onRemoveBookmark={(key) => handleToggleBookmark(key)}
                   onSaveNote={handleSaveNote}
+                  onDeleteRecording={handleDeleteRecording}
                   onNotify={showToast}
                 />
               )}
@@ -806,6 +1049,17 @@ export default function App() {
             openStudyModal(focusVerse || 1, 'ai');
           }}
           onClose={() => setVoiceModalOpen(false)}
+        />
+      )}
+
+      {recordingDraft && (
+        <SaveRecordingModal
+          draft={recordingDraft}
+          preferredDirHandle={preferredDirHandle}
+          onSelectPreferredFolder={handleSelectPreferredFolder}
+          onSaveToArchive={handleSaveRecordingToArchive}
+          onNotify={showToast}
+          onClose={() => setRecordingDraft(null)}
         />
       )}
 
