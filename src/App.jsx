@@ -170,6 +170,8 @@ export default function App() {
   });
   const currentVersesRef = useRef([]);
   const userTouchingScrollRef = useRef(false);
+  const cameraTargetYRef = useRef(null);
+  const cameraRafRef = useRef(0);
   const followRecRef = useRef(null);
   const followActiveRef = useRef(false);
   const followRestartTimerRef = useRef(null);
@@ -344,20 +346,111 @@ export default function App() {
     }
   }, [bookId, chapter]);
 
-  const smoothScrollVerseIntoSweetSpot = useCallback((verseNum, charProgress = 0, behavior = 'smooth') => {
-    const el = document.getElementById(`verse-${verseNum}`);
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const desiredTop = Math.max(155, Math.round(window.innerHeight * 0.34));
-    const intraOffset = Math.max(0, Math.min(1, charProgress)) * Math.max(0, rect.height - 52);
-    const targetY = Math.max(0, Math.round(window.scrollY + rect.top + intraOffset - desiredTop));
-    if (Math.abs(targetY - window.scrollY) > 22) {
-      window.scrollTo({ top: targetY, behavior });
+  const cancelCameraScroll = useCallback(() => {
+    cameraTargetYRef.current = null;
+    if (cameraRafRef.current) {
+      cancelAnimationFrame(cameraRafRef.current);
+      cameraRafRef.current = 0;
     }
   }, []);
 
+  // Cancel smooth camera immediately whenever the user manually scrolls during Follow-Reading
+  useEffect(() => {
+    if (!followReading) return undefined;
+    const onTouchStart = (ev) => {
+      if (ev?.target?.closest?.('.recording-sticky-bar')) return;
+      userTouchingScrollRef.current = true;
+      cancelCameraScroll();
+    };
+    const onTouchEnd = (ev) => {
+      if (ev?.target?.closest?.('.recording-sticky-bar')) return;
+      userTouchingScrollRef.current = false;
+    };
+    const onWheel = () => cancelCameraScroll();
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
+    window.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    window.addEventListener('wheel', onWheel, { passive: true });
+    return () => {
+      userTouchingScrollRef.current = false;
+      cancelCameraScroll();
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchEnd);
+      window.removeEventListener('wheel', onWheel);
+    };
+  }, [followReading, cancelCameraScroll]);
+
+  // Unified Comfort-Zone Smooth Camera:
+  // - Keeps text 100% motionless while active reading line is inside the calm reading zone (21%~54% viewport).
+  // - Only glides smoothly via a single rAF exponential ease-out when the reading line leaves the comfort zone
+  //   (or when user explicitly taps a verse), eliminating all jerky overlapping native smooth-scroll fights!
+  const ensureReadingLineInComfortZone = useCallback(
+    (verseNum, charProgress = 0, forceAlign = false) => {
+      if (!forceAlign && userTouchingScrollRef.current) return;
+      const el = document.getElementById(`verse-${verseNum}`);
+      if (!el) return;
+
+      const vh = window.innerHeight || 780;
+      const rect = el.getBoundingClientRect();
+      const intraOffset = Math.max(0, Math.min(1, charProgress)) * Math.max(0, rect.height - 44);
+      const lineY = rect.top + intraOffset;
+
+      const topBound = Math.max(155, Math.round(vh * 0.21));
+      const bottomBound = Math.round(vh * 0.54);
+
+      if (!forceAlign && lineY >= topBound && lineY <= bottomBound) {
+        return;
+      }
+
+      const desiredLineY = Math.max(162, Math.round(vh * 0.28));
+      const maxScroll = Math.max(0, document.documentElement.scrollHeight - vh);
+      const nextTarget = Math.max(
+        0,
+        Math.min(maxScroll, Math.round(window.scrollY + lineY - desiredLineY))
+      );
+
+      if (Math.abs(nextTarget - window.scrollY) < 16) return;
+
+      cameraTargetYRef.current = nextTarget;
+      if (cameraRafRef.current) return;
+
+      let prevTs = 0;
+      const glide = (now) => {
+        if (cameraTargetYRef.current === null || userTouchingScrollRef.current) {
+          cameraRafRef.current = 0;
+          return;
+        }
+        if (!prevTs) prevTs = now;
+        const dt = Math.min(0.05, Math.max(0.008, (now - prevTs) / 1000));
+        prevTs = now;
+
+        const target = cameraTargetYRef.current;
+        const diff = target - window.scrollY;
+        if (Math.abs(diff) <= 1.2) {
+          window.scrollTo({ top: target, behavior: 'auto' });
+          cameraTargetYRef.current = null;
+          cameraRafRef.current = 0;
+          return;
+        }
+
+        const maxStep = 680 * dt;
+        const rawStep = diff * Math.min(0.22, dt * 6.5);
+        const step = Math.max(-maxStep, Math.min(maxStep, rawStep));
+        // Ensure minimum visual progression so ease-out never crawls endlessly at sub-pixel speed
+        const nudged = Math.abs(step) < 0.7 ? Math.sign(diff) * 0.7 : step;
+        window.scrollTo({ top: window.scrollY + nudged, behavior: 'auto' });
+        cameraRafRef.current = requestAnimationFrame(glide);
+      };
+
+      cameraRafRef.current = requestAnimationFrame(glide);
+    },
+    []
+  );
+
   const handleToggleFollowReading = useCallback(() => {
     if (followActiveRef.current) {
+      cancelCameraScroll();
       stopFollowReading();
       showToast('실시간 따라읽기를 종료했습니다.');
       return;
@@ -372,18 +465,27 @@ export default function App() {
       return;
     }
 
-    // Start from the first verse currently visible on screen (0 words bolded until speech confirms!)
+    // Detect ALL verses currently visible in the viewport so initial lock-on is instant regardless of which visible verse user begins reading!
     const versesList = currentVersesRef.current || [];
-    let startV = 1;
+    const vh = window.innerHeight || 780;
+    let minVisibleV = 0;
+    let maxVisibleV = 0;
     for (let v = 1; v <= versesList.length; v += 1) {
       const el = document.getElementById(`verse-${v}`);
-      if (el && el.getBoundingClientRect().bottom > 130) {
-        startV = v;
-        break;
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.bottom > 130 && rect.top < vh - 40) {
+        if (!minVisibleV) minVisibleV = v;
+        maxVisibleV = v;
       }
     }
+    const startV = minVisibleV || 1;
+    const endV = Math.max(startV, maxVisibleV || Math.min(versesList.length, startV + 6));
 
-    const tracker = new ChapterReadingTracker(versesList, startV);
+    const tracker = new ChapterReadingTracker(versesList, startV, {
+      minVerse: startV,
+      maxVerse: endV,
+    });
     followTrackerRef.current = tracker;
     followActiveRef.current = true;
     trackedVerseRef.current = startV;
@@ -430,7 +532,6 @@ export default function App() {
           });
 
           if (res.changed && res.confirmedVerse > 0) {
-            const verseChanged = res.confirmedVerse !== trackedVerseRef.current;
             trackedVerseRef.current = res.confirmedVerse;
             setReadingSync({
               anchorVerse: res.anchorVerse,
@@ -438,9 +539,7 @@ export default function App() {
               confirmedCharEnd: res.confirmedCharEnd,
               confidence: res.confidence,
             });
-            if (!userTouchingScrollRef.current && (verseChanged || res.progressInVerse > 0.45)) {
-              smoothScrollVerseIntoSweetSpot(res.confirmedVerse, res.progressInVerse, 'smooth');
-            }
+            ensureReadingLineInComfortZone(res.confirmedVerse, res.progressInVerse, false);
           }
         };
 
@@ -454,12 +553,12 @@ export default function App() {
 
         rec.onend = () => {
           if (!followActiveRef.current) return;
-          // Preserve exact last confirmed reading position across temporary STT restarts
+          // Preserve exact last confirmed reading position across rapid STT restarts
           followTrackerRef.current?.onRecognitionRestart();
           if (followRestartTimerRef.current) clearTimeout(followRestartTimerRef.current);
           followRestartTimerRef.current = setTimeout(() => {
             if (followActiveRef.current) launchFollowSession();
-          }, 180);
+          }, 60);
         };
 
         followRecRef.current = rec;
@@ -468,14 +567,14 @@ export default function App() {
         if (followActiveRef.current) {
           followRestartTimerRef.current = setTimeout(() => {
             if (followActiveRef.current) launchFollowSession();
-          }, 350);
+          }, 220);
         }
       }
     }
 
     launchFollowSession();
-    showToast('실시간 따라읽기 시작! 소리 내어 읽으신 부분만 순서대로 굵게 표시됩니다.');
-  }, [recState, stopFollowReading, smoothScrollVerseIntoSweetSpot, showToast]);
+    showToast('실시간 따라읽기 시작! 화면에 보이는 어느 절부터 읽어도 바로 찾아 굵게 표시합니다.');
+  }, [recState, cancelCameraScroll, stopFollowReading, ensureReadingLineInComfortZone, showToast]);
 
   // 1-tap instant reading anchor reposition while recording or follow-reading
   const handleSelectReadingVerse = useCallback(
@@ -501,10 +600,10 @@ export default function App() {
           confidence: 0,
         });
       }
-      smoothScrollVerseIntoSweetSpot(vNum, 0, 'smooth');
+      ensureReadingLineInComfortZone(vNum, 0, true);
       showToast(`${vNum}절부터 이어서 추적합니다.`);
     },
-    [bookId, chapter, smoothScrollVerseIntoSweetSpot, showToast]
+    [bookId, chapter, ensureReadingLineInComfortZone, showToast]
   );
 
   const handleStartRecording = useCallback(async () => {
@@ -596,12 +695,14 @@ export default function App() {
           analyser.smoothingTimeConstant = 0.35;
           src.connect(analyser);
           const freqArr = new Uint8Array(analyser.frequencyBinCount);
+          const timeArr = new Uint8Array(analyser.fftSize);
           const binHz = (ctx.sampleRate || 48000) / analyser.fftSize;
           const lowBin = Math.max(1, Math.floor(280 / binHz));
           const highBin = Math.min(freqArr.length - 1, Math.ceil(3400 / binHz));
           const tick = () => {
             if (!audioCtxRef.current) return;
             analyser.getByteFrequencyData(freqArr);
+            analyser.getByteTimeDomainData(timeArr);
             let sum = 0;
             let count = 0;
             for (let i = lowBin; i <= highBin; i += 1) {
@@ -609,9 +710,16 @@ export default function App() {
               count += 1;
             }
             const voiceEnergy = count > 0 ? sum / count : 0;
+            let sq = 0;
+            for (let i = 0; i < timeArr.length; i += 1) {
+              const d = (timeArr[i] - 128) / 128;
+              sq += d * d;
+            }
+            const rms = Math.sqrt(sq / timeArr.length);
+            const combinedEnergy = Math.max(voiceEnergy * 2.8, rms * 2.2);
             const lv =
               mediaRecorderRef.current?.state === 'recording'
-                ? Math.min(1, voiceEnergy * 2.5)
+                ? Math.min(1, combinedEnergy)
                 : 0;
             recLevelRef.current = lv;
             setRecLevel(lv);
@@ -702,7 +810,7 @@ export default function App() {
     let rafId = 0;
     let lastTs = 0;
     let lastVoiceTs = 0;
-    let noiseFloor = 0.045;
+    let noiseFloor = 0.024;
     let userPauseUntil = 0;
     let voiceFlag = false;
     let lastUiSyncTs = 0;
@@ -744,10 +852,12 @@ export default function App() {
     const isControlTouch = (ev) => Boolean(ev?.target?.closest?.('.recording-sticky-bar'));
 
     const onWheel = () => {
+      cancelCameraScroll();
       userPauseUntil = performance.now() + 900;
     };
     const onTouchStart = (ev) => {
       if (isControlTouch(ev)) return;
+      cancelCameraScroll();
       userTouchingScrollRef.current = true;
       userPauseUntil = performance.now() + 900;
     };
@@ -775,14 +885,14 @@ export default function App() {
         const cfg = autoScrollCfgRef.current;
         const lv = recLevelRef.current;
 
-        // Adaptive noise floor for 300~3400Hz speech band
+        // Adaptive noise floor for 300~3400Hz speech band + RMS
         if (lv < noiseFloor) {
-          noiseFloor = noiseFloor * 0.9 + lv * 0.1;
+          noiseFloor = noiseFloor * 0.88 + lv * 0.12;
         } else if (lv < noiseFloor * 1.45) {
           noiseFloor = noiseFloor * 0.992 + lv * 0.008;
         }
 
-        const speechThreshold = Math.max(0.06, Math.min(0.24, noiseFloor * 2.15));
+        const speechThreshold = Math.max(0.032, Math.min(0.16, noiseFloor * 1.85));
         if (lv >= speechThreshold) {
           lastVoiceTs = now;
         }
@@ -790,7 +900,7 @@ export default function App() {
         let speakingNow = true;
         if (cfg.voiceSync) {
           const silenceMs = lastVoiceTs ? now - lastVoiceTs : 9999;
-          speakingNow = silenceMs <= 360;
+          speakingNow = silenceMs <= 380;
           if (speakingNow !== voiceFlag) {
             voiceFlag = speakingNow;
             setTrackerStatus(speakingNow ? 'speaking' : 'idle');
@@ -808,13 +918,13 @@ export default function App() {
             cur.pauseRemainSec = Math.max(0, cur.pauseRemainSec - dtSec);
           } else {
             const vText = versesList[cur.verse - 1] || '';
-            const charsPerSec = 5.4 * cfg.speed;
+            const charsPerSec = 6.2 * cfg.speed;
             cur.charFloat += charsPerSec * dtSec;
-            if (cur.charFloat >= Math.max(6, vText.length)) {
+            if (cur.charFloat >= Math.max(5, vText.length)) {
               if (cur.verse < versesList.length) {
                 cur.verse += 1;
                 cur.charFloat = 0;
-                cur.pauseRemainSec = 0.42 / Math.max(0.6, cfg.speed);
+                cur.pauseRemainSec = 0.22 / Math.max(0.6, cfg.speed);
               } else {
                 cur.charFloat = vText.length;
               }
@@ -822,8 +932,8 @@ export default function App() {
           }
         }
 
-        // Push progressive completed-word position to React UI (never bolds unread words ahead!)
-        if (cur.hasSpoken && (cur.verse !== lastEmittedVerse || now - lastUiSyncTs >= 120)) {
+        // Push progressive completed-word position to React UI & glide comfort-zone camera smoothly
+        if (cur.hasSpoken && (cur.verse !== lastEmittedVerse || now - lastUiSyncTs >= 110)) {
           lastUiSyncTs = now;
           const curText = versesList[cur.verse - 1] || '';
           const completedEnd = snapCompletedWordEnd(curText, cur.charFloat);
@@ -837,31 +947,9 @@ export default function App() {
               confirmedCharEnd: completedEnd,
               confidence: 1,
             });
-          }
-        }
-
-        // Smoothly glide viewport to keep the active verse comfortably near ~34% from top
-        if (settings.recordAutoScroll && !userTouchingScrollRef.current && now >= userPauseUntil) {
-          const el = document.getElementById(`verse-${cur.verse}`);
-          if (el) {
-            const rect = el.getBoundingClientRect();
-            const vLen = Math.max(1, (versesList[cur.verse - 1] || '').length);
-            const prog = Math.min(1, cur.charFloat / vLen);
-            const desiredTop = Math.max(165, Math.round(window.innerHeight * 0.34));
-            const intraOffset = prog * Math.max(0, rect.height - 54);
-            const diff = rect.top + intraOffset - desiredTop;
-            if (Math.abs(diff) > 10) {
-              const maxScroll = Math.max(
-                0,
-                document.documentElement.scrollHeight - window.innerHeight
-              );
-              const nextY = Math.max(
-                0,
-                Math.min(maxScroll, window.scrollY + diff * Math.min(1, dtSec * 3.8))
-              );
-              if (Math.abs(nextY - window.scrollY) >= 0.5) {
-                window.scrollTo({ top: nextY, behavior: 'auto' });
-              }
+            if (settings.recordAutoScroll && !userTouchingScrollRef.current && now >= userPauseUntil) {
+              const prog = curText.length > 0 ? Math.min(1, cur.charFloat / curText.length) : 0;
+              ensureReadingLineInComfortZone(cur.verse, prog, false);
             }
           }
         }
@@ -874,13 +962,14 @@ export default function App() {
 
     return () => {
       cancelAnimationFrame(rafId);
+      cancelCameraScroll();
       userTouchingScrollRef.current = false;
       window.removeEventListener('wheel', onWheel);
       window.removeEventListener('touchstart', onTouchStart);
       window.removeEventListener('touchend', onTouchEnd);
       window.removeEventListener('touchcancel', onTouchEnd);
     };
-  }, [recState, activeTab, settings.recordAutoScroll, bookId, chapter]);
+  }, [recState, activeTab, settings.recordAutoScroll, bookId, chapter, cancelCameraScroll, ensureReadingLineInComfortZone]);
 
   const handleSelectPreferredFolder = useCallback(async () => {
     if (typeof window.showDirectoryPicker !== 'function') return;

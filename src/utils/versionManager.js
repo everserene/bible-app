@@ -3,7 +3,7 @@
    version path, verifies target version availability before navigating, and switches cleanly
    while preserving all shared localStorage & IndexedDB user data across the same origin. */
 
-export const CURRENT_LATEST_VERSION = 'v19';
+export const CURRENT_LATEST_VERSION = 'v20';
 
 export const FALLBACK_VERSIONS = [
   {
@@ -12,8 +12,17 @@ export const FALLBACK_VERSIONS = [
     versionTag: CURRENT_LATEST_VERSION,
     commit: 'HEAD',
     date: '',
-    summary: '프로필별 코드 버전 선택 실행 + 자모 정밀 음성 동기화 + S펜 지우개 토글',
+    summary: '부드러운 안정 구간(Comfort-Zone) 자동 스크롤 + 즉시 인식(화면 전체 절 초기 잠금·지연 제거)',
     path: './',
+  },
+  {
+    id: 'v19',
+    label: 'v19',
+    versionTag: 'v19',
+    commit: 'e79dc17',
+    date: '',
+    summary: '프로필별 코드 버전 선택 실행 + 멀티버전 배포 추가',
+    path: './versions/v19/',
   },
   {
     id: 'v18',
