@@ -464,10 +464,20 @@ export default function App() {
         if (el) {
           const vh = window.innerHeight || 780;
           const rect = el.getBoundingClientRect();
-          const focalY = Math.max(162, Math.round(vh * 0.34));
-          const intraOffset = Math.max(0, Math.min(1, tp.progress)) * Math.max(0, rect.height - 28);
+          const stickyEl =
+            document.querySelector('.recording-sticky-bar') ||
+            document.querySelector('.top-bar');
+          const safeTopY = (stickyEl ? stickyEl.getBoundingClientRect().bottom : 112) + 14;
+          const focalY = Math.max(safeTopY + 48, Math.round(vh * 0.34));
+          const clampedProg = Math.max(0, Math.min(1, tp.progress));
+          const intraOffset = clampedProg * Math.max(0, rect.height - 28);
           const lineY = rect.top + intraOffset;
           const errorPx = lineY - focalY;
+
+          // Hold scroll before an unfinished verse scrolls off the top of the screen
+          const verseUnfinished = clampedProg < 0.95;
+          const guardTop = rect.height > vh * 0.48 ? Math.max(rect.top, lineY - 32) : rect.top;
+          const headroomPx = guardTop - safeTopY;
 
           const silenceMs = tp.lastSpeechTs ? now - tp.lastSpeechTs : 9999;
           // Keep scrolling steadily across normal Android STT 1~2s packet gaps while reading
@@ -477,17 +487,26 @@ export default function App() {
           }
 
           let targetVel = 0;
-          if (coastFactor > 0) {
-            // Pure speed-synced continuous scrolling: adjust speed smoothly up/down, never stop abruptly while reading!
+          if (verseUnfinished && headroomPx <= 2) {
+            // Hard stop: never let an unfinished verse disappear past the top bar
+            targetVel = 0;
+            tp.smoothVelPxSec = 0;
+            carryPx = 0;
+          } else if (coastFactor > 0) {
+            // Pure speed-synced continuous scrolling while headroom remains
             const baseFeed = Math.max(12, Math.min(68, tp.liveVelPxSec)) * coastFactor;
             const speedSyncAdj = Math.max(-baseFeed * 0.42, Math.min(28, errorPx * 0.45));
             targetVel = Math.max(8 * coastFactor, baseFeed + speedSyncAdj);
             targetVel = Math.min(88, targetVel);
+            // Smoothly brake to 0 as unfinished verse approaches safeTopY
+            if (verseUnfinished && headroomPx < 56) {
+              targetVel *= Math.max(0, headroomPx / 56);
+            }
           }
 
           // Slew-rate limited velocity change -> pure gradual speed sync, zero sudden lurches!
           const maxUp = 36 * dtSec;
-          const maxDown = 48 * dtSec;
+          const maxDown = verseUnfinished && headroomPx < 56 ? 140 * dtSec : 48 * dtSec;
           const vDiff = targetVel - tp.smoothVelPxSec;
           if (vDiff > 0) {
             tp.smoothVelPxSec += Math.min(maxUp, vDiff);
@@ -499,9 +518,13 @@ export default function App() {
           if (tp.smoothVelPxSec > 0.35 && window.scrollY < maxScroll - 0.5) {
             carryPx += tp.smoothVelPxSec * dtSec;
             const wholePx = Math.trunc(carryPx);
-            if (wholePx >= 1) {
-              carryPx -= wholePx;
-              window.scrollBy({ top: wholePx, left: 0, behavior: 'auto' });
+            const maxStep = verseUnfinished ? Math.max(0, Math.floor(headroomPx)) : wholePx;
+            const stepPx = Math.min(wholePx, maxStep);
+            if (stepPx >= 1) {
+              carryPx -= stepPx;
+              window.scrollBy({ top: stepPx, left: 0, behavior: 'auto' });
+            } else if (verseUnfinished && headroomPx <= 2) {
+              carryPx = 0;
             }
           }
         }
@@ -1117,27 +1140,44 @@ export default function App() {
           if (el) {
             const vh = window.innerHeight || 780;
             const rect = el.getBoundingClientRect();
+            const stickyEl =
+              document.querySelector('.recording-sticky-bar') ||
+              document.querySelector('.top-bar');
+            const safeTopY = (stickyEl ? stickyEl.getBoundingClientRect().bottom : 112) + 14;
             const vLen = Math.max(6, (versesList[cur.verse - 1] || '').length);
             const prog = Math.min(1, cur.charFloat / vLen);
-            const focalY = Math.max(162, Math.round(vh * 0.34));
+            const focalY = Math.max(safeTopY + 48, Math.round(vh * 0.34));
             const lineY = rect.top + prog * Math.max(0, rect.height - 24);
             const errorPx = lineY - focalY;
+
+            // Hold scroll before an unfinished verse scrolls off the top of the screen
+            const verseUnfinished = prog < 0.95;
+            const guardTop = rect.height > vh * 0.48 ? Math.max(rect.top, lineY - 32) : rect.top;
+            const headroomPx = guardTop - safeTopY;
 
             // Natural feedforward scroll velocity matching this verse's pixel height & live reading rate
             const pxPerChar = Math.max(0.8, rect.height / vLen);
             const feedVel = Math.min(72, pxPerChar * liveCharsPerSec) * coastFactor;
 
             let targetVel = 0;
-            if (coastFactor > 0) {
-              // Pure speed-synced continuous scroll while reading (never halts abruptly mid-sentence!)
+            if (verseUnfinished && headroomPx <= 2) {
+              // Hard stop: never let an unfinished verse disappear past the top bar
+              targetVel = 0;
+              smoothScrollVel = 0;
+              carryPx = 0;
+            } else if (coastFactor > 0) {
+              // Pure speed-synced continuous scroll while headroom remains
               const speedSyncAdj = Math.max(-feedVel * 0.42, Math.min(28, errorPx * 0.45));
               targetVel = Math.max(8 * coastFactor, feedVel + speedSyncAdj);
               targetVel = Math.min(88, targetVel);
+              if (verseUnfinished && headroomPx < 56) {
+                targetVel *= Math.max(0, headroomPx / 56);
+              }
             }
 
             // Slew-rate limited velocity change -> silky gradual speed sync, zero sudden surges!
             const maxUp = 36 * dtSec;
-            const maxDown = 48 * dtSec;
+            const maxDown = verseUnfinished && headroomPx < 56 ? 140 * dtSec : 48 * dtSec;
             const vDiff = targetVel - smoothScrollVel;
             if (vDiff > 0) {
               smoothScrollVel += Math.min(maxUp, vDiff);
@@ -1149,9 +1189,13 @@ export default function App() {
             if (smoothScrollVel > 0.35 && window.scrollY < maxScroll - 0.5) {
               carryPx += smoothScrollVel * dtSec;
               const wholePx = Math.trunc(carryPx);
-              if (wholePx >= 1) {
-                carryPx -= wholePx;
-                window.scrollBy({ top: wholePx, left: 0, behavior: 'auto' });
+              const maxStep = verseUnfinished ? Math.max(0, Math.floor(headroomPx)) : wholePx;
+              const stepPx = Math.min(wholePx, maxStep);
+              if (stepPx >= 1) {
+                carryPx -= stepPx;
+                window.scrollBy({ top: stepPx, left: 0, behavior: 'auto' });
+              } else if (verseUnfinished && headroomPx <= 2) {
+                carryPx = 0;
               }
             }
           }

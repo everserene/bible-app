@@ -177,24 +177,61 @@ export function matchPraiseLocally(transcript, customSheets = []) {
 }
 
 const GEMINI_AUDIO_FALLBACK_MODELS = [
+  'gemini-3.5-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.0-flash',
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
-  'gemini-2.0-flash',
 ];
 
-function buildModelCandidates(preferred) {
+const GEMINI_TEXT_FALLBACK_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.5-flash',
+  'gemini-3.0-flash',
+  'gemini-2.5-flash',
+];
+
+const AUDD_TOKEN_STORAGE_KEY = 'bible_praise_audd_token_v1';
+
+export function loadAudDToken() {
+  try {
+    return String(window.localStorage.getItem(AUDD_TOKEN_STORAGE_KEY) || '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function saveAudDToken(token) {
+  try {
+    const clean = String(token || '').trim();
+    if (clean) window.localStorage.setItem(AUDD_TOKEN_STORAGE_KEY, clean);
+    else window.localStorage.removeItem(AUDD_TOKEN_STORAGE_KEY);
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function buildModelCandidates(preferred, mode = 'text') {
   const list = [];
   const add = (m) => {
     const clean = String(m || '').trim();
     if (clean && !list.includes(clean)) list.push(clean);
   };
-  add(preferred);
-  for (const m of GEMINI_AUDIO_FALLBACK_MODELS) add(m);
+  // For audio understanding, prefer full flash over flash-lite when user kept default lite model
+  if (mode === 'audio') {
+    if (preferred && !/lite/i.test(preferred)) add(preferred);
+    add('gemini-3.5-flash');
+    add(preferred);
+    for (const m of GEMINI_AUDIO_FALLBACK_MODELS) add(m);
+  } else {
+    add(preferred);
+    for (const m of GEMINI_TEXT_FALLBACK_MODELS) add(m);
+  }
   return list;
 }
 
-async function callGeminiWithFallback(cleanKey, preferredModel, payloadObj) {
-  const models = buildModelCandidates(preferredModel);
+async function callGeminiWithFallback(cleanKey, preferredModel, payloadObj, mode = 'text') {
+  const models = buildModelCandidates(preferredModel, mode);
   const body = JSON.stringify(payloadObj);
   let lastRes = null;
   let lastErrMsg = '';
@@ -204,11 +241,10 @@ async function callGeminiWithFallback(cleanKey, preferredModel, payloadObj) {
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(cleanKey)}`,
       { method: 'POST', headers: { 'Content-Type': 'application/json' }, body }
     );
-    if (res.ok) return res;
+    if (res.ok) return { res, usedModel: m };
     lastRes = res;
     const errJson = await res.json().catch(() => null);
     lastErrMsg = errJson?.error?.message || '';
-    // Only retry next model on 404 (not found) or 400 unsupported-modality errors (not invalid API key)
     const isKeyErr = res.status === 400 && /API key/i.test(lastErrMsg);
     if (res.status === 401 || res.status === 403 || res.status === 429 || isKeyErr) {
       break;
@@ -233,15 +269,94 @@ async function callGeminiWithFallback(cleanKey, preferredModel, payloadObj) {
   );
 }
 
-function parsePraiseGeminiResponse(data) {
-  const raw = data?.candidates?.[0]?.content?.parts
-    ?.map((p) => p.text || '')
+function extractAnswerTextFromGemini(data) {
+  const cand = data?.candidates?.[0];
+  const parts = Array.isArray(cand?.content?.parts) ? cand.content.parts : [];
+  // Skip thinking parts (`part.thought === true`) so reasoning text never corrupts JSON parsing
+  const nonThought = parts
+    .filter((p) => !p.thought && typeof p.text === 'string')
+    .map((p) => p.text)
     .join('')
-    .trim() || '';
-  const m = raw.match(/\{[\s\S]*\}/);
-  if (!m) return null;
-  const obj = JSON.parse(m[0]);
-  if (!obj.title && !obj.heardLyrics) return null;
+    .trim();
+  const text =
+    nonThought ||
+    parts
+      .map((p) => (typeof p.text === 'string' ? p.text : ''))
+      .join('')
+      .trim();
+  return {
+    text,
+    finishReason: cand?.finishReason || '',
+  };
+}
+
+function tryParseJsonLoose(rawText) {
+  const cleaned = String(rawText || '')
+    .replace(/```json\s*/gi, '')
+    .replace(/```/g, '')
+    .trim();
+  if (!cleaned) return null;
+
+  try {
+    return JSON.parse(cleaned);
+  } catch {
+    // Try extracting the outermost JSON object
+  }
+
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  if (start !== -1 && end > start) {
+    try {
+      return JSON.parse(cleaned.slice(start, end + 1));
+    } catch {
+      // Fall through to regex field salvage
+    }
+  }
+
+  // Salvage key fields even if output was partially truncated
+  const grab = (field) => {
+    const m = cleaned.match(new RegExp(`"${field}"\\s*:\\s*"([^"\\\\]*(?:\\\\.[^"\\\\]*)*)"`));
+    return m ? m[1].replace(/\\n/g, ' ').replace(/\\"/g, '"').trim() : '';
+  };
+  const title = grab('title');
+  const heardLyrics = grab('heardLyrics');
+  const audioDescription = grab('audioDescription');
+  if (title || heardLyrics || audioDescription) {
+    return {
+      title,
+      artist: grab('artist'),
+      hymnRef: grab('hymnRef'),
+      key: grab('key'),
+      heardLyrics,
+      audioDescription,
+      summary: grab('summary'),
+    };
+  }
+  return null;
+}
+
+function parsePraiseGeminiResponse(data, usedModel = '') {
+  const { text, finishReason } = extractAnswerTextFromGemini(data);
+  const obj = tryParseJsonLoose(text);
+  if (!obj) {
+    return {
+      title: '',
+      artist: '',
+      hymnRef: '',
+      key: '',
+      bpm: null,
+      heardLyrics: '',
+      audioDescription: '',
+      isInstrumental: false,
+      confidence: 'low',
+      candidates: [],
+      summary: '',
+      relatedVerse: null,
+      usedModel,
+      finishReason,
+      rawSnippet: text.slice(0, 140),
+    };
+  }
 
   const bookId = findBookIdByName(obj.relatedBook);
   let relatedVerse = null;
@@ -254,6 +369,20 @@ function parsePraiseGeminiResponse(data) {
     };
   }
 
+  const candidates = Array.isArray(obj.candidates)
+    ? obj.candidates
+        .map((c) => {
+          if (typeof c === 'string') return { title: c.trim(), artist: '', hymnRef: '' };
+          return {
+            title: String(c?.title || '').trim(),
+            artist: String(c?.artist || '').trim(),
+            hymnRef: String(c?.hymnRef || '').trim(),
+          };
+        })
+        .filter((c) => c.title)
+        .slice(0, 4)
+    : [];
+
   return {
     title: String(obj.title || '').trim(),
     artist: String(obj.artist || '').trim(),
@@ -261,23 +390,36 @@ function parsePraiseGeminiResponse(data) {
     key: String(obj.key || '').trim(),
     bpm: obj.bpm ? Number(obj.bpm) || null : null,
     heardLyrics: String(obj.heardLyrics || '').trim(),
+    audioDescription: String(obj.audioDescription || '').trim(),
+    isInstrumental: Boolean(obj.isInstrumental),
+    confidence: String(obj.confidence || '').toLowerCase() || (obj.title ? 'medium' : 'low'),
+    candidates,
     summary: String(obj.summary || '').trim(),
     relatedVerse,
+    usedModel,
+    finishReason,
+    source: 'gemini-audio',
   };
 }
 
 /**
  * Encode mono Float32 PCM samples into a standard 16-bit little-endian WAV ArrayBuffer.
- * Gently normalizes quiet speaker audio (capped at 10x gain) so distant playback stays clear.
+ * Uses RMS-based normalization (ignoring initial 150ms button-tap spike) + gentle soft-limiting
+ * so quiet speaker music stays loud and intelligible even if the user tapped the screen loudly.
  */
-export function encodePcm16Wav(samples, sampleRate = 16000) {
+export function encodePcm16Wav(samples, sampleRate = 24000) {
   const len = samples.length;
-  let peak = 0;
-  for (let i = 0; i < len; i += 1) {
-    const a = Math.abs(samples[i]);
-    if (a > peak) peak = a;
+  const skipSamples = len > sampleRate ? Math.floor(sampleRate * 0.15) : 0;
+  let sumSq = 0;
+  let count = 0;
+  for (let i = skipSamples; i < len; i += 1) {
+    const s = samples[i];
+    sumSq += s * s;
+    count += 1;
   }
-  const gain = peak > 0.006 && peak < 0.72 ? Math.min(10, 0.84 / peak) : 1;
+  const rms = count > 0 ? Math.sqrt(sumSq / count) : 0;
+  // Target comfortable RMS ~0.16 (capped at 12x gain so silence isn't amplified into static)
+  const gain = rms > 0.003 && rms < 0.14 ? Math.min(12, 0.16 / rms) : 1;
 
   const buffer = new ArrayBuffer(44 + len * 2);
   const view = new DataView(buffer);
@@ -303,7 +445,12 @@ export function encodePcm16Wav(samples, sampleRate = 16000) {
 
   let offset = 44;
   for (let i = 0; i < len; i += 1) {
-    const v = Math.max(-1, Math.min(1, samples[i] * gain));
+    let v = samples[i] * gain;
+    // Soft-limit spikes above 0.9 to prevent harsh digital clipping
+    if (Math.abs(v) > 0.9) {
+      v = Math.sign(v) * (0.9 + 0.1 * Math.tanh((Math.abs(v) - 0.9) * 3));
+    }
+    v = Math.max(-1, Math.min(1, v));
     view.setInt16(offset, v < 0 ? v * 0x8000 : v * 0x7fff, true);
     offset += 2;
   }
@@ -321,8 +468,8 @@ function arrayBufferToBase64(buffer) {
 }
 
 /**
- * Decode any browser-recorded audio Blob (webm/mp4/ogg) and convert to 16kHz mono PCM WAV,
- * which is universally supported by all Gemini multimodal models without codec rejections.
+ * Decode any browser-recorded audio Blob (webm/mp4/ogg) and convert to 24kHz mono PCM WAV,
+ * which preserves singing clarity & upper harmonics and is supported by every Gemini model.
  */
 async function prepareGeminiAudioInlineData(audioBlob) {
   const rawBuf = await audioBlob.arrayBuffer();
@@ -334,7 +481,7 @@ async function prepareGeminiAudioInlineData(audioBlob) {
     try {
       decodeCtx = new AudioCtx();
       const decoded = await decodeCtx.decodeAudioData(rawBuf.slice(0));
-      const targetRate = 16000;
+      const targetRate = 24000;
       const targetLen = Math.max(1, Math.ceil(decoded.duration * targetRate));
       let mono;
       if (typeof OfflineAudioContext !== 'undefined') {
@@ -358,6 +505,7 @@ async function prepareGeminiAudioInlineData(audioBlob) {
       return {
         mimeType: 'audio/wav',
         base64: arrayBufferToBase64(wavBuf),
+        wavBlob: new Blob([wavBuf], { type: 'audio/wav' }),
       };
     } catch {
       // Fallback to raw recorded container if browser cannot decode its own blob
@@ -370,67 +518,124 @@ async function prepareGeminiAudioInlineData(audioBlob) {
   return {
     mimeType: baseMime,
     base64: arrayBufferToBase64(rawBuf),
+    wavBlob: audioBlob,
   };
 }
 
 /**
- * Identify any Korean CCM / Hymn from spoken lyrics or title using Gemini AI.
- * Returns metadata (title, artist, key, bpm, relatedVerse) — never reproduces copyrighted sheet images.
+ * Identify any Korean CCM / Hymn from spoken lyrics or title using Gemini AI
+ * (with optional Google Search Grounding for obscure modern Korean CCM lyrics).
  */
 export async function identifyPraiseWithGemini({
   apiKey,
-  model = 'gemini-2.5-flash',
+  model = 'gemini-3.5-flash-lite',
   transcript,
+  useSearchGrounding = false,
 }) {
   const cleanKey = String(apiKey || '').replace(/\s+/g, '');
   if (!cleanKey) return null;
 
   const prompt = [
-    '사용자가 음성으로 부르거나 말한 기독교 찬양곡(찬송가 또는 한국 CCM)의 제목과 음악 정보를 정확히 찾아주세요.',
-    '반드시 아래 JSON 형식만 출력하고 다른 설명은 쓰지 마세요:',
-    '{"title":"곡 제목","artist":"작곡가 또는 찬양팀","hymnRef":"찬송가 번호(없으면 빈 문자열)","key":"원키 예: G","bpm":72,"summary":"곡의 핵심 주제 한 줄 요약","relatedBook":"시편","relatedChapter":23,"relatedVerse":1}',
-    '곡을 알 수 없으면 {"title":""}만 출력하세요.',
-    `사용자 음성/가사: "${transcript}"`,
+    '사용자가 말하거나 녹음에서 추출된 기독교 찬양곡(새찬송가 또는 한국 CCM/워십/가스펠)의 정확한 제목과 음악 정보를 찾아주세요.',
+    '반드시 아래 JSON 객체 하나만 출력하고 다른 설명은 쓰지 마세요:',
+    '{"title":"정확한 곡 제목","artist":"찬양팀 또는 작곡가","hymnRef":"찬송가 번호 예: 찬송가 305장 (없으면 빈 문자열)","key":"원키 예: G","bpm":72,"confidence":"high|medium|low","candidates":[{"title":"후보곡1","artist":"찬양팀","hymnRef":""}],"summary":"곡의 핵심 주제 한 줄 요약","relatedBook":"시편","relatedChapter":23,"relatedVerse":1}',
+    '가사가 짧거나 약간 부정확해도 가장 유력한 찬양곡 1~3개를 title과 candidates에 제시하세요.',
+    `입력 가사/제목: "${transcript}"`,
   ].join('\n');
 
   const payload = {
     contents: [{ role: 'user', parts: [{ text: prompt }] }],
     generationConfig: {
       temperature: 0.15,
-      maxOutputTokens: 320,
-      responseMimeType: 'application/json',
+      maxOutputTokens: 2048,
+      ...(useSearchGrounding ? {} : { responseMimeType: 'application/json' }),
     },
+    ...(useSearchGrounding ? { tools: [{ google_search: {} }] } : {}),
   };
 
-  const res = await callGeminiWithFallback(cleanKey, model, payload);
+  const { res, usedModel } = await callGeminiWithFallback(cleanKey, model, payload, 'text');
   const data = await res.json();
-  const parsed = parsePraiseGeminiResponse(data);
-  return parsed?.title ? parsed : null;
+  const parsed = parsePraiseGeminiResponse(data, usedModel);
+  if (useSearchGrounding) parsed.source = 'gemini-search';
+  return parsed?.title || parsed?.candidates?.length ? parsed : null;
 }
 
 /**
- * Identify a Christian praise song / hymn directly from raw recorded audio (including songs played
- * from another phone/speaker with piano, guitar, or band accompaniment) using Gemini multimodal audio.
+ * Shazam-style acoustic audio fingerprinting via AudD API (https://api.audd.io/).
+ * Recognizes PURE INSTRUMENTAL INTROS (전주) and commercial CCM/hymn recordings in 4–6 seconds.
+ */
+export async function identifyPraiseWithAudD({ apiToken, audioBlob }) {
+  const cleanToken = String(apiToken || '').trim();
+  if (!cleanToken || !audioBlob) return null;
+
+  const form = new FormData();
+  form.append('api_token', cleanToken);
+  form.append('return', 'apple_music,spotify');
+  form.append('file', audioBlob, 'praise_clip.wav');
+
+  const res = await fetch('https://api.audd.io/', {
+    method: 'POST',
+    body: form,
+  });
+  if (!res.ok) {
+    throw new Error(`AudD 음원 지문 인식 실패 (HTTP ${res.status})`);
+  }
+  const json = await res.json();
+  if (json.status === 'error') {
+    throw new Error(`AudD 오류: ${json.error?.error_message || '토큰을 확인해 주세요.'}`);
+  }
+  if (!json.result || !json.result.title) return null;
+
+  const r = json.result;
+  return {
+    title: String(r.title || '').trim(),
+    artist: String(r.artist || '').trim(),
+    album: String(r.album || '').trim(),
+    hymnRef: '',
+    key: '',
+    bpm: null,
+    heardLyrics: '',
+    audioDescription: '음원 오디오 지문(전주·반주 파형)으로 정확히 일치하는 곡을 찾았습니다.',
+    isInstrumental: false,
+    confidence: 'high',
+    candidates: [],
+    songLink: r.song_link || '',
+    summary: r.album ? `앨범: ${r.album}${r.release_date ? ` (${r.release_date})` : ''}` : '오디오 지문 인식으로 찾은 곡입니다.',
+    relatedVerse: null,
+    source: 'audd',
+  };
+}
+
+/**
+ * 2-Stage Multimodal Praise Song Recognition from raw speaker audio:
+ * Stage 1: Gemini Audio listens to 24kHz RMS-normalized WAV (maxOutputTokens: 4096 so thinking
+ *          never truncates output!), transcribes ALL audible Korean/English lyrics, describes
+ *          instruments/intro, and returns best match + candidates.
+ * Stage 2: If lyrics were heard, automatically verifies/resolves the exact Korean CCM / Hymn
+ *          via Gemini + live Google Search Grounding!
  */
 export async function identifyPraiseFromAudioWithGemini({
   apiKey,
-  model = 'gemini-2.5-flash',
+  model = 'gemini-3.5-flash',
   audioBlob,
+  onProgress,
 }) {
   const cleanKey = String(apiKey || '').replace(/\s+/g, '');
   if (!cleanKey || !audioBlob) return null;
 
-  const { mimeType, base64 } = await prepareGeminiAudioInlineData(audioBlob);
+  const { mimeType, base64, wavBlob } = await prepareGeminiAudioInlineData(audioBlob);
 
-  const prompt = [
-    '첨부된 오디오는 다른 폰/스피커에서 재생 중이거나 사용자가 직접 부른 기독교 찬양곡(한국 CCM, 워십, 찬송가, 가스펠)입니다.',
-    '반주와 노래 목소리, 멜로디, 가사를 주의 깊게 듣고 어떤 찬양곡인지 정확히 찾아주세요.',
-    '반드시 아래 JSON 형식만 출력하고 다른 설명은 쓰지 마세요:',
-    '{"title":"정확한 곡 제목(모르면 빈 문자열)","artist":"찬양팀 또는 작곡가","hymnRef":"새찬송가 번호 예: 찬송가 305장 (없으면 빈 문자열)","key":"들리는 조성 또는 원키 예: G","bpm":76,"heardLyrics":"오디오에서 실제로 들린 핵심 가사 한두 줄(들리지 않으면 빈 문자열)","summary":"곡의 핵심 주제 한 줄 요약","relatedBook":"시편","relatedChapter":23,"relatedVerse":1}',
-    '소리가 거의 없거나 기독교 찬양이 전혀 들리지 않으면 {"title":"","heardLyrics":""}만 출력하세요.',
+  const stage1Prompt = [
+    '첨부된 오디오는 다른 스마트폰 스피커나 현장에서 재생 중인 기독교 찬양곡(한국 CCM, 워십, 새찬송가, 복음성가) 녹음입니다.',
+    '다음 순서로 아주 주의 깊게 듣고 분석해 주세요:',
+    '1. 노래 목소리에서 들리는 한국어/영어 가사를 단어나 조각이라도 최대한 정확히 받아쓰기(heardLyrics) 하세요.',
+    '2. 아직 가사가 나오지 않은 전주/간주라면 isInstrumental을 true로 표시하고, 들리는 악기·분위기·알려진 멜로디 특징을 audioDescription에 한국어로 적으세요.',
+    '3. 들린 가사나 멜로디로 유력한 기독교 찬양곡(마커스워십, 제이어스, 어노인팅, 위러브, 아이자야씩스티원, 팀룩워십, 소향, 새찬송가 등)을 찾고, 확신이 100%가 아니더라도 가장 비슷한 후보 1~3개를 candidates에 반드시 채워 주세요.',
+    '반드시 아래 JSON 형식만 출력하세요:',
+    '{"title":"가장 유력한 곡 제목(전혀 알 수 없을 때만 빈 문자열)","artist":"찬양팀 또는 작곡가","hymnRef":"새찬송가 번호 예: 찬송가 305장 (없으면 빈 문자열)","key":"들리는 조성 예: G","bpm":76,"heardLyrics":"실제로 들린 가사 그대로 받아쓰기","audioDescription":"들린 소리 설명 예: 여성 보컬과 피아노 반주 / 피아노 전주만 들림","isInstrumental":false,"confidence":"high|medium|low","candidates":[{"title":"후보곡 제목","artist":"찬양팀","hymnRef":""}],"summary":"곡의 핵심 주제 한 줄 요약","relatedBook":"시편","relatedChapter":23,"relatedVerse":1}',
   ].join('\n');
 
-  const payload = {
+  const stage1Payload = {
     contents: [
       {
         role: 'user',
@@ -441,18 +646,55 @@ export async function identifyPraiseFromAudioWithGemini({
               data: base64,
             },
           },
-          { text: prompt },
+          { text: stage1Prompt },
         ],
       },
     ],
     generationConfig: {
       temperature: 0.15,
-      maxOutputTokens: 450,
+      // Keep generous headroom so Gemini 3.5/2.5 thinking tokens never truncate JSON output!
+      maxOutputTokens: 4096,
       responseMimeType: 'application/json',
     },
   };
 
-  const res = await callGeminiWithFallback(cleanKey, model, payload);
+  onProgress?.('AI가 녹음된 노래의 가사와 멜로디를 듣고 있습니다...');
+  const { res, usedModel } = await callGeminiWithFallback(cleanKey, model, stage1Payload, 'audio');
   const data = await res.json();
-  return parsePraiseGeminiResponse(data);
+  const stage1 = parsePraiseGeminiResponse(data, usedModel);
+  stage1.wavBlob = wavBlob;
+
+  // Stage 2: If Korean/English lyrics were heard, run live Google Search Grounding to pinpoint exact CCM title!
+  if (stage1.heardLyrics && stage1.heardLyrics.length >= 4 && (!stage1.title || stage1.confidence !== 'high')) {
+    onProgress?.(`들린 가사(“${stage1.heardLyrics.slice(0, 26)}…”)로 웹에서 정확한 찬양곡을 교차 확인하는 중...`);
+    try {
+      const grounded = await identifyPraiseWithGemini({
+        apiKey: cleanKey,
+        model,
+        transcript: stage1.title
+          ? `${stage1.heardLyrics} (추정 후보: ${stage1.title} ${stage1.artist})`
+          : stage1.heardLyrics,
+        useSearchGrounding: true,
+      });
+      if (grounded && grounded.title) {
+        return {
+          ...stage1,
+          ...grounded,
+          heardLyrics: stage1.heardLyrics,
+          audioDescription: stage1.audioDescription,
+          isInstrumental: stage1.isInstrumental,
+          key: grounded.key || stage1.key,
+          bpm: grounded.bpm || stage1.bpm,
+          candidates:
+            grounded.candidates?.length > 0 ? grounded.candidates : stage1.candidates,
+          source: 'gemini-search',
+          wavBlob,
+        };
+      }
+    } catch {
+      // If search grounding fails or isn't enabled on key, keep Stage 1 result cleanly
+    }
+  }
+
+  return stage1;
 }

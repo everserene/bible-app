@@ -3,7 +3,7 @@
    version path, verifies target version availability before navigating, and switches cleanly
    while preserving all shared localStorage & IndexedDB user data across the same origin. */
 
-export const CURRENT_LATEST_VERSION = 'v25';
+export const CURRENT_LATEST_VERSION = 'v26';
 
 export const FALLBACK_VERSIONS = [
   {
@@ -12,8 +12,17 @@ export const FALLBACK_VERSIONS = [
     versionTag: CURRENT_LATEST_VERSION,
     commit: 'HEAD',
     date: '',
-    summary: '찬양 노래·반주 직접 듣기(스피커 음악 AI 오디오 인식 + 실시간 음량 바) 및 말로 찾기 안정화',
+    summary: '미완료 절 화면 이탈 방지 자동스크롤 정지 + 찬양 오디오 AI 인식 수정(4096토큰·웹교차·전주 AudD·녹음확인)',
     path: './',
+  },
+  {
+    id: 'v25',
+    label: 'v25',
+    versionTag: 'v25',
+    commit: '17a57b4',
+    date: '',
+    summary: '찬양 노래·반주 직접 듣기(스피커 음악 AI 오디오 인식 + 실시간 음량 바) 및 말로 찾기 안정화',
+    path: './versions/v25/',
   },
   {
     id: 'v24',

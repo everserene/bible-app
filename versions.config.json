@@ -1,7 +1,13 @@
 {
-  "latestVersion": "v25",
-  "latestSummary": "찬양 노래·반주 직접 듣기(스피커 음악 AI 오디오 인식 + 실시간 음량 바) 및 말로 찾기 안정화",
+  "latestVersion": "v26",
+  "latestSummary": "미완료 절 화면 이탈 방지 자동스크롤 정지 + 찬양 오디오 AI 인식 수정(4096토큰·웹교차·전주 AudD·녹음확인)",
   "archived": [
+    {
+      "id": "v25",
+      "commit": "17a57b4",
+      "label": "v25",
+      "summary": "찬양 노래·반주 직접 듣기(스피커 음악 AI 오디오 인식 + 실시간 음량 바) 및 말로 찾기 안정화"
+    },
     {
       "id": "v24",
       "commit": "318d8ba",
