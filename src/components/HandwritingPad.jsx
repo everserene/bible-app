@@ -11,14 +11,26 @@ const PAD_COLORS = [
 const PAD_WIDTH = 720;
 const PAD_HEIGHT = 260;
 
+function isSPenBarrelButton(e) {
+  const ev = e?.nativeEvent || e;
+  if (!ev || ev.pointerType !== 'pen') return false;
+  return (
+    ev.button === 5 ||
+    ev.button === 2 ||
+    (typeof ev.buttons === 'number' && ((ev.buttons & 32) !== 0 || (ev.buttons & 2) !== 0))
+  );
+}
+
 /**
  * Compact Galaxy S-Pen & finger handwriting canvas for verse meditation notes.
- * Uses getCoalescedEvents(), quadratic Bezier smoothing, and skips self-echo resets on pointerup.
+ * Uses getCoalescedEvents(), quadratic Bezier smoothing, S-Pen barrel button -> eraser,
+ * and skips self-echo resets on pointerup.
  */
 export default function HandwritingPad({ initialDataUrl = '', onChangeDataUrl }) {
   const canvasRef = useRef(null);
   const drawingRef = useRef(false);
   const activePointerIdRef = useRef(null);
+  const activeErasingRef = useRef(false);
   const lastPtRef = useRef(null);
   const lastMidRef = useRef(null);
   const smoothPRef = useRef(0.5);
@@ -83,8 +95,8 @@ export default function HandwritingPad({ initialDataUrl = '', onChangeDataUrl })
     };
   };
 
-  const getStrokeWidth = (pointerType, p) => {
-    if (isEraser) return 24;
+  const getStrokeWidth = (pointerType, p, erasingNow) => {
+    if (erasingNow) return 26;
     if (pointerType === 'pen') return Math.max(1.8, 2.4 + p * 4.2);
     return 3.4;
   };
@@ -102,6 +114,9 @@ export default function HandwritingPad({ initialDataUrl = '', onChangeDataUrl })
       // Ignore capture errors
     }
 
+    const erasingNow = isEraser || isSPenBarrelButton(e);
+    activeErasingRef.current = erasingNow;
+
     const rect = canvas.getBoundingClientRect();
     const pt = getCanvasPoint(e, rect);
     drawingRef.current = true;
@@ -113,7 +128,7 @@ export default function HandwritingPad({ initialDataUrl = '', onChangeDataUrl })
     // Immediate dot on tap/pen-down so punctuation & short strokes never vanish
     const ctx = canvas.getContext('2d');
     ctx.save();
-    if (isEraser) {
+    if (erasingNow) {
       ctx.globalCompositeOperation = 'destination-out';
       ctx.fillStyle = '#000';
     } else {
@@ -121,7 +136,7 @@ export default function HandwritingPad({ initialDataUrl = '', onChangeDataUrl })
       ctx.fillStyle = inkColor;
     }
     ctx.beginPath();
-    ctx.arc(pt.x, pt.y, getStrokeWidth(e.pointerType, pt.p) / 2, 0, Math.PI * 2);
+    ctx.arc(pt.x, pt.y, getStrokeWidth(e.pointerType, pt.p, erasingNow) / 2, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   };
@@ -135,6 +150,9 @@ export default function HandwritingPad({ initialDataUrl = '', onChangeDataUrl })
     const ctx = canvas.getContext('2d');
     const rect = canvas.getBoundingClientRect();
 
+    const erasingNow = activeErasingRef.current || isSPenBarrelButton(e);
+    activeErasingRef.current = erasingNow;
+
     const nativeEv = e.nativeEvent || e;
     const coalesced =
       typeof nativeEv.getCoalescedEvents === 'function' ? nativeEv.getCoalescedEvents() : null;
@@ -143,7 +161,7 @@ export default function HandwritingPad({ initialDataUrl = '', onChangeDataUrl })
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    if (isEraser) {
+    if (erasingNow) {
       ctx.globalCompositeOperation = 'destination-out';
       ctx.strokeStyle = '#000';
     } else {
@@ -162,7 +180,7 @@ export default function HandwritingPad({ initialDataUrl = '', onChangeDataUrl })
       const mid = { x: (prev.x + pt.x) / 2, y: (prev.y + pt.y) / 2 };
       const prevMid = lastMidRef.current || prev;
 
-      ctx.lineWidth = getStrokeWidth(e.pointerType, smoothPRef.current);
+      ctx.lineWidth = getStrokeWidth(e.pointerType, smoothPRef.current, erasingNow);
       ctx.beginPath();
       ctx.moveTo(prevMid.x, prevMid.y);
       ctx.quadraticCurveTo(prev.x, prev.y, mid.x, mid.y);
@@ -178,6 +196,8 @@ export default function HandwritingPad({ initialDataUrl = '', onChangeDataUrl })
     if (!drawingRef.current || activePointerIdRef.current !== e.pointerId) return;
     drawingRef.current = false;
     activePointerIdRef.current = null;
+    const erasingNow = activeErasingRef.current;
+    activeErasingRef.current = false;
 
     const canvas = canvasRef.current;
     if (canvas) {
@@ -192,9 +212,9 @@ export default function HandwritingPad({ initialDataUrl = '', onChangeDataUrl })
         ctx.save();
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
-        ctx.globalCompositeOperation = isEraser ? 'destination-out' : 'source-over';
-        ctx.strokeStyle = isEraser ? '#000' : inkColor;
-        ctx.lineWidth = getStrokeWidth(e.pointerType, smoothPRef.current);
+        ctx.globalCompositeOperation = erasingNow ? 'destination-out' : 'source-over';
+        ctx.strokeStyle = erasingNow ? '#000' : inkColor;
+        ctx.lineWidth = getStrokeWidth(e.pointerType, smoothPRef.current, erasingNow);
         ctx.beginPath();
         ctx.moveTo(lastMidRef.current.x, lastMidRef.current.y);
         ctx.lineTo(lastPtRef.current.x, lastPtRef.current.y);
@@ -265,13 +285,14 @@ export default function HandwritingPad({ initialDataUrl = '', onChangeDataUrl })
       <canvas
         ref={canvasRef}
         className="handwriting-pad-canvas"
+        onContextMenu={(e) => e.preventDefault()}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
       />
       <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-        갤럭시 S펜(필압 지원) 또는 손가락으로 자유롭게 손글씨 묵상 메모를 남겨보세요.
+        갤럭시 S펜(필압 지원 · 가운데 버튼 누르면 지우개) 또는 손가락으로 손글씨 메모를 남겨보세요.
       </div>
     </div>
   );

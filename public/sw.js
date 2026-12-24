@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bible-nkrv-shell-v10';
+const CACHE_NAME = 'bible-nkrv-shell-v11';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

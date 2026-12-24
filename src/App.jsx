@@ -62,6 +62,7 @@ import {
 import { fetchChapterFromApi } from './utils/bibleApi';
 import { fetchEnglishChapterMap } from './utils/studyApi';
 import { pickSupportedAudioMime } from './utils/audioRecording';
+import { matchSpokenVersePosition } from './utils/readingTracker';
 import ReaderView from './components/ReaderView';
 import BookPickerModal from './components/BookPickerModal';
 import SettingsPopover from './components/SettingsPopover';
@@ -129,7 +130,8 @@ export default function App() {
   const [recChapterInfo, setRecChapterInfo] = useState({ bookId: 0, chapter: 1 });
   const [recElapsedSec, setRecElapsedSec] = useState(0);
   const [recLevel, setRecLevel] = useState(0);
-  const [recVoiceActive, setRecVoiceActive] = useState(false);
+  const [trackedVerse, setTrackedVerse] = useState(0);
+  const [trackerStatus, setTrackerStatus] = useState('idle'); // 'idle' | 'tracking' | 'fallback'
   const [recordingDraft, setRecordingDraft] = useState(null);
   const [preferredDirHandle, setPreferredDirHandle] = useState(null);
 
@@ -143,6 +145,9 @@ export default function App() {
   const audioCtxRef = useRef(null);
   const meterRafRef = useRef(null);
   const recLevelRef = useRef(0);
+  const trackedVerseRef = useRef(1);
+  const currentVersesRef = useRef([]);
+  const userTouchingScrollRef = useRef(false);
 
   // Resume active profile's last reading position on startup
   const initialSavedPos = useMemo(() => loadLastPosition(activeProfileId), [activeProfileId]);
@@ -239,8 +244,10 @@ export default function App() {
     }
     mediaRecorderRef.current = null;
     recLevelRef.current = 0;
+    trackedVerseRef.current = 1;
     setRecLevel(0);
-    setRecVoiceActive(false);
+    setTrackedVerse(0);
+    setTrackerStatus('idle');
   }, []);
 
   useEffect(() => () => cleanupRecordingHardware(), [cleanupRecordingHardware]);
@@ -319,6 +326,9 @@ export default function App() {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         if (AudioCtx) {
           const ctx = new AudioCtx();
+          if (ctx.state === 'suspended') {
+            ctx.resume().catch(() => {});
+          }
           audioCtxRef.current = ctx;
           const src = ctx.createMediaStreamSource(stream);
           const analyser = ctx.createAnalyser();
@@ -333,7 +343,7 @@ export default function App() {
               const v = Math.abs(dataArr[i] - 128) / 128;
               if (v > peak) peak = v;
             }
-            const lv = mediaRecorderRef.current?.state === 'recording' ? Math.min(1, peak * 2.4) : 0;
+            const lv = mediaRecorderRef.current?.state === 'recording' ? Math.min(1, peak * 3.2) : 0;
             recLevelRef.current = lv;
             setRecLevel(lv);
             meterRafRef.current = requestAnimationFrame(tick);
@@ -388,76 +398,203 @@ export default function App() {
     }
   }, [cleanupRecordingHardware]);
 
-  // Auto-scroll engine calibrated to natural Korean Scripture reading aloud pace (~11 px/s at 1.0x)
+  const speechRecognitionAvailable =
+    typeof window !== 'undefined' &&
+    Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+  const effectiveTrackerStatus =
+    recState === 'recording' &&
+    activeTab === 'read' &&
+    settings.recordAutoScroll &&
+    settings.recordAutoScrollVoiceSync !== false
+      ? !speechRecognitionAvailable
+        ? 'fallback'
+        : trackerStatus === 'fallback'
+          ? 'fallback'
+          : 'tracking'
+      : 'idle';
+
+  // Layer 1: Real-time Korean spoken-verse position tracker while recording
+  // Matches live spoken words against current chapter's verses and keeps the active verse at ~26% from top
+  // so upcoming verses are always clearly visible ahead even when reading fast!
   useEffect(() => {
-    if (recState !== 'recording' || activeTab !== 'read' || !settings.recordAutoScroll) {
+    if (effectiveTrackerStatus !== 'tracking') {
       return undefined;
     }
 
-    const speedMult = Math.min(2.0, Math.max(0.3, Number(settings.recordAutoScrollSpeed) || 1.0));
-    const voiceSync = settings.recordAutoScrollVoiceSync !== false;
-    const fontScale = (Number(settings.fontSize) || 18) / 18;
-    const lineScale = (Number(settings.lineHeight) || 1.9) / 1.9;
-    // Wider columns hold more characters per line, so scroll slightly slower vertically on wide screens
-    const readerEl = document.querySelector('.verse-list-stage');
-    const colWidth = readerEl ? readerEl.clientWidth : Math.min(window.innerWidth, 720);
-    const widthScale = Math.min(1.15, Math.max(0.55, 380 / Math.max(300, colWidth)));
-    const basePxPerSec = 11 * speedMult * fontScale * lineScale * widthScale;
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) return undefined;
+
+    let cancelled = false;
+    let restartTimer = null;
+    let recognition = null;
+    let lastScrollTs = 0;
+
+    // Seed initial verse from the first visible verse on screen
+    const versesList = currentVersesRef.current || [];
+    for (let v = 1; v <= versesList.length; v += 1) {
+      const el = document.getElementById(`verse-${v}`);
+      if (el && el.getBoundingClientRect().bottom > 110) {
+        trackedVerseRef.current = v;
+        break;
+      }
+    }
+
+    const startRecognizer = () => {
+      if (cancelled) return;
+      try {
+        recognition = new SpeechRec();
+        recognition.lang = 'ko-KR';
+        recognition.continuous = true;
+        recognition.interimResults = true;
+        recognition.maxAlternatives = 1;
+
+        recognition.onresult = (event) => {
+          if (cancelled) return;
+          let transcript = '';
+          const startIdx = Math.max(0, event.results.length - 4);
+          for (let i = startIdx; i < event.results.length; i += 1) {
+            transcript += ` ${event.results[i][0]?.transcript || ''}`;
+          }
+          const hit = matchSpokenVersePosition(
+            transcript,
+            currentVersesRef.current,
+            trackedVerseRef.current
+          );
+          if (!hit) return;
+
+          trackedVerseRef.current = hit.verse;
+          setTrackedVerse(hit.verse);
+
+          const now = performance.now();
+          if (userTouchingScrollRef.current || now - lastScrollTs < 320) return;
+
+          const el = document.getElementById(`verse-${hit.verse}`);
+          if (!el) return;
+
+          const rect = el.getBoundingClientRect();
+          const elDocTop = rect.top + window.scrollY;
+          const progressOffset = Math.max(0, Math.min(1, hit.progressInVerse || 0)) * rect.height;
+          // Place the exact line being read at ~26% from viewport top -> ~74% upcoming Scripture always ahead!
+          const targetY = Math.max(0, elDocTop + progressOffset - window.innerHeight * 0.26);
+
+          if (Math.abs(targetY - window.scrollY) > 22) {
+            lastScrollTs = now;
+            window.scrollTo({ top: targetY, behavior: 'smooth' });
+          }
+        };
+
+        recognition.onerror = (ev) => {
+          if (cancelled) return;
+          const code = ev?.error || '';
+          // If device mic focus blocks simultaneous MediaRecorder + SpeechRecognition, fall back seamlessly
+          if (
+            code === 'audio-capture' ||
+            code === 'not-allowed' ||
+            code === 'service-not-allowed' ||
+            code === 'network'
+          ) {
+            setTrackerStatus('fallback');
+            cancelled = true;
+          }
+        };
+
+        recognition.onend = () => {
+          if (cancelled) return;
+          restartTimer = setTimeout(startRecognizer, 260);
+        };
+
+        recognition.start();
+      } catch {
+        setTrackerStatus('fallback');
+      }
+    };
+
+    startRecognizer();
+
+    return () => {
+      cancelled = true;
+      if (restartTimer) clearTimeout(restartTimer);
+      try {
+        recognition?.abort?.();
+      } catch {
+        // Ignore cleanup abort errors
+      }
+    };
+  }, [effectiveTrackerStatus, bookId, chapter]);
+
+  // Keep live scroll tuning parameters in a ref so changing speed NEVER restarts or stalls scrolling
+  const autoScrollCfgRef = useRef({
+    speed: 1.0,
+    fontSize: 18,
+    lineHeight: 1.9,
+  });
+  useEffect(() => {
+    autoScrollCfgRef.current = {
+      speed: Math.min(3.0, Math.max(0.5, Number(settings.recordAutoScrollSpeed) || 1.0)),
+      fontSize: Number(settings.fontSize) || 18,
+      lineHeight: Number(settings.lineHeight) || 1.9,
+    };
+  }, [settings.recordAutoScrollSpeed, settings.fontSize, settings.lineHeight]);
+
+  // Layer 2: Continuous smooth teleprompter scroll (never stalls when pausing speech!)
+  // Active when user selects '일정 속도' OR when device falls back from simultaneous SpeechRecognition
+  const shouldRunSteadyScroll =
+    recState === 'recording' &&
+    activeTab === 'read' &&
+    Boolean(settings.recordAutoScroll) &&
+    (settings.recordAutoScrollVoiceSync === false || effectiveTrackerStatus === 'fallback');
+
+  useEffect(() => {
+    if (!shouldRunSteadyScroll) {
+      return undefined;
+    }
 
     let rafId = 0;
     let lastTs = 0;
     let carryPx = 0;
-    const startTs = performance.now();
-    // Give 1.8s breathing room at start so the top verses don't immediately slip away
-    const initialGraceUntil = startTs + 1800;
-    let lastVoiceTs = 0;
     let userPauseUntil = 0;
-    let voiceFlag = false;
 
-    const pauseForManualScroll = () => {
-      userPauseUntil = performance.now() + 2000;
+    const isControlTouch = (ev) => Boolean(ev?.target?.closest?.('.recording-sticky-bar'));
+
+    const onWheel = () => {
+      userPauseUntil = performance.now() + 900;
+    };
+    const onTouchStart = (ev) => {
+      if (isControlTouch(ev)) return;
+      userTouchingScrollRef.current = true;
+      userPauseUntil = performance.now() + 900;
+    };
+    const onTouchEnd = (ev) => {
+      if (isControlTouch(ev)) return;
+      userTouchingScrollRef.current = false;
+      userPauseUntil = performance.now() + 700;
     };
 
-    window.addEventListener('wheel', pauseForManualScroll, { passive: true });
-    window.addEventListener('touchstart', pauseForManualScroll, { passive: true });
+    window.addEventListener('wheel', onWheel, { passive: true });
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
+    window.addEventListener('touchcancel', onTouchEnd, { passive: true });
 
     const step = (now) => {
       if (!lastTs) lastTs = now;
       const dtSec = Math.min(0.1, Math.max(0, (now - lastTs) / 1000));
       lastTs = now;
 
-      const hasAudioAnalyser = Boolean(audioCtxRef.current);
-      if (recLevelRef.current >= 0.075) {
-        lastVoiceTs = now;
-      }
+      const cfg = autoScrollCfgRef.current;
+      const fontScale = cfg.fontSize / 18;
+      const lineScale = cfg.lineHeight / 1.9;
+      const readerEl = document.querySelector('.verse-list-stage');
+      const colWidth = readerEl ? readerEl.clientWidth : Math.min(window.innerWidth, 720);
+      const widthScale = Math.min(1.15, Math.max(0.6, 390 / Math.max(300, colWidth)));
+      const basePxPerSec = 16 * cfg.speed * fontScale * lineScale * widthScale;
 
-      let paceFactor = 1;
-      if (voiceSync && hasAudioAnalyser) {
-        const silenceMs = lastVoiceTs ? now - lastVoiceTs : 9999;
-        if (silenceMs <= 850) {
-          paceFactor = 1;
-        } else if (silenceMs < 1300) {
-          paceFactor = 1 - (silenceMs - 850) / 450;
-        } else {
-          paceFactor = 0;
-        }
-        const speakingNow = silenceMs <= 900;
-        if (speakingNow !== voiceFlag) {
-          voiceFlag = speakingNow;
-          setRecVoiceActive(speakingNow);
-        }
-      } else if (!voiceFlag) {
-        voiceFlag = true;
-        setRecVoiceActive(true);
-      }
-
-      if (now >= initialGraceUntil && now >= userPauseUntil && paceFactor > 0) {
+      if (!userTouchingScrollRef.current && now >= userPauseUntil) {
         const maxScroll = Math.max(
           0,
           document.documentElement.scrollHeight - window.innerHeight
         );
         if (window.scrollY < maxScroll - 1) {
-          carryPx += basePxPerSec * paceFactor * dtSec;
+          carryPx += basePxPerSec * dtSec;
           const wholePx = Math.floor(carryPx);
           if (wholePx >= 1) {
             carryPx -= wholePx;
@@ -473,18 +610,13 @@ export default function App() {
 
     return () => {
       cancelAnimationFrame(rafId);
-      window.removeEventListener('wheel', pauseForManualScroll);
-      window.removeEventListener('touchstart', pauseForManualScroll);
+      userTouchingScrollRef.current = false;
+      window.removeEventListener('wheel', onWheel);
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchEnd);
     };
-  }, [
-    recState,
-    activeTab,
-    settings.recordAutoScroll,
-    settings.recordAutoScrollSpeed,
-    settings.recordAutoScrollVoiceSync,
-    settings.fontSize,
-    settings.lineHeight,
-  ]);
+  }, [shouldRunSteadyScroll]);
 
   const handleSelectPreferredFolder = useCallback(async () => {
     if (typeof window.showDirectoryPicker !== 'function') return;
@@ -615,6 +747,10 @@ export default function App() {
     bookId,
     chapter,
   ]);
+
+  useEffect(() => {
+    currentVersesRef.current = currentVerses;
+  }, [currentVerses]);
 
   const secondaryVerses = useMemo(() => {
     if (!settings.parallelMode || !secondaryLocalTranslation) return null;
@@ -1177,7 +1313,8 @@ export default function App() {
             autoScrollEnabled={Boolean(settings.recordAutoScroll)}
             autoScrollSpeed={settings.recordAutoScrollSpeed || 1}
             autoScrollVoiceSync={settings.recordAutoScrollVoiceSync !== false}
-            isVoiceActive={recState === 'recording' && recVoiceActive}
+            trackedVerse={recState === 'recording' ? trackedVerse : 0}
+            trackerStatus={effectiveTrackerStatus}
             onToggleAutoScroll={() =>
               setSettings((prev) => ({
                 ...prev,
@@ -1190,12 +1327,20 @@ export default function App() {
                 recordAutoScrollSpeed: nextSpeed,
               }))
             }
-            onToggleAutoScrollVoiceSync={() =>
+            onToggleAutoScrollVoiceSync={() => {
+              setTrackerStatus('idle');
               setSettings((prev) => ({
                 ...prev,
                 recordAutoScrollVoiceSync: prev.recordAutoScrollVoiceSync === false,
-              }))
-            }
+              }));
+            }}
+            onNudgeScrollDown={() => {
+              window.scrollBy({
+                top: Math.max(120, Math.round(window.innerHeight * 0.35)),
+                left: 0,
+                behavior: 'smooth',
+              });
+            }}
             onTogglePause={handleTogglePauseRecording}
             onStop={handleStopRecording}
             onCancel={handleCancelRecording}
@@ -1244,6 +1389,7 @@ export default function App() {
                   onOpenStudy={openStudyModal}
                   onOpenConnectModal={openConnectModal}
                   isRecording={recState !== 'idle'}
+                  trackedVerse={recState === 'recording' ? trackedVerse : 0}
                   onStartRecording={handleStartRecording}
                   chapterStrokes={chapterStrokes}
                   onCommitChapterStrokes={handleCommitChapterStrokes}

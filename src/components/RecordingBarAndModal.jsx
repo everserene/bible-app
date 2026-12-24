@@ -41,17 +41,20 @@ export function ActiveRecordingBar({
   autoScrollEnabled,
   autoScrollSpeed,
   autoScrollVoiceSync,
-  isVoiceActive,
+  trackedVerse = 0,
+  trackerStatus = 'idle', // 'idle' | 'tracking' | 'fallback'
   onToggleAutoScroll,
   onChangeAutoScrollSpeed,
   onToggleAutoScrollVoiceSync,
+  onNudgeScrollDown,
   onTogglePause,
   onStop,
   onCancel,
 }) {
   const isPaused = status === 'paused';
-  const speed = Math.min(2.0, Math.max(0.3, autoScrollSpeed || 1));
-  const speedLabel = `${speed.toFixed(1)}x`;
+  const speed = Math.min(3.0, Math.max(0.5, autoScrollSpeed || 1));
+  const speedLabel = `${speed.toFixed(2).replace(/\.00$/, '.0').replace(/0$/, '')}x`;
+  const isTrackingMode = autoScrollVoiceSync && trackerStatus !== 'fallback';
 
   return (
     <div className="recording-sticky-bar" role="region" aria-label="성경 낭독 녹음 진행 중">
@@ -138,51 +141,71 @@ export function ActiveRecordingBar({
             <button
               id="rec-voice-sync-toggle"
               type="button"
-              className={`rec-scroll-pill ${autoScrollVoiceSync ? 'voice-on' : ''}`}
+              className={`rec-scroll-pill ${isTrackingMode ? 'voice-on' : ''}`}
               onClick={onToggleAutoScrollVoiceSync}
               title={
                 autoScrollVoiceSync
-                  ? '목소리가 들릴 때만 스크롤합니다. 누르면 일정 속도로 전환'
-                  : '말하는 여부와 관계없이 일정 속도로 스크롤합니다. 누르면 음성 맞춤 전환'
+                  ? '읽는 말씀 구절을 실시간 인식해 화면 위쪽에 맞춥니다. 누르면 일정 속도로 전환'
+                  : '말하는 여부와 관계없이 멈추지 않고 일정 속도로 내려갑니다. 누르면 구절 추적으로 전환'
               }
             >
               <Mic size={12} />
-              <span>{autoScrollVoiceSync ? '음성 맞춤' : '일정 속도'}</span>
-              {autoScrollVoiceSync && !isPaused && (
+              <span>
+                {autoScrollVoiceSync
+                  ? trackerStatus === 'fallback'
+                    ? '일정 속도(자동)'
+                    : trackedVerse > 0
+                      ? `${trackedVerse}절 추적`
+                      : '구절 추적'
+                  : '일정 속도'}
+              </span>
+              {isTrackingMode && !isPaused && (
                 <span
-                  className={`rec-voice-dot ${isVoiceActive ? 'speaking' : ''}`}
+                  className={`rec-voice-dot ${trackedVerse > 0 ? 'speaking' : ''}`}
                   aria-hidden="true"
                 />
               )}
             </button>
 
-            <div className="rec-speed-group" aria-label="자동 스크롤 속도 조절">
-              <button
-                id="rec-scroll-slower"
-                type="button"
-                className="rec-speed-btn"
-                aria-label="스크롤 느리게"
-                disabled={speed <= 0.3}
-                onClick={() =>
-                  onChangeAutoScrollSpeed(Math.max(0.3, Math.round((speed - 0.1) * 10) / 10))
-                }
-              >
-                <Minus size={12} />
-              </button>
-              <span className="rec-speed-val">{speedLabel}</span>
-              <button
-                id="rec-scroll-faster"
-                type="button"
-                className="rec-speed-btn"
-                aria-label="스크롤 빠르게"
-                disabled={speed >= 2.0}
-                onClick={() =>
-                  onChangeAutoScrollSpeed(Math.min(2.0, Math.round((speed + 0.1) * 10) / 10))
-                }
-              >
-                <Plus size={12} />
-              </button>
-            </div>
+            {!isTrackingMode && (
+              <div className="rec-speed-group" aria-label="자동 스크롤 속도 조절">
+                <button
+                  id="rec-scroll-slower"
+                  type="button"
+                  className="rec-speed-btn"
+                  aria-label="스크롤 느리게"
+                  disabled={speed <= 0.5}
+                  onClick={() =>
+                    onChangeAutoScrollSpeed(Math.max(0.5, Math.round((speed - 0.25) * 100) / 100))
+                  }
+                >
+                  <Minus size={12} />
+                </button>
+                <span className="rec-speed-val">{speedLabel}</span>
+                <button
+                  id="rec-scroll-faster"
+                  type="button"
+                  className="rec-speed-btn"
+                  aria-label="스크롤 빠르게"
+                  disabled={speed >= 3.0}
+                  onClick={() =>
+                    onChangeAutoScrollSpeed(Math.min(3.0, Math.round((speed + 0.25) * 100) / 100))
+                  }
+                >
+                  <Plus size={12} />
+                </button>
+              </div>
+            )}
+
+            <button
+              id="rec-nudge-down-btn"
+              type="button"
+              className="rec-scroll-pill"
+              onClick={onNudgeScrollDown}
+              title="화면 조금 아래로 이동"
+            >
+              <span>▼ 내리기</span>
+            </button>
           </>
         )}
       </div>

@@ -144,6 +144,27 @@ function drawIncrementalPenSegment(ctx, prevMid, ctrlPt, nextMid, color, baseWid
   ctx.restore();
 }
 
+function isSPenBarrelButton(e) {
+  if (!e || e.pointerType !== 'pen') return false;
+  return (
+    e.button === 5 ||
+    e.button === 2 ||
+    (typeof e.buttons === 'number' && ((e.buttons & 32) !== 0 || (e.buttons & 2) !== 0))
+  );
+}
+
+function drawEraserCursor(ctx, x, y, radius = 20) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(201, 60, 50, 0.14)';
+  ctx.fill();
+  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = 'rgba(201, 60, 50, 0.85)';
+  ctx.stroke();
+  ctx.restore();
+}
+
 function pointHitsStroke(px, py, stroke, widthPx, radius = 18) {
   const pts = stroke.points || [];
   if (stroke.tool === 'line' && pts.length >= 2) {
@@ -566,14 +587,33 @@ export default function ChapterInkLayer({
       const h = Math.max(1, stage.scrollHeight);
       const pt = getCoordsFromEvent(e, rect, w);
 
-      if (curTool === 'eraser') {
+      const liveCanvas = liveCanvasRef.current;
+      const barrelEraser = isSPenBarrelButton(e);
+
+      if (curTool === 'eraser' || barrelEraser) {
         const remaining = (strokesRef.current || []).filter(
-          (st) => !pointHitsStroke(pt.x, pt.y, st, w, 20)
+          (st) => !pointHitsStroke(pt.x, pt.y, st, w, 22)
         );
         if (remaining.length !== (strokesRef.current || []).length) {
           commit(remaining);
         }
-        activeStrokeRef.current = { erasing: true, pointerId: e.pointerId };
+        let liveCtx = null;
+        if (liveCanvas) {
+          liveCanvas.style.visibility = 'visible';
+          liveCtx = syncCanvasDimensions(liveCanvas, w, h);
+          if (liveCtx) {
+            liveCtx.clearRect(0, 0, w, h);
+            drawEraserCursor(liveCtx, pt.x, pt.y, 20);
+          }
+        }
+        activeStrokeRef.current = {
+          erasing: true,
+          barrelEraser,
+          pointerId: e.pointerId,
+          liveCtx,
+          stageW: w,
+          stageH: h,
+        };
         try {
           stage.setPointerCapture?.(e.pointerId);
         } catch {
@@ -582,7 +622,6 @@ export default function ChapterInkLayer({
         return;
       }
 
-      const liveCanvas = liveCanvasRef.current;
       if (!liveCanvas) return;
       liveCanvas.style.visibility = 'visible';
       const liveCtx = syncCanvasDimensions(liveCanvas, w, h);
@@ -650,16 +689,32 @@ export default function ChapterInkLayer({
         typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : null;
       const samples = coalesced && coalesced.length > 0 ? coalesced : [e];
 
+      // Allow pressing S-Pen side button mid-stroke to switch immediately to eraser
+      if (!cur.erasing && isSPenBarrelButton(e)) {
+        cur.erasing = true;
+        cur.barrelEraser = true;
+        cur.stroke = null;
+        if (cur.liveCtx) {
+          cur.liveCtx.clearRect(0, 0, cur.stageW, cur.stageH);
+        }
+      }
+
       if (cur.erasing) {
         let list = strokesRef.current || [];
         let changed = false;
+        let lastPt = null;
         for (let i = 0; i < samples.length; i += 1) {
           const pt = getCoordsFromEvent(samples[i], rect, w);
-          const next = list.filter((st) => !pointHitsStroke(pt.x, pt.y, st, w, 20));
+          lastPt = pt;
+          const next = list.filter((st) => !pointHitsStroke(pt.x, pt.y, st, w, 22));
           if (next.length !== list.length) {
             list = next;
             changed = true;
           }
+        }
+        if (cur.liveCtx && lastPt) {
+          cur.liveCtx.clearRect(0, 0, cur.stageW, cur.stageH);
+          drawEraserCursor(cur.liveCtx, lastPt.x, lastPt.y, 20);
         }
         if (changed) {
           propsRef.current.onCommitStrokes(list);
@@ -763,6 +818,7 @@ export default function ChapterInkLayer({
       } else {
         const liveCanvas = liveCanvasRef.current;
         if (liveCanvas) {
+          cur.liveCtx?.clearRect(0, 0, cur.stageW, cur.stageH);
           liveCanvas.style.visibility = 'hidden';
         }
       }
@@ -784,6 +840,7 @@ export default function ChapterInkLayer({
     stage.addEventListener('touchmove', onTouchGuard, { passive: false });
     stage.addEventListener('selectstart', onSelectOrContextGuard);
     stage.addEventListener('contextmenu', onSelectOrContextGuard);
+    stage.addEventListener('auxclick', onSelectOrContextGuard);
 
     return () => {
       stage.style.touchAction = '';
@@ -798,6 +855,7 @@ export default function ChapterInkLayer({
       stage.removeEventListener('touchmove', onTouchGuard);
       stage.removeEventListener('selectstart', onSelectOrContextGuard);
       stage.removeEventListener('contextmenu', onSelectOrContextGuard);
+      stage.removeEventListener('auxclick', onSelectOrContextGuard);
     };
   }, [stageRef, syncCanvasDimensions]);
 

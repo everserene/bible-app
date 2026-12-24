@@ -74,6 +74,7 @@ export default function ReaderView({
   onOpenStudy,
   onOpenConnectModal,
   isRecording,
+  trackedVerse = 0,
   onStartRecording,
   onRetryChapter,
   onCopySuccess,
@@ -604,6 +605,7 @@ export default function ReaderView({
                       ...markClasses,
                       isSelected ? 'selected' : '',
                       isPulse ? 'pulse-target' : '',
+                      trackedVerse === vNum ? 'reading-live-verse' : '',
                     ]
                       .filter(Boolean)
                       .join(' ')}

@@ -216,7 +216,7 @@ export default function SettingsPopover({
                 style={{ flex: 1, fontSize: 12, padding: '6px 6px' }}
                 onClick={() => update({ recordAutoScrollVoiceSync: true })}
               >
-                음성 맞춤 (읽을 때 이동)
+                구절 추적 (읽는 절 따라감)
               </button>
               <button
                 id="settings-rec-mode-steady"
@@ -225,7 +225,7 @@ export default function SettingsPopover({
                 style={{ flex: 1, fontSize: 12, padding: '6px 6px' }}
                 onClick={() => update({ recordAutoScrollVoiceSync: false })}
               >
-                일정 속도
+                일정 속도 (연속 이동)
               </button>
             </div>
 
@@ -236,10 +236,10 @@ export default function SettingsPopover({
               <input
                 id="settings-rec-speed-slider"
                 type="range"
-                min={0.3}
-                max={2.0}
-                step={0.1}
-                value={Math.min(2.0, Math.max(0.3, settings.recordAutoScrollSpeed || 1))}
+                min={0.5}
+                max={3.0}
+                step={0.25}
+                value={Math.min(3.0, Math.max(0.5, settings.recordAutoScrollSpeed || 1))}
                 onChange={(e) => update({ recordAutoScrollSpeed: Number(e.target.value) })}
                 style={{ flex: 1 }}
               />
@@ -247,12 +247,15 @@ export default function SettingsPopover({
                 style={{
                   fontSize: 12.5,
                   color: 'var(--accent)',
-                  minWidth: 38,
+                  minWidth: 42,
                   textAlign: 'right',
                   fontVariantNumeric: 'tabular-nums',
                 }}
               >
-                {Math.min(2.0, Math.max(0.3, settings.recordAutoScrollSpeed || 1)).toFixed(1)}x
+                {Math.min(3.0, Math.max(0.5, settings.recordAutoScrollSpeed || 1))
+                  .toFixed(2)
+                  .replace(/\.00$/, '.0')
+                  .replace(/0$/, '')}x
               </strong>
             </div>
           </div>

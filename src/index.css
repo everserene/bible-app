@@ -1612,6 +1612,12 @@ select:focus-visible {
   color: var(--danger);
 }
 
+.verse-row.reading-live-verse {
+  box-shadow: inset 3.5px 0 0 var(--sage);
+  background-color: var(--sage-soft);
+  transition: background-color 0.25s ease, box-shadow 0.25s ease;
+}
+
 @keyframes recBlink {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.3; }
