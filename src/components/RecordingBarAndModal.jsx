@@ -50,8 +50,8 @@ export function ActiveRecordingBar({
   onCancel,
 }) {
   const isPaused = status === 'paused';
-  const speed = autoScrollSpeed || 1;
-  const speedLabel = `${speed.toFixed(2).replace(/\.00$/, '.0')}x`;
+  const speed = Math.min(2.0, Math.max(0.3, autoScrollSpeed || 1));
+  const speedLabel = `${speed.toFixed(1)}x`;
 
   return (
     <div className="recording-sticky-bar" role="region" aria-label="성경 낭독 녹음 진행 중">
@@ -162,9 +162,9 @@ export function ActiveRecordingBar({
                 type="button"
                 className="rec-speed-btn"
                 aria-label="스크롤 느리게"
-                disabled={speed <= 0.5}
+                disabled={speed <= 0.3}
                 onClick={() =>
-                  onChangeAutoScrollSpeed(Math.max(0.5, Math.round((speed - 0.25) * 100) / 100))
+                  onChangeAutoScrollSpeed(Math.max(0.3, Math.round((speed - 0.1) * 10) / 10))
                 }
               >
                 <Minus size={12} />
@@ -175,9 +175,9 @@ export function ActiveRecordingBar({
                 type="button"
                 className="rec-speed-btn"
                 aria-label="스크롤 빠르게"
-                disabled={speed >= 2.5}
+                disabled={speed >= 2.0}
                 onClick={() =>
-                  onChangeAutoScrollSpeed(Math.min(2.5, Math.round((speed + 0.25) * 100) / 100))
+                  onChangeAutoScrollSpeed(Math.min(2.0, Math.round((speed + 0.1) * 10) / 10))
                 }
               >
                 <Plus size={12} />

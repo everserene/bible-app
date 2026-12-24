@@ -236,10 +236,10 @@ export default function SettingsPopover({
               <input
                 id="settings-rec-speed-slider"
                 type="range"
-                min={0.5}
-                max={2.5}
-                step={0.25}
-                value={settings.recordAutoScrollSpeed || 1}
+                min={0.3}
+                max={2.0}
+                step={0.1}
+                value={Math.min(2.0, Math.max(0.3, settings.recordAutoScrollSpeed || 1))}
                 onChange={(e) => update({ recordAutoScrollSpeed: Number(e.target.value) })}
                 style={{ flex: 1 }}
               />
@@ -252,7 +252,7 @@ export default function SettingsPopover({
                   fontVariantNumeric: 'tabular-nums',
                 }}
               >
-                {(settings.recordAutoScrollSpeed || 1).toFixed(2).replace(/\.00$/, '.0')}x
+                {Math.min(2.0, Math.max(0.3, settings.recordAutoScrollSpeed || 1)).toFixed(1)}x
               </strong>
             </div>
           </div>

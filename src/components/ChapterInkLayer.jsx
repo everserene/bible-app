@@ -22,6 +22,22 @@ function resolveStrokeColor(colorId, theme) {
   return theme === 'dark' ? found.dark : found.light;
 }
 
+function computeSafeDpr(heightPx) {
+  const raw = Math.min(window.devicePixelRatio || 1, 2);
+  // Keep canvas pixel height under 8192px so mobile GPUs never drop or lag tall chapters
+  const maxByHeight = heightPx > 0 ? 8192 / heightPx : raw;
+  return Math.max(0.75, Math.min(raw, maxByHeight));
+}
+
+function getPenWidth(baseWidth, pressure) {
+  const p = typeof pressure === 'number' && pressure > 0 ? pressure : 0.5;
+  return Math.max(1.15, (baseWidth || 2.5) * (0.55 + p * 1.05));
+}
+
+/**
+ * Draw a complete stroke cleanly with quadratic Bezier midpoint smoothing.
+ * Highlighter uses a single unified path so translucent ink has no dark overlapping joints.
+ */
 function drawStrokeOnCtx(ctx, stroke, widthPx, theme) {
   const pts = stroke.points || [];
   if (pts.length === 0) return;
@@ -32,16 +48,18 @@ function drawStrokeOnCtx(ctx, stroke, widthPx, theme) {
   const color = resolveStrokeColor(stroke.color, theme);
 
   if (stroke.tool === 'highlighter') {
-    ctx.globalAlpha = theme === 'dark' ? 0.34 : 0.32;
+    ctx.globalAlpha = theme === 'dark' ? 0.34 : 0.3;
     ctx.strokeStyle = color;
+    ctx.fillStyle = color;
     ctx.lineWidth = (stroke.width || 3) * 5.2;
   } else {
-    ctx.globalAlpha = 0.92;
+    ctx.globalAlpha = 0.94;
     ctx.strokeStyle = color;
+    ctx.fillStyle = color;
     ctx.lineWidth = stroke.width || 2.5;
   }
 
-  // Straight underline tool draws a crisp horizontal underline from first point to last X
+  // Straight underline tool: crisp horizontal underline from start point to current X
   if (stroke.tool === 'line' && pts.length >= 2) {
     const first = pts[0];
     const last = pts[pts.length - 1];
@@ -54,31 +72,79 @@ function drawStrokeOnCtx(ctx, stroke, widthPx, theme) {
   }
 
   if (pts.length === 1) {
-    ctx.fillStyle = color;
+    const r = (stroke.tool === 'pen' ? getPenWidth(stroke.width, pts[0].p) : ctx.lineWidth) / 2;
     ctx.beginPath();
-    ctx.arc(pts[0].xr * widthPx, pts[0].y, (ctx.lineWidth || 2.5) / 2, 0, Math.PI * 2);
+    ctx.arc(pts[0].xr * widthPx, pts[0].y, r, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
     return;
   }
 
-  // Pressure-sensitive smooth segments for S-Pen & finger handwriting
-  for (let i = 1; i < pts.length; i += 1) {
-    const p0 = pts[i - 1];
-    const p1 = pts[i];
-    if (stroke.tool === 'pen') {
-      const pressure = typeof p1.p === 'number' && p1.p > 0 ? p1.p : 0.5;
-      ctx.lineWidth = Math.max(1.1, (stroke.width || 2.5) * (0.55 + pressure * 1.15));
-    }
+  // Highlighter: single continuous Bezier path (uniform alpha, no overlapping dots)
+  if (stroke.tool === 'highlighter') {
     ctx.beginPath();
-    ctx.moveTo(p0.xr * widthPx, p0.y);
-    ctx.lineTo(p1.xr * widthPx, p1.y);
+    ctx.moveTo(pts[0].xr * widthPx, pts[0].y);
+    for (let i = 1; i < pts.length - 1; i += 1) {
+      const p1x = pts[i].xr * widthPx;
+      const p1y = pts[i].y;
+      const midX = (p1x + pts[i + 1].xr * widthPx) / 2;
+      const midY = (p1y + pts[i + 1].y) / 2;
+      ctx.quadraticCurveTo(p1x, p1y, midX, midY);
+    }
+    const last = pts[pts.length - 1];
+    ctx.lineTo(last.xr * widthPx, last.y);
     ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
+  // Pen: smooth quadratic Bezier segments with gently smoothed pressure width
+  let prevMidX = pts[0].xr * widthPx;
+  let prevMidY = pts[0].y;
+  let smoothP = typeof pts[0].p === 'number' && pts[0].p > 0 ? pts[0].p : 0.5;
+
+  for (let i = 1; i < pts.length; i += 1) {
+    const p1x = pts[i].xr * widthPx;
+    const p1y = pts[i].y;
+    const rawP = typeof pts[i].p === 'number' && pts[i].p > 0 ? pts[i].p : 0.5;
+    smoothP = smoothP * 0.65 + rawP * 0.35;
+
+    const prevX = pts[i - 1].xr * widthPx;
+    const prevY = pts[i - 1].y;
+    const nextMidX = i === pts.length - 1 ? p1x : (prevX + p1x) / 2;
+    const nextMidY = i === pts.length - 1 ? p1y : (prevY + p1y) / 2;
+
+    ctx.lineWidth = getPenWidth(stroke.width, smoothP);
+    ctx.beginPath();
+    ctx.moveTo(prevMidX, prevMidY);
+    ctx.quadraticCurveTo(prevX, prevY, nextMidX, nextMidY);
+    ctx.stroke();
+
+    prevMidX = nextMidX;
+    prevMidY = nextMidY;
   }
   ctx.restore();
 }
 
-function pointHitsStroke(px, py, stroke, widthPx, radius = 16) {
+/**
+ * Draw ONLY the latest incremental Bezier segment of an active pen stroke onto the live canvas.
+ * O(1) cost per pointer event -> zero lag even on long chapters with 240Hz Galaxy S-Pen!
+ */
+function drawIncrementalPenSegment(ctx, prevMid, ctrlPt, nextMid, color, baseWidth, smoothP) {
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.globalAlpha = 0.94;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = getPenWidth(baseWidth, smoothP);
+  ctx.beginPath();
+  ctx.moveTo(prevMid.x, prevMid.y);
+  ctx.quadraticCurveTo(ctrlPt.x, ctrlPt.y, nextMid.x, nextMid.y);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function pointHitsStroke(px, py, stroke, widthPx, radius = 18) {
   const pts = stroke.points || [];
   if (stroke.tool === 'line' && pts.length >= 2) {
     const x1 = pts[0].xr * widthPx;
@@ -91,8 +157,7 @@ function pointHitsStroke(px, py, stroke, widthPx, radius = 16) {
   for (let i = 0; i < pts.length; i += 1) {
     const sx = pts[i].xr * widthPx;
     const sy = pts[i].y;
-    const dist = Math.hypot(px - sx, py - sy);
-    if (dist <= radius) return true;
+    if (Math.hypot(px - sx, py - sy) <= radius) return true;
   }
   return false;
 }
@@ -257,16 +322,17 @@ export function InkToolbar({
 }
 
 /**
- * Transparent vector-stroke canvas layered over the chapter verses.
- * Supports:
- * - Galaxy S-Pen auto-draw (pointerType === 'pen') even while finger touch scrolls normally!
- * - Finger/mouse freehand drawing when `drawMode` is enabled.
+ * Dual-canvas vector ink overlay over Scripture chapters:
+ * - baseCanvasRef: holds committed strokes (only redrawn on stroke commit / theme / resize)
+ * - liveCanvasRef: incremental O(1) Bezier drawing during pointermove with getCoalescedEvents()
+ * - Galaxy S-Pen hover pre-locks touch-action: none BEFORE tip touches screen, eliminating Android pointercancel!
  */
 export default function ChapterInkLayer({
   stageRef,
   strokes,
   theme,
   drawMode,
+  inkModeActive = false,
   sPenAuto,
   tool,
   color,
@@ -274,47 +340,80 @@ export default function ChapterInkLayer({
   onCommitStrokes,
   onSPenDetected,
 }) {
-  const canvasRef = useRef(null);
+  const baseCanvasRef = useRef(null);
+  const liveCanvasRef = useRef(null);
   const activeStrokeRef = useRef(null);
   const strokesRef = useRef(strokes);
+  const propsRef = useRef({
+    theme,
+    drawMode,
+    inkModeActive,
+    sPenAuto,
+    tool,
+    color,
+    width,
+    onCommitStrokes,
+    onSPenDetected,
+  });
   const [size, setSize] = useState({ w: 0, h: 0 });
 
   useEffect(() => {
     strokesRef.current = strokes;
   }, [strokes]);
 
-  const redraw = useCallback(
-    (liveStroke = null) => {
-      const canvas = canvasRef.current;
-      const stage = stageRef.current;
-      if (!canvas || !stage) return;
-      const w = stage.clientWidth;
-      const h = stage.scrollHeight;
-      if (w <= 0 || h <= 0) return;
+  useEffect(() => {
+    propsRef.current = {
+      theme,
+      drawMode,
+      inkModeActive,
+      sPenAuto,
+      tool,
+      color,
+      width,
+      onCommitStrokes,
+      onSPenDetected,
+    };
+  }, [theme, drawMode, inkModeActive, sPenAuto, tool, color, width, onCommitStrokes, onSPenDetected]);
 
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
-        canvas.width = Math.floor(w * dpr);
-        canvas.height = Math.floor(h * dpr);
-      }
+  const syncCanvasDimensions = useCallback((canvas, w, h) => {
+    if (!canvas || w <= 0 || h <= 0) return null;
+    const dpr = computeSafeDpr(h);
+    const pw = Math.max(1, Math.floor(w * dpr));
+    const ph = Math.max(1, Math.floor(h * dpr));
+    if (canvas.width !== pw || canvas.height !== ph) {
+      canvas.width = pw;
+      canvas.height = ph;
+    }
+    const ctx = canvas.getContext('2d', { desynchronized: true }) || canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return ctx;
+  }, []);
 
-      const ctx = canvas.getContext('2d');
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.clearRect(0, 0, w, h);
+  const redrawBase = useCallback(() => {
+    const stage = stageRef.current;
+    const baseCanvas = baseCanvasRef.current;
+    if (!stage || !baseCanvas) return;
+    const w = stage.clientWidth;
+    const h = stage.scrollHeight;
+    if (w <= 0 || h <= 0) return;
 
-      (strokesRef.current || []).forEach((st) => drawStrokeOnCtx(ctx, st, w, theme));
-      if (liveStroke) drawStrokeOnCtx(ctx, liveStroke, w, theme);
-    },
-    [stageRef, theme]
-  );
+    const ctx = syncCanvasDimensions(baseCanvas, w, h);
+    if (!ctx) return;
+    ctx.clearRect(0, 0, w, h);
+    const currentTheme = propsRef.current.theme;
+    (strokesRef.current || []).forEach((st) => drawStrokeOnCtx(ctx, st, w, currentTheme));
+  }, [stageRef, syncCanvasDimensions]);
 
-  // Sync canvas dimensions whenever chapter content resizes (e.g. font size or verse count changes)
+  // Keep canvas sizes matched to chapter content without interrupting an active stroke
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage) return undefined;
 
     const updateSize = () => {
-      setSize({ w: stage.clientWidth, h: stage.scrollHeight });
+      if (activeStrokeRef.current) return;
+      const w = stage.clientWidth;
+      const h = stage.scrollHeight;
+      setSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
     };
     updateSize();
 
@@ -327,87 +426,281 @@ export default function ChapterInkLayer({
     };
   }, [stageRef]);
 
+  // Redraw committed base canvas ONLY when strokes, theme, or chapter dimensions change
   useEffect(() => {
-    redraw();
-  }, [strokes, theme, size, redraw]);
+    redrawBase();
+    const stage = stageRef.current;
+    if (stage && liveCanvasRef.current && !activeStrokeRef.current) {
+      const ctx = syncCanvasDimensions(liveCanvasRef.current, stage.clientWidth, stage.scrollHeight);
+      ctx?.clearRect(0, 0, stage.clientWidth, stage.scrollHeight);
+    }
+  }, [strokes, theme, size, redrawBase, stageRef, syncCanvasDimensions]);
 
-  // Listen at stage level so S-Pen (`pointerType === 'pen'`) works seamlessly while finger still scrolls!
+  // Attach pointer & touch listeners ONCE per stage mount (never torn down mid-stroke!)
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage) return undefined;
 
-    const getCoords = (e) => {
-      const rect = stage.getBoundingClientRect();
-      const x = e.clientX - rect.left;
-      const y = e.clientY - rect.top;
-      const w = Math.max(1, stage.clientWidth);
-      return { x, y, xr: x / w, p: typeof e.pressure === 'number' ? e.pressure : 0.5 };
+    let penHovering = false;
+    let penDetectedDuringStroke = false;
+
+    const clearTextSelection = () => {
+      try {
+        window.getSelection?.()?.removeAllRanges?.();
+      } catch {
+        // Ignore selection errors
+      }
+    };
+
+    const setPenTouchLock = (locked) => {
+      if (locked) {
+        stage.style.touchAction = 'none';
+        stage.classList.add('spen-mode-no-select');
+        clearTextSelection();
+      } else {
+        if (!propsRef.current.drawMode) {
+          stage.style.touchAction = '';
+        }
+        if (!propsRef.current.inkModeActive) {
+          stage.classList.remove('spen-mode-no-select');
+        }
+      }
+    };
+
+    const getCoordsFromEvent = (ev, rect, w) => {
+      const x = ev.clientX - rect.left;
+      const y = ev.clientY - rect.top;
+      const p = typeof ev.pressure === 'number' && ev.pressure > 0 ? ev.pressure : 0.5;
+      return { x, y, xr: x / w, p };
     };
 
     const shouldCapturePointer = (e) => {
-      if (e.pointerType === 'pen' && sPenAuto) return true;
-      if (drawMode && (e.pointerType === 'touch' || e.pointerType === 'mouse' || e.pointerType === 'pen')) {
+      const { sPenAuto: autoPen, drawMode: fingerMode } = propsRef.current;
+      if (e.pointerType === 'pen' && autoPen) return true;
+      if (fingerMode && (e.pointerType === 'touch' || e.pointerType === 'mouse' || e.pointerType === 'pen')) {
         if (e.pointerType === 'mouse' && e.button !== 0) return false;
         return true;
       }
       return false;
     };
 
-    const onPointerDown = (e) => {
-      if (!shouldCapturePointer(e)) return;
-      if (e.pointerType === 'pen') {
-        onSPenDetected?.();
+    // Suppress browser text selection handles and long-press menus in S-Pen / drawing mode
+    const onSelectOrContextGuard = (e) => {
+      if (
+        propsRef.current.inkModeActive ||
+        propsRef.current.drawMode ||
+        penHovering ||
+        activeStrokeRef.current
+      ) {
+        if (e.cancelable) e.preventDefault();
+        clearTextSelection();
       }
-      e.preventDefault();
+    };
+
+    // Galaxy S-Pen hover detection: lock touch-action & no-select BEFORE nib hits glass!
+    const onPointerEnterOrHover = (e) => {
+      if (e.pointerType === 'pen' && propsRef.current.sPenAuto) {
+        if (!penHovering) {
+          penHovering = true;
+          setPenTouchLock(true);
+        }
+      } else if (e.pointerType === 'touch' && !propsRef.current.drawMode && !activeStrokeRef.current) {
+        penHovering = false;
+        setPenTouchLock(false);
+      }
+    };
+
+    const onPointerLeave = (e) => {
+      if (e.pointerType === 'pen' && !activeStrokeRef.current) {
+        penHovering = false;
+        setPenTouchLock(false);
+      }
+    };
+
+    // Guard against mobile browser scroll hijack on touchstart/touchmove during drawing or stylus contact
+    const onTouchGuard = (e) => {
+      const { drawMode: fingerMode, sPenAuto: autoPen } = propsRef.current;
+      const firstTouch = e.touches && e.touches[0];
+      const isStylus = firstTouch && firstTouch.touchType === 'stylus';
+      if (fingerMode || activeStrokeRef.current || (autoPen && (isStylus || penHovering))) {
+        if (e.cancelable) e.preventDefault();
+      }
+    };
+
+    const onPointerDown = (e) => {
+      if (!shouldCapturePointer(e)) {
+        if (e.pointerType === 'touch' && !propsRef.current.drawMode) {
+          penHovering = false;
+          setPenTouchLock(false);
+        }
+        return;
+      }
+
+      if (e.pointerType === 'pen') {
+        penHovering = true;
+        penDetectedDuringStroke = true;
+        setPenTouchLock(true);
+      } else {
+        clearTextSelection();
+      }
+
+      if (e.cancelable) e.preventDefault();
       e.stopPropagation();
 
-      const pt = getCoords(e);
-      if (tool === 'eraser') {
-        const w = stage.clientWidth;
+      const { tool: curTool, color: curColor, width: curWidth, theme: curTheme, onCommitStrokes: commit } = propsRef.current;
+      const rect = stage.getBoundingClientRect();
+      const w = Math.max(1, stage.clientWidth);
+      const h = Math.max(1, stage.scrollHeight);
+      const pt = getCoordsFromEvent(e, rect, w);
+
+      if (curTool === 'eraser') {
         const remaining = (strokesRef.current || []).filter(
-          (st) => !pointHitsStroke(pt.x, pt.y, st, w, 18)
+          (st) => !pointHitsStroke(pt.x, pt.y, st, w, 20)
         );
         if (remaining.length !== (strokesRef.current || []).length) {
-          onCommitStrokes(remaining);
+          commit(remaining);
         }
         activeStrokeRef.current = { erasing: true, pointerId: e.pointerId };
-        stage.setPointerCapture?.(e.pointerId);
+        try {
+          stage.setPointerCapture?.(e.pointerId);
+        } catch {
+          // Ignore capture errors on synthetic events
+        }
         return;
+      }
+
+      const liveCanvas = liveCanvasRef.current;
+      const liveCtx = syncCanvasDimensions(liveCanvas, w, h);
+      if (!liveCtx) return;
+      liveCtx.clearRect(0, 0, w, h);
+
+      const stroke = {
+        id: `st_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        tool: curTool,
+        color: curColor,
+        width: curWidth,
+        points: [{ xr: pt.xr, y: pt.y, p: pt.p }],
+      };
+
+      const resolvedColor = resolveStrokeColor(curColor, curTheme);
+
+      // Draw initial dot immediately for crisp instant feedback
+      if (curTool === 'pen') {
+        liveCtx.save();
+        liveCtx.fillStyle = resolvedColor;
+        liveCtx.globalAlpha = 0.94;
+        liveCtx.beginPath();
+        liveCtx.arc(pt.x, pt.y, getPenWidth(curWidth, pt.p) / 2, 0, Math.PI * 2);
+        liveCtx.fill();
+        liveCtx.restore();
+      } else {
+        drawStrokeOnCtx(liveCtx, stroke, w, curTheme);
       }
 
       activeStrokeRef.current = {
         pointerId: e.pointerId,
-        stroke: {
-          id: `st_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          tool,
-          color,
-          width,
-          points: [{ xr: pt.xr, y: pt.y, p: pt.p }],
-        },
+        stroke,
+        liveCtx,
+        stageW: w,
+        stageH: h,
+        resolvedColor,
+        lastPt: { x: pt.x, y: pt.y },
+        lastMid: { x: pt.x, y: pt.y },
+        smoothP: pt.p,
+        bbox: { minX: pt.x, minY: pt.y, maxX: pt.x, maxY: pt.y },
       };
-      stage.setPointerCapture?.(e.pointerId);
-      redraw(activeStrokeRef.current.stroke);
+
+      try {
+        stage.setPointerCapture?.(e.pointerId);
+      } catch {
+        // Ignore capture errors
+      }
     };
 
     const onPointerMove = (e) => {
       const cur = activeStrokeRef.current;
-      if (!cur || cur.pointerId !== e.pointerId) return;
-      e.preventDefault();
-      const pt = getCoords(e);
+      if (!cur) {
+        if (e.pointerType === 'pen' && propsRef.current.sPenAuto && !penHovering) {
+          penHovering = true;
+          setPenTouchLock(true);
+        }
+        return;
+      }
+      if (cur.pointerId !== e.pointerId) return;
+      if (e.cancelable) e.preventDefault();
+
+      const rect = stage.getBoundingClientRect();
+      const w = Math.max(1, stage.clientWidth);
+      const coalesced =
+        typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : null;
+      const samples = coalesced && coalesced.length > 0 ? coalesced : [e];
 
       if (cur.erasing) {
-        const w = stage.clientWidth;
-        const remaining = (strokesRef.current || []).filter(
-          (st) => !pointHitsStroke(pt.x, pt.y, st, w, 18)
-        );
-        if (remaining.length !== (strokesRef.current || []).length) {
-          onCommitStrokes(remaining);
+        let list = strokesRef.current || [];
+        let changed = false;
+        for (let i = 0; i < samples.length; i += 1) {
+          const pt = getCoordsFromEvent(samples[i], rect, w);
+          const next = list.filter((st) => !pointHitsStroke(pt.x, pt.y, st, w, 20));
+          if (next.length !== list.length) {
+            list = next;
+            changed = true;
+          }
+        }
+        if (changed) {
+          propsRef.current.onCommitStrokes(list);
         }
         return;
       }
 
-      cur.stroke.points.push({ xr: pt.xr, y: pt.y, p: pt.p });
-      redraw(cur.stroke);
+      const { stroke, liveCtx, resolvedColor } = cur;
+      const isPen = stroke.tool === 'pen';
+      let addedAny = false;
+
+      for (let i = 0; i < samples.length; i += 1) {
+        const pt = getCoordsFromEvent(samples[i], rect, w);
+        const dx = pt.x - cur.lastPt.x;
+        const dy = pt.y - cur.lastPt.y;
+        // Skip micro-jitter (< 1.2px) to keep Bezier curves silky smooth & storage compact
+        if (dx * dx + dy * dy < 1.44) continue;
+
+        addedAny = true;
+        stroke.points.push({ xr: pt.xr, y: pt.y, p: pt.p });
+
+        cur.bbox.minX = Math.min(cur.bbox.minX, pt.x);
+        cur.bbox.minY = Math.min(cur.bbox.minY, pt.y);
+        cur.bbox.maxX = Math.max(cur.bbox.maxX, pt.x);
+        cur.bbox.maxY = Math.max(cur.bbox.maxY, pt.y);
+
+        if (isPen) {
+          cur.smoothP = cur.smoothP * 0.65 + pt.p * 0.35;
+          const mid = {
+            x: (cur.lastPt.x + pt.x) / 2,
+            y: (cur.lastPt.y + pt.y) / 2,
+          };
+          drawIncrementalPenSegment(
+            liveCtx,
+            cur.lastMid,
+            cur.lastPt,
+            mid,
+            resolvedColor,
+            stroke.width,
+            cur.smoothP
+          );
+          cur.lastMid = mid;
+        }
+        cur.lastPt = { x: pt.x, y: pt.y };
+      }
+
+      // For straight underline or translucent highlighter, redraw ONLY the dirty bounding box on liveCanvas
+      if (addedAny && !isPen) {
+        const pad = (stroke.width || 3) * 6 + 16;
+        const cx = Math.max(0, Math.floor(cur.bbox.minX - pad));
+        const cy = Math.max(0, Math.floor(cur.bbox.minY - pad));
+        const cw = Math.min(cur.stageW - cx, Math.ceil(cur.bbox.maxX - cur.bbox.minX + pad * 2));
+        const ch = Math.min(cur.stageH - cy, Math.ceil(cur.bbox.maxY - cur.bbox.minY + pad * 2));
+        liveCtx.clearRect(cx, cy, Math.max(1, cw), Math.max(1, ch));
+        drawStrokeOnCtx(liveCtx, stroke, w, propsRef.current.theme);
+      }
     };
 
     const finishPointer = (e) => {
@@ -421,33 +714,93 @@ export default function ChapterInkLayer({
       }
 
       if (!cur.erasing && cur.stroke?.points?.length > 0) {
-        onCommitStrokes([...(strokesRef.current || []), cur.stroke]);
+        // Finish final tail segment for pen stroke
+        if (cur.stroke.tool === 'pen' && cur.stroke.points.length >= 2) {
+          drawIncrementalPenSegment(
+            cur.liveCtx,
+            cur.lastMid,
+            cur.lastPt,
+            cur.lastPt,
+            cur.resolvedColor,
+            cur.stroke.width,
+            cur.smoothP
+          );
+        }
+
+        // Paint finished stroke immediately onto baseCanvas so there is zero flash before React commits
+        const baseCanvas = baseCanvasRef.current;
+        if (baseCanvas) {
+          const baseCtx = syncCanvasDimensions(baseCanvas, cur.stageW, cur.stageH);
+          if (baseCtx) {
+            drawStrokeOnCtx(baseCtx, cur.stroke, cur.stageW, propsRef.current.theme);
+          }
+        }
+
+        // Clear only the stroke's bounding box on liveCanvas
+        const pad = (cur.stroke.width || 3) * 6 + 20;
+        const cx = Math.max(0, Math.floor(cur.bbox.minX - pad));
+        const cy = Math.max(0, Math.floor(cur.bbox.minY - pad));
+        const cw = Math.min(cur.stageW - cx, Math.ceil(cur.bbox.maxX - cur.bbox.minX + pad * 2));
+        const ch = Math.min(cur.stageH - cy, Math.ceil(cur.bbox.maxY - cur.bbox.minY + pad * 2));
+        cur.liveCtx.clearRect(cx, cy, Math.max(1, cw), Math.max(1, ch));
+
+        propsRef.current.onCommitStrokes([...(strokesRef.current || []), cur.stroke]);
+      }
+
+      // Open InkToolbar AFTER the stroke finishes so layout never shifts mid-stroke!
+      if (penDetectedDuringStroke) {
+        penDetectedDuringStroke = false;
+        propsRef.current.onSPenDetected?.();
       }
     };
 
+    stage.addEventListener('pointerenter', onPointerEnterOrHover);
+    stage.addEventListener('pointerleave', onPointerLeave);
     stage.addEventListener('pointerdown', onPointerDown, { passive: false });
     stage.addEventListener('pointermove', onPointerMove, { passive: false });
     stage.addEventListener('pointerup', finishPointer);
     stage.addEventListener('pointercancel', finishPointer);
+    stage.addEventListener('touchstart', onTouchGuard, { passive: false });
+    stage.addEventListener('touchmove', onTouchGuard, { passive: false });
+    stage.addEventListener('selectstart', onSelectOrContextGuard);
+    stage.addEventListener('contextmenu', onSelectOrContextGuard);
 
     return () => {
+      stage.style.touchAction = '';
+      stage.classList.remove('spen-mode-no-select');
+      stage.removeEventListener('pointerenter', onPointerEnterOrHover);
+      stage.removeEventListener('pointerleave', onPointerLeave);
       stage.removeEventListener('pointerdown', onPointerDown);
       stage.removeEventListener('pointermove', onPointerMove);
       stage.removeEventListener('pointerup', finishPointer);
       stage.removeEventListener('pointercancel', finishPointer);
+      stage.removeEventListener('touchstart', onTouchGuard);
+      stage.removeEventListener('touchmove', onTouchGuard);
+      stage.removeEventListener('selectstart', onSelectOrContextGuard);
+      stage.removeEventListener('contextmenu', onSelectOrContextGuard);
     };
-  }, [stageRef, drawMode, sPenAuto, tool, color, width, onCommitStrokes, onSPenDetected, redraw]);
+  }, [stageRef, syncCanvasDimensions]);
+
+  const canvasStyle = {
+    width: size.w ? `${size.w}px` : '100%',
+    height: size.h ? `${size.h}px` : '100%',
+    pointerEvents: 'none',
+  };
 
   return (
-    <canvas
-      ref={canvasRef}
-      className="chapter-ink-canvas"
-      style={{
-        width: size.w ? `${size.w}px` : '100%',
-        height: size.h ? `${size.h}px` : '100%',
-        pointerEvents: 'none',
-      }}
-      aria-hidden="true"
-    />
+    <>
+      <canvas
+        ref={baseCanvasRef}
+        className="chapter-ink-canvas"
+        style={canvasStyle}
+        aria-hidden="true"
+      />
+      <canvas
+        ref={liveCanvasRef}
+        className="chapter-ink-canvas chapter-ink-canvas-live"
+        style={canvasStyle}
+        aria-hidden="true"
+      />
+    </>
   );
 }

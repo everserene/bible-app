@@ -361,27 +361,34 @@ export default function App() {
     }
   }, [cleanupRecordingHardware]);
 
-  // Auto-scroll engine synced to live recording (supports voice-activity pacing & steady teleprompter)
+  // Auto-scroll engine calibrated to natural Korean Scripture reading aloud pace (~11 px/s at 1.0x)
   useEffect(() => {
     if (recState !== 'recording' || activeTab !== 'read' || !settings.recordAutoScroll) {
       return undefined;
     }
 
-    const speedMult = Number(settings.recordAutoScrollSpeed) || 1.0;
+    const speedMult = Math.min(2.0, Math.max(0.3, Number(settings.recordAutoScrollSpeed) || 1.0));
     const voiceSync = settings.recordAutoScrollVoiceSync !== false;
     const fontScale = (Number(settings.fontSize) || 18) / 18;
     const lineScale = (Number(settings.lineHeight) || 1.9) / 1.9;
-    const basePxPerSec = 28 * speedMult * fontScale * lineScale;
+    // Wider columns hold more characters per line, so scroll slightly slower vertically on wide screens
+    const readerEl = document.querySelector('.verse-list-stage');
+    const colWidth = readerEl ? readerEl.clientWidth : Math.min(window.innerWidth, 720);
+    const widthScale = Math.min(1.15, Math.max(0.55, 380 / Math.max(300, colWidth)));
+    const basePxPerSec = 11 * speedMult * fontScale * lineScale * widthScale;
 
     let rafId = 0;
     let lastTs = 0;
     let carryPx = 0;
-    let lastVoiceTs = performance.now();
+    const startTs = performance.now();
+    // Give 1.8s breathing room at start so the top verses don't immediately slip away
+    const initialGraceUntil = startTs + 1800;
+    let lastVoiceTs = 0;
     let userPauseUntil = 0;
     let voiceFlag = false;
 
     const pauseForManualScroll = () => {
-      userPauseUntil = performance.now() + 1500;
+      userPauseUntil = performance.now() + 2000;
     };
 
     window.addEventListener('wheel', pauseForManualScroll, { passive: true });
@@ -393,21 +400,21 @@ export default function App() {
       lastTs = now;
 
       const hasAudioAnalyser = Boolean(audioCtxRef.current);
-      if (recLevelRef.current >= 0.055) {
+      if (recLevelRef.current >= 0.075) {
         lastVoiceTs = now;
       }
 
       let paceFactor = 1;
       if (voiceSync && hasAudioAnalyser) {
-        const silenceMs = now - lastVoiceTs;
-        if (silenceMs <= 1100) {
+        const silenceMs = lastVoiceTs ? now - lastVoiceTs : 9999;
+        if (silenceMs <= 850) {
           paceFactor = 1;
-        } else if (silenceMs < 1650) {
-          paceFactor = 1 - (silenceMs - 1100) / 550;
+        } else if (silenceMs < 1300) {
+          paceFactor = 1 - (silenceMs - 850) / 450;
         } else {
           paceFactor = 0;
         }
-        const speakingNow = silenceMs <= 1150;
+        const speakingNow = silenceMs <= 900;
         if (speakingNow !== voiceFlag) {
           voiceFlag = speakingNow;
           setRecVoiceActive(speakingNow);
@@ -417,7 +424,7 @@ export default function App() {
         setRecVoiceActive(true);
       }
 
-      if (now >= userPauseUntil && paceFactor > 0) {
+      if (now >= initialGraceUntil && now >= userPauseUntil && paceFactor > 0) {
         const maxScroll = Math.max(
           0,
           document.documentElement.scrollHeight - window.innerHeight

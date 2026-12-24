@@ -219,8 +219,8 @@ export default function ReaderView({
   };
 
   const handleVersePointerDown = (vNum, e) => {
-    // If drawing with finger OR S-Pen auto-draw is active, let ChapterInkLayer handle pen/draw strokes
-    if (fingerDrawMode || (e.pointerType === 'pen' && sPenAuto)) return;
+    // In S-Pen / handwriting mode (toolbar open, finger draw ON, or S-Pen auto), never trigger verse selection
+    if (inkToolbarOpen || fingerDrawMode || (e.pointerType === 'pen' && sPenAuto)) return;
     if (e.button && e.button !== 0) return;
 
     longPressTriggeredRef.current = false;
@@ -249,8 +249,9 @@ export default function ReaderView({
     pointerStartRef.current = null;
   };
 
-  const handleVerseShortTap = (vNum) => {
-    if (fingerDrawMode) return;
+  const handleVerseShortTap = (vNum, e) => {
+    if (inkToolbarOpen || fingerDrawMode) return;
+    if (e?.nativeEvent?.pointerType === 'pen' && sPenAuto) return;
     if (longPressTriggeredRef.current) {
       longPressTriggeredRef.current = false;
       return;
@@ -346,6 +347,9 @@ export default function ReaderView({
                 setFingerDrawMode(false);
               } else {
                 setInkToolbarOpen(true);
+                setSelectedVerse(null);
+                setEditingNote(false);
+                window.getSelection?.()?.removeAllRanges?.();
               }
             }}
           >
@@ -517,7 +521,9 @@ export default function ReaderView({
       ) : (
         <div
           ref={stageRef}
-          className={`verse-list-stage ${fingerDrawMode ? 'drawing-active' : ''}`}
+          className={`verse-list-stage ${fingerDrawMode ? 'drawing-active' : ''} ${
+            inkToolbarOpen || fingerDrawMode ? 'spen-mode-no-select' : ''
+          }`}
         >
           <div
             className={`verse-list ${fontClass}`}
@@ -578,11 +584,12 @@ export default function ReaderView({
                     onPointerLeave={handleVersePointerUp}
                     onContextMenu={(e) => {
                       e.preventDefault();
+                      if (inkToolbarOpen || fingerDrawMode) return;
                       cancelLongPress();
                       longPressTriggeredRef.current = true;
                       openVerseMenu(vNum);
                     }}
-                    onClick={() => handleVerseShortTap(vNum)}
+                    onClick={(e) => handleVerseShortTap(vNum, e)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && e.shiftKey) {
                         e.preventDefault();
@@ -672,6 +679,7 @@ export default function ReaderView({
             strokes={chapterStrokes}
             theme={settings.theme}
             drawMode={fingerDrawMode}
+            inkModeActive={inkToolbarOpen || fingerDrawMode}
             sPenAuto={sPenAuto}
             tool={inkTool}
             color={inkColor}

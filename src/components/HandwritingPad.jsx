@@ -8,101 +8,214 @@ const PAD_COLORS = [
   { id: '#2f7a53', label: '초록' },
 ];
 
+const PAD_WIDTH = 720;
+const PAD_HEIGHT = 260;
+
 /**
  * Compact Galaxy S-Pen & finger handwriting canvas for verse meditation notes.
- * Exports a transparent PNG data URL saved alongside or instead of typed note text.
+ * Uses getCoalescedEvents(), quadratic Bezier smoothing, and skips self-echo resets on pointerup.
  */
 export default function HandwritingPad({ initialDataUrl = '', onChangeDataUrl }) {
   const canvasRef = useRef(null);
   const drawingRef = useRef(false);
+  const activePointerIdRef = useRef(null);
   const lastPtRef = useRef(null);
+  const lastMidRef = useRef(null);
+  const smoothPRef = useRef(0.5);
+  const initializedRef = useRef(false);
+  const lastEmittedUrlRef = useRef(null);
+
   const [inkColor, setInkColor] = useState('#221f1b');
   const [isEraser, setIsEraser] = useState(false);
 
-  // Initialize crisp canvas and restore any existing handwritten note image
+  // Initialize crisp canvas once and only reload when an EXTERNAL initialDataUrl changes
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const width = 560;
-    const height = 210;
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, width, height);
+
+    // Skip if this update came from our own pointerup export (prevents blinking/erasing between strokes!)
+    if (initializedRef.current && initialDataUrl === lastEmittedUrlRef.current) {
+      return;
+    }
+
+    if (!initializedRef.current) {
+      canvas.width = PAD_WIDTH;
+      canvas.height = PAD_HEIGHT;
+      initializedRef.current = true;
+    }
+
+    const ctx = canvas.getContext('2d', { desynchronized: true }) || canvas.getContext('2d');
+    ctx.clearRect(0, 0, PAD_WIDTH, PAD_HEIGHT);
 
     if (initialDataUrl) {
       const img = new Image();
       img.onload = () => {
-        ctx.drawImage(img, 0, 0, width, height);
+        ctx.clearRect(0, 0, PAD_WIDTH, PAD_HEIGHT);
+        ctx.drawImage(img, 0, 0, PAD_WIDTH, PAD_HEIGHT);
       };
       img.src = initialDataUrl;
     }
+    lastEmittedUrlRef.current = initialDataUrl;
   }, [initialDataUrl]);
 
-  const getCanvasPoint = (e) => {
+  // Prevent mobile browsers from hijacking fast finger/S-Pen strokes inside the note pad
+  useEffect(() => {
     const canvas = canvasRef.current;
-    const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / Math.max(1, rect.width);
-    const scaleY = canvas.height / Math.max(1, rect.height);
+    if (!canvas) return undefined;
+    const blockTouchScroll = (e) => {
+      if (e.cancelable) e.preventDefault();
+    };
+    canvas.addEventListener('touchstart', blockTouchScroll, { passive: false });
+    canvas.addEventListener('touchmove', blockTouchScroll, { passive: false });
+    return () => {
+      canvas.removeEventListener('touchstart', blockTouchScroll);
+      canvas.removeEventListener('touchmove', blockTouchScroll);
+    };
+  }, []);
+
+  const getCanvasPoint = (ev, rect) => {
+    const scaleX = PAD_WIDTH / Math.max(1, rect.width);
+    const scaleY = PAD_HEIGHT / Math.max(1, rect.height);
     return {
-      x: (e.clientX - rect.left) * scaleX,
-      y: (e.clientY - rect.top) * scaleY,
-      p: typeof e.pressure === 'number' && e.pressure > 0 ? e.pressure : 0.5,
+      x: (ev.clientX - rect.left) * scaleX,
+      y: (ev.clientY - rect.top) * scaleY,
+      p: typeof ev.pressure === 'number' && ev.pressure > 0 ? ev.pressure : 0.5,
     };
   };
 
+  const getStrokeWidth = (pointerType, p) => {
+    if (isEraser) return 24;
+    if (pointerType === 'pen') return Math.max(1.8, 2.4 + p * 4.2);
+    return 3.4;
+  };
+
   const handlePointerDown = (e) => {
-    e.preventDefault();
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (e.cancelable) e.preventDefault();
+    e.stopPropagation();
+
     const canvas = canvasRef.current;
-    canvas?.setPointerCapture?.(e.pointerId);
+    if (!canvas) return;
+    try {
+      canvas.setPointerCapture?.(e.pointerId);
+    } catch {
+      // Ignore capture errors
+    }
+
+    const rect = canvas.getBoundingClientRect();
+    const pt = getCanvasPoint(e, rect);
     drawingRef.current = true;
-    lastPtRef.current = getCanvasPoint(e);
+    activePointerIdRef.current = e.pointerId;
+    lastPtRef.current = pt;
+    lastMidRef.current = pt;
+    smoothPRef.current = pt.p;
+
+    // Immediate dot on tap/pen-down so punctuation & short strokes never vanish
+    const ctx = canvas.getContext('2d', { desynchronized: true }) || canvas.getContext('2d');
+    ctx.save();
+    if (isEraser) {
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.fillStyle = '#000';
+    } else {
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = inkColor;
+    }
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, getStrokeWidth(e.pointerType, pt.p) / 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
   };
 
   const handlePointerMove = (e) => {
-    if (!drawingRef.current) return;
-    e.preventDefault();
+    if (!drawingRef.current || activePointerIdRef.current !== e.pointerId) return;
+    if (e.cancelable) e.preventDefault();
+
     const canvas = canvasRef.current;
-    const ctx = canvas.getContext('2d');
-    const pt = getCanvasPoint(e);
-    const prev = lastPtRef.current || pt;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d', { desynchronized: true }) || canvas.getContext('2d');
+    const rect = canvas.getBoundingClientRect();
+
+    const nativeEv = e.nativeEvent || e;
+    const coalesced =
+      typeof nativeEv.getCoalescedEvents === 'function' ? nativeEv.getCoalescedEvents() : null;
+    const samples = coalesced && coalesced.length > 0 ? coalesced : [e];
 
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     if (isEraser) {
       ctx.globalCompositeOperation = 'destination-out';
-      ctx.lineWidth = 18;
+      ctx.strokeStyle = '#000';
     } else {
       ctx.globalCompositeOperation = 'source-over';
       ctx.strokeStyle = inkColor;
-      // S-Pen pressure-sensitive stroke width
-      ctx.lineWidth = e.pointerType === 'pen' ? Math.max(1.4, 2.2 + pt.p * 3.2) : 2.8;
     }
-    ctx.beginPath();
-    ctx.moveTo(prev.x, prev.y);
-    ctx.lineTo(pt.x, pt.y);
-    ctx.stroke();
-    ctx.restore();
 
-    lastPtRef.current = pt;
+    for (let i = 0; i < samples.length; i += 1) {
+      const pt = getCanvasPoint(samples[i], rect);
+      const prev = lastPtRef.current || pt;
+      const dx = pt.x - prev.x;
+      const dy = pt.y - prev.y;
+      if (dx * dx + dy * dy < 1.2) continue;
+
+      smoothPRef.current = smoothPRef.current * 0.65 + pt.p * 0.35;
+      const mid = { x: (prev.x + pt.x) / 2, y: (prev.y + pt.y) / 2 };
+      const prevMid = lastMidRef.current || prev;
+
+      ctx.lineWidth = getStrokeWidth(e.pointerType, smoothPRef.current);
+      ctx.beginPath();
+      ctx.moveTo(prevMid.x, prevMid.y);
+      ctx.quadraticCurveTo(prev.x, prev.y, mid.x, mid.y);
+      ctx.stroke();
+
+      lastPtRef.current = pt;
+      lastMidRef.current = mid;
+    }
+    ctx.restore();
   };
 
-  const handlePointerUp = () => {
-    if (!drawingRef.current) return;
+  const handlePointerUp = (e) => {
+    if (!drawingRef.current || activePointerIdRef.current !== e.pointerId) return;
     drawingRef.current = false;
-    lastPtRef.current = null;
+    activePointerIdRef.current = null;
+
     const canvas = canvasRef.current;
     if (canvas) {
-      onChangeDataUrl(canvas.toDataURL('image/png'));
+      try {
+        canvas.releasePointerCapture?.(e.pointerId);
+      } catch {
+        // Ignore
+      }
+      // Draw final smooth tail to last pointer coordinate
+      if (lastPtRef.current && lastMidRef.current) {
+        const ctx = canvas.getContext('2d', { desynchronized: true }) || canvas.getContext('2d');
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.globalCompositeOperation = isEraser ? 'destination-out' : 'source-over';
+        ctx.strokeStyle = isEraser ? '#000' : inkColor;
+        ctx.lineWidth = getStrokeWidth(e.pointerType, smoothPRef.current);
+        ctx.beginPath();
+        ctx.moveTo(lastMidRef.current.x, lastMidRef.current.y);
+        ctx.lineTo(lastPtRef.current.x, lastPtRef.current.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+      const nextUrl = canvas.toDataURL('image/png');
+      lastEmittedUrlRef.current = nextUrl;
+      onChangeDataUrl(nextUrl);
     }
+
+    lastPtRef.current = null;
+    lastMidRef.current = null;
   };
 
   const handleClear = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { desynchronized: true }) || canvas.getContext('2d');
     ctx.clearRect(0, 0, canvas.width, canvas.height);
+    lastEmittedUrlRef.current = '';
     onChangeDataUrl('');
   };
 
