@@ -1,7 +1,13 @@
 {
-  "latestVersion": "v30",
-  "latestSummary": "오프라인 온디바이스 전주 인식(내 악보 6초 전주 지문 등록 + 찬송가 12곡 크로마 매칭) + 안드로이드 Whisper q8 안정화",
+  "latestVersion": "v31",
+  "latestSummary": "듣기 시간 확대(14초 기본·20초 선택) + 모델 재다운로드 방지(SW 캐시 보존) + 초고속 Gemini 3.5 Flash-Lite 오디오 분석·자동 폴백",
   "archived": [
+    {
+      "id": "v30",
+      "commit": "c7b2d2d",
+      "label": "v30",
+      "summary": "오프라인 온디바이스 전주 인식(내 악보 6초 전주 지문 등록 + 찬송가 12곡 크로마 매칭) + 안드로이드 Whisper q8 안정화"
+    },
     {
       "id": "v29",
       "commit": "f9f9934",

@@ -32,6 +32,40 @@ export function getOnDeviceWorkerStatus() {
   return workerReadyInfo ? { ready: true, ...workerReadyInfo } : { ready: false, device: '', model: '' };
 }
 
+/**
+ * Check whether the Whisper ONNX weights are already persisted in browser Cache Storage (`transformers-cache`).
+ */
+export async function checkOnDeviceWhisperCached() {
+  try {
+    if (typeof window === 'undefined' || !('caches' in window)) return false;
+    const cache = await window.caches.open('transformers-cache');
+    const keys = await cache.keys();
+    let onnxCount = 0;
+    for (const req of keys) {
+      const u = req?.url || '';
+      if (u.includes('whisper-base') && u.includes('.onnx')) {
+        onnxCount += 1;
+      }
+    }
+    return onnxCount >= 2;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Ask browser for persistent storage permission so Android Chrome won't evict the cached Whisper model.
+ */
+export async function requestPersistentModelStorage() {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
+      await navigator.storage.persist();
+    }
+  } catch {
+    // Best-effort only
+  }
+}
+
 export function terminateOnDeviceWhisper() {
   if (workerInstance) {
     try {

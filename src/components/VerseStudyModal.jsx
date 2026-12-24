@@ -793,9 +793,9 @@ export default function VerseStudyModal({
                               fontSize: 13,
                             }}
                           >
-                            <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (빠름 · 추천)</option>
-                            <option value="gemini-3.5-flash">Gemini 3.5 Flash (균형 · 해설)</option>
-                            <option value="gemini-3.5-pro">Gemini 3.5 Pro (심층 주해)</option>
+                            <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite (가장 빠름 · 추천)</option>
+                            <option value="gemini-3.6-flash">Gemini 3.6 Flash (균형 · 해설)</option>
+                            <option value="gemini-3.8-flash">Gemini 3.8 Flash (고성능 · 심층 주해)</option>
                           </select>
 
                           <button

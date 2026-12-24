@@ -20,12 +20,31 @@ let transcriberPromise = null;
 let activeDevice = '';
 let webgpuDisabled = false;
 
-// Common Whisper hallucinations on pure instrumental/silence segments (Korean/English)
+// Common Whisper hallucinations on pure instrumental/music/silence segments (Korean/English)
 const HALLUCINATION_PATTERNS = [
   /^[\s[\]().,!?~♪♫🎵🎶*_-]+$/u,
   /^(음악|노래|박수|웃음|간주|전주|반주|music|applause|singing|instrumental)$/i,
-  /mbc\s*뉴스|sbs\s*뉴스|kbs\s*뉴스|구독과\s*좋아요|시청해\s*주셔서\s*감사|자막\s*제공|이\s*영상은|고맙습니다\.?$/i,
+  /mbc\s*뉴스|sbs\s*뉴스|kbs\s*뉴스|구독과\s*좋아요|시청해\s*주셔서\s*감사|자막\s*제공|이\s*영상은|다음\s*영상|알림\s*설정/i,
+  /^(감사합니다|고맙습니다|안녕하세요|수고하셨습니다|잘\s*들었습니다|좋아요|이\s*노래는\s*(정말|참|너무).*|노래가\s*(정말|참|너무).*)[.!?\s]*$/i,
 ];
+
+async function isModelCachedInBrowser() {
+  try {
+    if (typeof caches === 'undefined') return false;
+    const cache = await caches.open('transformers-cache');
+    const keys = await cache.keys();
+    let onnxCount = 0;
+    for (const req of keys) {
+      const u = req?.url || '';
+      if (u.includes('whisper-base') && u.includes('.onnx')) {
+        onnxCount += 1;
+      }
+    }
+    return onnxCount >= 2;
+  } catch {
+    return false;
+  }
+}
 
 function cleanWhisperTranscript(raw) {
   const cleaned = String(raw || '')
@@ -87,12 +106,14 @@ async function getTranscriber(reportProgress, reportStage) {
 
   transcriberPromise = (async () => {
     const useWebGpu = await detectDesktopWebGpuSupport();
+    const fromCache = await isModelCachedInBrowser();
 
     const progress_callback = (info) => {
       if (!info) return;
       reportProgress?.({
         status: info.status || '',
         file: info.file || '',
+        fromCache,
         progress: typeof info.progress === 'number' ? Math.round(info.progress) : null,
       });
     };
@@ -126,7 +147,11 @@ async function getTranscriber(reportProgress, reportStage) {
       }
     }
 
-    reportStage?.('온디바이스 고속 SIMD WASM 보이스 엔진 준비 중...');
+    reportStage?.(
+      fromCache
+        ? '기기 캐시에서 온디바이스 보이스 모델 불러오는 중...'
+        : '온디바이스 고속 SIMD WASM 보이스 엔진 준비 중...'
+    );
     return createWasmPipeline(progress_callback);
   })().catch((err) => {
     transcriberPromise = null;
@@ -181,6 +206,10 @@ self.addEventListener('message', async (ev) => {
         task: 'transcribe',
         chunk_length_s: 15,
         stride_length_s: 3,
+        temperature: 0,
+        condition_on_previous_text: false,
+        no_repeat_ngram_size: 3,
+        return_timestamps: false,
       });
     };
 

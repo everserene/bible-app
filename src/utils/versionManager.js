@@ -3,7 +3,7 @@
    version path, verifies target version availability before navigating, and switches cleanly
    while preserving all shared localStorage & IndexedDB user data across the same origin. */
 
-export const CURRENT_LATEST_VERSION = 'v30';
+export const CURRENT_LATEST_VERSION = 'v31';
 
 export const FALLBACK_VERSIONS = [
   {
@@ -12,8 +12,17 @@ export const FALLBACK_VERSIONS = [
     versionTag: CURRENT_LATEST_VERSION,
     commit: 'HEAD',
     date: '',
-    summary: '오프라인 온디바이스 전주 인식(내 악보 6초 전주 지문 등록 + 찬송가 12곡 크로마 매칭) + 안드로이드 Whisper q8 안정화',
+    summary: '듣기 시간 확대(14초 기본·20초 선택) + 모델 재다운로드 방지(SW 캐시 보존) + 초고속 Gemini 3.5 Flash-Lite 오디오 분석·자동 폴백',
     path: './',
+  },
+  {
+    id: 'v30',
+    label: 'v30',
+    versionTag: 'v30',
+    commit: 'c7b2d2d',
+    date: '',
+    summary: '오프라인 온디바이스 전주 인식(내 악보 6초 전주 지문 등록 + 찬송가 12곡 크로마 매칭) + 안드로이드 Whisper q8 안정화',
+    path: './versions/v30/',
   },
   {
     id: 'v29',

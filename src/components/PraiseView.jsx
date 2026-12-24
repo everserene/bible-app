@@ -29,10 +29,12 @@ import {
   saveAudDToken,
 } from '../utils/hymnRecognizer';
 import {
+  checkOnDeviceWhisperCached,
   detectOnDeviceAiCapabilities,
   getOnDeviceWorkerStatus,
   identifyPraiseWithChromeNano,
   loadOnDeviceAiEnabled,
+  requestPersistentModelStorage,
   saveOnDeviceAiEnabled,
   terminateOnDeviceWhisper,
   transcribePraiseOnDevice,
@@ -387,8 +389,23 @@ function CustomSheetViewer({ sheet, onUpdateIntro, onDelete, onClose, onNotify }
   );
 }
 
-const MUSIC_CAPTURE_SECONDS = 8;
+const MUSIC_DURATION_STORAGE_KEY = 'bible_praise_listen_sec_v1';
+const MUSIC_DURATION_OPTIONS = [
+  { sec: 8, label: '8초 (짧게)' },
+  { sec: 14, label: '14초 (추천)' },
+  { sec: 20, label: '20초 (느린곡)' },
+];
 const EMPTY_BARS = Array.from({ length: 14 }, () => 8);
+
+function loadMusicDurationSec() {
+  try {
+    const raw = Number(window.localStorage.getItem(MUSIC_DURATION_STORAGE_KEY));
+    if (raw === 8 || raw === 14 || raw === 20) return raw;
+  } catch {
+    // Ignore storage error
+  }
+  return 14;
+}
 
 export default function PraiseView({
   customSheets = [],
@@ -405,7 +422,9 @@ export default function PraiseView({
   const [auddDraft, setAuddDraft] = useState(() => loadAudDToken());
   const [auddPanelOpen, setAuddPanelOpen] = useState(false);
   const [onDeviceEnabled, setOnDeviceEnabled] = useState(() => loadOnDeviceAiEnabled());
+  const [musicDurationSec, setMusicDurationSec] = useState(() => loadMusicDurationSec());
   const [deviceCaps, setDeviceCaps] = useState(null);
+  const [modelCachedOnDisk, setModelCachedOnDisk] = useState(false);
   const [onDeviceState, setOnDeviceState] = useState(() => {
     const st = getOnDeviceWorkerStatus();
     return {
@@ -413,11 +432,21 @@ export default function PraiseView({
       device: st.device || '',
       progressPct: st.ready ? 100 : 0,
       file: '',
+      fromCache: st.ready,
       error: '',
     };
   });
   const hasAudDToken = Boolean(auddToken);
   const hasAnyMusicEngine = hasGeminiKey || hasAudDToken || onDeviceEnabled;
+
+  const handleSelectMusicDuration = useCallback((sec) => {
+    setMusicDurationSec(sec);
+    try {
+      window.localStorage.setItem(MUSIC_DURATION_STORAGE_KEY, String(sec));
+    } catch {
+      // Ignore storage error
+    }
+  }, []);
 
   const [listenMode, setListenMode] = useState(() => (hasAnyMusicEngine ? 'music' : 'speech')); // 'music' | 'speech'
   const [listening, setListening] = useState(false);
@@ -487,6 +516,11 @@ export default function PraiseView({
         if (active) setDeviceCaps(caps);
       })
       .catch(() => {});
+    checkOnDeviceWhisperCached()
+      .then((cached) => {
+        if (active) setModelCachedOnDisk(cached);
+      })
+      .catch(() => {});
     return () => {
       active = false;
     };
@@ -500,11 +534,12 @@ export default function PraiseView({
         warmupAbortRef.current?.abort();
         warmupAbortRef.current = null;
         terminateOnDeviceWhisper();
-        setOnDeviceState({ status: 'idle', device: '', progressPct: 0, file: '', error: '' });
+        setOnDeviceState({ status: 'idle', device: '', progressPct: 0, file: '', fromCache: false, error: '' });
         onNotify?.('온디바이스 AI 가속을 끄고 기기 메모리를 해제했습니다.');
       } else {
+        requestPersistentModelStorage();
         onNotify?.(
-          '온디바이스 AI 가속을 켰습니다. 노래 인식 시 기기 GPU/AI가 보이스 가사를 먼저 추출합니다.'
+          '온디바이스 AI 가속을 켰습니다. 노래 인식 시 기기 AI가 보이스 가사를 먼저 추출합니다.'
         );
       }
       return next;
@@ -515,12 +550,21 @@ export default function PraiseView({
     if (onDeviceState.status === 'loading') {
       warmupAbortRef.current?.abort();
       warmupAbortRef.current = null;
-      setOnDeviceState({ status: 'idle', device: '', progressPct: 0, file: '', error: '' });
+      setOnDeviceState({ status: 'idle', device: '', progressPct: 0, file: '', fromCache: false, error: '' });
       return;
     }
+    requestPersistentModelStorage();
     const ctrl = new AbortController();
     warmupAbortRef.current = ctrl;
-    setOnDeviceState({ status: 'loading', device: '', progressPct: 2, file: '모델 초기화 중...', error: '' });
+    const cachedAlready = modelCachedOnDisk || (await checkOnDeviceWhisperCached());
+    setOnDeviceState({
+      status: 'loading',
+      device: '',
+      progressPct: 2,
+      file: cachedAlready ? '기기 캐시에서 불러오는 중...' : '모델 초기화 중...',
+      fromCache: cachedAlready,
+      error: '',
+    });
     try {
       const info = await warmupOnDeviceWhisper((p) => {
         if (ctrl.signal.aborted) return;
@@ -528,15 +572,18 @@ export default function PraiseView({
         setOnDeviceState((prev) => ({
           ...prev,
           status: 'loading',
+          fromCache: Boolean(p.fromCache || prev.fromCache),
           progressPct: typeof p.progress === 'number' ? p.progress : prev.progressPct,
           file: shortFile || prev.file,
         }));
       }, ctrl.signal);
+      setModelCachedOnDisk(true);
       setOnDeviceState({
         status: 'ready',
         device: info.device,
         progressPct: 100,
         file: '',
+        fromCache: true,
         error: '',
       });
       onNotify?.(
@@ -549,13 +596,14 @@ export default function PraiseView({
           device: '',
           progressPct: 0,
           file: '',
+          fromCache: false,
           error: err?.message || '모델 다운로드에 실패했습니다.',
         });
       }
     } finally {
       if (warmupAbortRef.current === ctrl) warmupAbortRef.current = null;
     }
-  }, [onDeviceState.status, onNotify]);
+  }, [onDeviceState.status, modelCachedOnDisk, onNotify]);
 
   const replaceLastClipBlob = useCallback((blob) => {
     if (lastClipUrlRef.current) {
@@ -1112,14 +1160,20 @@ export default function PraiseView({
                   if (ctrl.signal.aborted) return;
                   const shortFile = p.file ? p.file.split('/').pop() : '';
                   const pct = typeof p.progress === 'number' ? p.progress : null;
+                  const cached = Boolean(p.fromCache || modelCachedOnDisk);
                   setOnDeviceState((prev) => ({
                     ...prev,
                     status: 'loading',
+                    fromCache: cached || prev.fromCache,
                     progressPct: pct ?? prev.progressPct,
                     file: shortFile || prev.file,
                   }));
                   if (pct !== null) {
-                    setStatusMsg(`온디바이스 보이스 모델 다운로드 중... ${pct}% (${shortFile})`);
+                    setStatusMsg(
+                      cached
+                        ? `기기 캐시에서 온디바이스 모델 불러오는 중... ${pct}%`
+                        : `온디바이스 보이스 모델 최초 다운로드 중... ${pct}% (${shortFile})`
+                    );
                   }
                 },
                 onStage: (msg) => {
@@ -1127,11 +1181,13 @@ export default function PraiseView({
                 },
               });
               if (ctrl.signal.aborted) return;
+              setModelCachedOnDisk(true);
               setOnDeviceState({
                 status: 'ready',
                 device: res.device,
                 progressPct: 100,
                 file: '',
+                fromCache: true,
                 error: '',
               });
               onDeviceModelLabel =
@@ -1215,17 +1271,41 @@ export default function PraiseView({
 
         // Engine 3: Cloud Gemini Audio (+ On-Device Whisper lyric hint boost + Auto Vocal Fallback + Search Grounding)
         if (geminiConfig?.apiKey) {
-          const info = await identifyPraiseFromAudioWithGemini({
-            apiKey: geminiConfig.apiKey,
-            model: geminiConfig.model || 'gemini-3.8-flash',
-            audioBlob: blob,
-            preparedAudio: prepared,
-            onDeviceHint: onDeviceLyrics,
-            onProgress: (msg) => {
-              if (!ctrl.signal.aborted) setStatusMsg(msg);
-            },
-            signal: ctrl.signal,
-          });
+          let info = null;
+          try {
+            info = await identifyPraiseFromAudioWithGemini({
+              apiKey: geminiConfig.apiKey,
+              model: geminiConfig.model || 'gemini-3.5-flash-lite',
+              audioBlob: blob,
+              preparedAudio: prepared,
+              onDeviceHint: onDeviceLyrics,
+              onProgress: (msg) => {
+                if (!ctrl.signal.aborted) setStatusMsg(msg);
+              },
+              signal: ctrl.signal,
+            });
+          } catch (audioErr) {
+            if (ctrl.signal.aborted) return;
+            // If audio upload timed out or failed but Whisper already extracted lyrics, try tiny text-only Gemini lookup!
+            if (onDeviceLyrics && onDeviceLyrics.length >= 3) {
+              setStatusMsg('오디오 응답 지연 · 온디바이스 추출 가사로 빠르게 곡을 찾는 중...');
+              try {
+                info = await identifyPraiseWithGemini({
+                  apiKey: geminiConfig.apiKey,
+                  model: geminiConfig.model || 'gemini-3.5-flash-lite',
+                  transcript: onDeviceLyrics,
+                  useSearchGrounding: true,
+                  timeoutMs: 10000,
+                  signal: ctrl.signal,
+                });
+              } catch {
+                // Rethrow original audio error if text fallback also fails
+                throw audioErr;
+              }
+            } else {
+              throw audioErr;
+            }
+          }
           if (ctrl.signal.aborted) return;
           if (info && !info.heardLyrics && onDeviceLyrics) {
             info.heardLyrics = onDeviceLyrics;
@@ -1270,15 +1350,15 @@ export default function PraiseView({
     setMusicListening(true);
     setStatusMsg(
       auddToken
-        ? `전주·노래를 듣고 있습니다 (최대 ${MUSIC_CAPTURE_SECONDS}초 · 음원 지문 인식 활성)`
+        ? `전주·노래를 듣고 있습니다 (최대 ${musicDurationSec}초 · 음원 지문 인식 활성)`
         : onDeviceEnabled
-          ? `노래를 듣고 있습니다 (최대 ${MUSIC_CAPTURE_SECONDS}초 · 온디바이스 AI 가속 활성)`
-          : `노래를 듣고 있습니다 (최대 ${MUSIC_CAPTURE_SECONDS}초 · 가사가 나오는 구간을 가까이 들려주세요)`
+          ? `노래를 듣고 있습니다 (최대 ${musicDurationSec}초 · 온디바이스 AI 가속 활성)`
+          : `노래를 듣고 있습니다 (최대 ${musicDurationSec}초 · 가사가 나오는 구간을 2소절 이상 들려주세요)`
     );
 
     const startedAt = Date.now();
     musicCountdownTimerRef.current = setInterval(() => {
-      const sec = Math.min(MUSIC_CAPTURE_SECONDS, Math.floor((Date.now() - startedAt) / 1000));
+      const sec = Math.min(musicDurationSec, Math.floor((Date.now() - startedAt) / 1000));
       setMusicElapsedSec(sec);
     }, 250);
 
@@ -1291,12 +1371,14 @@ export default function PraiseView({
           // Ignore stop error
         }
       }
-    }, MUSIC_CAPTURE_SECONDS * 1000);
+    }, musicDurationSec * 1000);
   }, [
     isRecording,
     geminiConfig,
     auddToken,
     onDeviceEnabled,
+    musicDurationSec,
+    modelCachedOnDisk,
     deviceCaps,
     customSheets,
     onNotify,
@@ -1325,7 +1407,7 @@ export default function PraiseView({
     try {
       const info = await identifyPraiseFromAudioWithGemini({
         apiKey: geminiConfig.apiKey,
-        model: geminiConfig.model || 'gemini-3.8-flash',
+        model: geminiConfig.model || 'gemini-3.5-flash-lite',
         audioBlob: blob,
         forceVocalIsolate: true,
         onProgress: (msg) => {
@@ -1648,7 +1730,7 @@ export default function PraiseView({
   }, [searchInput, transcript]);
 
   const isAnyListening = listening || musicListening;
-  const musicRemainingSec = Math.max(0, MUSIC_CAPTURE_SECONDS - musicElapsedSec);
+  const musicRemainingSec = Math.max(0, musicDurationSec - musicElapsedSec);
 
   return (
     <section className="page-container" aria-label="찬양곡 인식 및 악보">
@@ -1759,6 +1841,48 @@ export default function PraiseView({
             <span>말로 찾기</span>
           </button>
         </div>
+
+        {/* Selectable listening duration (8s / 14s recommended / 20s for slow ballads) */}
+        {listenMode === 'music' && !musicListening && !aiLoading && (
+          <div
+            role="group"
+            aria-label="노래 듣기 시간 선택"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 6,
+              flexWrap: 'wrap',
+            }}
+          >
+            <span style={{ fontSize: 11.5, color: 'var(--text-muted)', fontWeight: 600 }}>
+              듣기 시간
+            </span>
+            {MUSIC_DURATION_OPTIONS.map((opt) => {
+              const active = musicDurationSec === opt.sec;
+              return (
+                <button
+                  key={opt.sec}
+                  id={`praise-duration-${opt.sec}s-btn`}
+                  type="button"
+                  onClick={() => handleSelectMusicDuration(opt.sec)}
+                  style={{
+                    padding: '4px 9px',
+                    borderRadius: 999,
+                    border: `1px solid ${active ? 'var(--accent)' : 'var(--border)'}`,
+                    backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
+                    color: active ? 'var(--accent)' : 'var(--text-secondary)',
+                    fontSize: 11.5,
+                    fontWeight: active ? 700 : 500,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         <button
           id="praise-voice-btn"
@@ -2133,7 +2257,9 @@ export default function PraiseView({
                   {onDeviceState.status === 'loading' && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--accent)', fontWeight: 600 }}>
-                        <span>모델 캐시 중 ({onDeviceState.file || '준비 중'})</span>
+                        <span>
+                          {onDeviceState.fromCache ? '기기 캐시 불러오는 중' : '모델 최초 다운로드 중'} ({onDeviceState.file || '준비 중'})
+                        </span>
                         <span>{onDeviceState.progressPct}%</span>
                       </div>
                       <div
@@ -2170,10 +2296,20 @@ export default function PraiseView({
                   )}
 
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                    <span style={{ color: onDeviceState.status === 'ready' ? 'var(--accent)' : 'var(--text-muted)', fontWeight: 600 }}>
+                    <span
+                      style={{
+                        color:
+                          onDeviceState.status === 'ready' || modelCachedOnDisk
+                            ? 'var(--accent)'
+                            : 'var(--text-muted)',
+                        fontWeight: 600,
+                      }}
+                    >
                       {onDeviceState.status === 'ready'
-                        ? `✓ 준비 완료 (${onDeviceState.device === 'webgpu' ? 'WebGPU GPU' : 'WASM'})`
-                        : '최초 1회 약 95MB 모델 캐시 (이후 오프라인 즉시 실행)'}
+                        ? `✓ 준비 완료 (${onDeviceState.device === 'webgpu' ? 'WebGPU GPU' : 'WASM'} · 기기 저장됨)`
+                        : modelCachedOnDisk
+                          ? '✓ 기기에 모델 저장됨 (재다운로드 없음 · 오프라인 즉시 로드)'
+                          : '최초 1회 약 95MB 모델 저장 (업데이트 후에도 유지됨)'}
                     </span>
                     {onDeviceState.status !== 'ready' && (
                       <button
@@ -2183,7 +2319,11 @@ export default function PraiseView({
                         style={{ padding: '4px 10px', fontSize: 11.5 }}
                         onClick={handleWarmupOnDeviceModel}
                       >
-                        {onDeviceState.status === 'loading' ? '다운로드 취소' : '모델 미리 받기'}
+                        {onDeviceState.status === 'loading'
+                          ? '취소'
+                          : modelCachedOnDisk
+                            ? '캐시 즉시 로드'
+                            : '모델 미리 받기'}
                       </button>
                     )}
                   </div>

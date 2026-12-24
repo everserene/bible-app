@@ -177,15 +177,15 @@ export function matchPraiseLocally(transcript, customSheets = []) {
 }
 
 const GEMINI_AUDIO_FALLBACK_MODELS = [
-  'gemini-3.8-flash',
   'gemini-3.5-flash-lite',
   'gemini-3.6-flash',
+  'gemini-3.8-flash',
 ];
 
 const GEMINI_TEXT_FALLBACK_MODELS = [
   'gemini-3.5-flash-lite',
-  'gemini-3.8-flash',
   'gemini-3.6-flash',
+  'gemini-3.8-flash',
 ];
 
 const AUDD_TOKEN_STORAGE_KEY = 'bible_praise_audd_token_v1';
@@ -212,12 +212,21 @@ function buildModelCandidates(preferred, mode = 'text') {
   const list = [];
   const add = (m) => {
     const clean = String(m || '').trim();
-    // Skip deprecated gemini-3.5-flash / gemini-2.5-flash in favor of current fast models
-    if (!clean || clean === 'gemini-3.5-flash' || clean === 'gemini-2.5-flash') return;
+    // Skip retired/deprecated models
+    if (
+      !clean ||
+      clean === 'gemini-3.5-flash' ||
+      clean === 'gemini-3.5-pro' ||
+      clean === 'gemini-2.5-flash' ||
+      clean === 'gemini-2.0-flash'
+    ) {
+      return;
+    }
     if (!list.includes(clean)) list.push(clean);
   };
   if (mode === 'audio') {
-    add('gemini-3.8-flash');
+    // Always try ultra-fast native-audio gemini-3.5-flash-lite (MINIMAL thinking) FIRST to avoid 3.8-flash free-tier 503/thinking timeouts!
+    add('gemini-3.5-flash-lite');
     add(preferred);
     for (const m of GEMINI_AUDIO_FALLBACK_MODELS) add(m);
   } else {
@@ -225,6 +234,26 @@ function buildModelCandidates(preferred, mode = 'text') {
     for (const m of GEMINI_TEXT_FALLBACK_MODELS) add(m);
   }
   return list;
+}
+
+function withFastThinkingConfig(payloadObj, modelName) {
+  const m = String(modelName || '').toLowerCase();
+  const baseGen = payloadObj?.generationConfig || {};
+  // Gemini 3.5 Flash-Lite / 3.6 Flash support MINIMAL; 3.8/3.7 Flash support LOW (minimum)
+  let thinkingLevel = null;
+  if (m.includes('3.5-flash-lite') || m.includes('3.6-flash') || m.includes('3.1-flash-lite')) {
+    thinkingLevel = 'MINIMAL';
+  } else if (m.includes('3.8-flash') || m.includes('3.7-flash')) {
+    thinkingLevel = 'LOW';
+  }
+  if (!thinkingLevel) return payloadObj;
+  return {
+    ...payloadObj,
+    generationConfig: {
+      ...baseGen,
+      thinkingConfig: { thinkingLevel },
+    },
+  };
 }
 
 async function fetchWithTimeout(url, options, timeoutMs = 15000, externalSignal = null) {
@@ -248,7 +277,11 @@ async function fetchWithTimeout(url, options, timeoutMs = 15000, externalSignal 
     return await fetch(url, { ...options, signal: ctrl.signal });
   } catch (err) {
     if (timedOut) {
-      throw new Error(`응답 시간 초과 (${Math.round(timeoutMs / 1000)}초). 네트워크 상태를 확인하고 다시 시도해 주세요.`);
+      const timeoutErr = new Error(
+        `응답 시간 초과 (${Math.round(timeoutMs / 1000)}초). 네트워크 상태를 확인하고 다시 시도해 주세요.`
+      );
+      timeoutErr.isTimeout = true;
+      throw timeoutErr;
     }
     if (externalSignal?.aborted || err?.name === 'AbortError') {
       throw new Error('분석을 취소했습니다.');
@@ -266,32 +299,49 @@ async function callGeminiWithFallback(
   cleanKey,
   preferredModel,
   payloadObj,
-  { mode = 'text', timeoutMs = 16000, signal = null, onModelAttempt = null } = {}
+  { mode = 'text', timeoutMs = 14000, signal = null, onModelAttempt = null } = {}
 ) {
   const models = buildModelCandidates(preferredModel, mode);
-  const body = JSON.stringify(payloadObj);
   let lastRes = null;
   let lastErrMsg = '';
+  let lastThrownErr = null;
 
   for (const m of models) {
+    if (signal?.aborted) {
+      throw new Error('분석을 취소했습니다.');
+    }
     onModelAttempt?.(m);
-    const res = await fetchWithTimeout(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(cleanKey)}`,
-      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body },
-      timeoutMs,
-      signal
-    );
+    const body = JSON.stringify(withFastThinkingConfig(payloadObj, m));
+    let res;
+    try {
+      res = await fetchWithTimeout(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(cleanKey)}`,
+        { method: 'POST', headers: { 'Content-Type': 'application/json' }, body },
+        timeoutMs,
+        signal
+      );
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      // On timeout or transient network error, seamlessly fall back to the next Gemini model!
+      lastThrownErr = err;
+      lastErrMsg = err?.message || '';
+      continue;
+    }
+
     if (res.ok) return { res, usedModel: m };
     lastRes = res;
+    lastThrownErr = null;
     const errJson = await res.json().catch(() => null);
     lastErrMsg = errJson?.error?.message || '';
     const isKeyErr = res.status === 400 && /API key/i.test(lastErrMsg);
-    if (res.status === 401 || res.status === 403 || res.status === 429 || isKeyErr) {
+    if (res.status === 401 || res.status === 403 || isKeyErr) {
       break;
     }
-    if (res.status !== 404 && res.status !== 400) {
-      break;
-    }
+    // Retry next model on 404, 400 (unsupported param), 429 (per-model quota), 500/502/503/504 (overloaded)
+  }
+
+  if (lastThrownErr && !lastRes) {
+    throw lastThrownErr;
   }
 
   const status = lastRes?.status || 0;
@@ -303,6 +353,9 @@ async function callGeminiWithFallback(
   }
   if (status === 429) {
     throw new Error('Gemini API 무료 요청 한도에 잠시 도달했습니다. 잠시 후 다시 시도해 주세요.');
+  }
+  if (status === 503) {
+    throw new Error('Gemini 서버가 일시적으로 혼잡합니다(HTTP 503). 몇 초 뒤 다시 시도해 주세요.');
   }
   throw new Error(
     `Gemini 찬양곡 인식 실패 (HTTP ${status})${lastErrMsg ? `: ${lastErrMsg}` : ''}`
@@ -635,9 +688,25 @@ export function extractVocalTrackPcm(samples, sampleRate = 16000) {
   return out;
 }
 
+function resampleMonoPcm(samples, fromRate, toRate) {
+  if (!samples || !samples.length || fromRate === toRate) return samples;
+  const ratio = fromRate / toRate;
+  const outLen = Math.max(1, Math.floor(samples.length / ratio));
+  const out = new Float32Array(outLen);
+  for (let i = 0; i < outLen; i += 1) {
+    const start = Math.floor(i * ratio);
+    const end = Math.min(samples.length, Math.max(start + 1, Math.floor((i + 1) * ratio)));
+    let acc = 0;
+    for (let j = start; j < end; j += 1) acc += samples[j];
+    out[i] = acc / (end - start);
+  }
+  return out;
+}
+
 /**
- * Decode browser-recorded audio Blob into compact 16kHz mono PCM WAV + vocal-isolated WAV
- * and raw Float32Array PCM buffers (reused directly by On-Device Whisper WebGPU worker!).
+ * Decode browser-recorded audio Blob into compact mono PCM WAV + vocal-isolated WAV
+ * and raw 16kHz Float32Array PCM buffers (reused directly by On-Device Whisper & Intro Chroma!).
+ * For longer clips (>10s), Gemini upload WAV uses 12kHz (full vocal range up to 6kHz) to stay fast.
  * Guarded by a strict 2.5s timeout so audio preparation can NEVER hang.
  */
 export async function preparePraiseAudioBuffers(audioBlob) {
@@ -656,9 +725,13 @@ export async function preparePraiseAudioBuffers(audioBlob) {
         ),
       ]);
       const mono = downsampleBufferToMono16k(decoded, 16000);
-      const wavBuf = encodePcm16Wav(mono, 16000);
       const vocalPcm = extractVocalTrackPcm(mono, 16000);
-      const vocalWavBuf = encodePcm16Wav(vocalPcm, 16000);
+      const isLongClip = mono.length > 16000 * 10;
+      const uploadRate = isLongClip ? 12000 : 16000;
+      const uploadMono = isLongClip ? resampleMonoPcm(mono, 16000, uploadRate) : mono;
+      const uploadVocal = isLongClip ? resampleMonoPcm(vocalPcm, 16000, uploadRate) : vocalPcm;
+      const wavBuf = encodePcm16Wav(uploadMono, uploadRate);
+      const vocalWavBuf = encodePcm16Wav(uploadVocal, uploadRate);
       return {
         mimeType: 'audio/wav',
         base64: arrayBufferToBase64(wavBuf),
@@ -710,7 +783,7 @@ export async function identifyPraiseWithGemini({
     '사용자가 말하거나 녹음에서 추출된 기독교 찬양곡(새찬송가 또는 한국 CCM/워십/가스펠)의 정확한 제목과 음악 정보를 찾아주세요.',
     '반드시 아래 JSON 객체 하나만 출력하고 다른 설명은 쓰지 마세요:',
     '{"title":"정확한 곡 제목","artist":"찬양팀 또는 작곡가","hymnRef":"찬송가 번호 예: 찬송가 305장 (없으면 빈 문자열)","key":"원키 예: G","bpm":72,"confidence":"high|medium|low","candidates":[{"title":"후보곡1","artist":"찬양팀","hymnRef":""}],"summary":"곡의 핵심 주제 한 줄 요약","relatedBook":"시편","relatedChapter":23,"relatedVerse":1}',
-    '가사가 짧거나 약간 부정확해도 가장 유력한 찬양곡 1~3개를 title과 candidates에 제시하세요.',
+    '가사가 짧거나 비슷한 찬양곡이 여럿 있으면 가장 유력한 1곡을 title에, 나머지 비슷한 후보 2~3곡을 candidates에 제시하세요.',
     `입력 가사/제목: "${transcript}"`,
   ].join('\n');
 
@@ -789,23 +862,24 @@ function buildAudioPrompt(vocalOnly = false, onDeviceHint = '') {
   if (vocalOnly) {
     return [
       '첨부된 오디오는 반주·저음·잡음을 제거하고 사람 노래 목소리 대역(240Hz~3600Hz)만 추출한 기독교 찬양곡 녹음입니다.',
-      '목소리에 집중해 들리는 한국어/영어 가사를 한 단어라도 최대한 받아쓰기(heardLyrics) 하고, 그 가사에 해당하는 찬송가 또는 한국 CCM/워십 곡을 찾아주세요.',
+      '녹음 처음부터 끝까지 목소리에서 들리는 모든 한국어/영어 가사 구절을 빠짐없이 받아쓰기(heardLyrics) 하세요.',
+      '찬양곡은 비슷한 가사("주님 사랑해요", "할렐루야", "은혜" 등)가 많으므로, 이어지는 구절 전체와 템포·분위기를 종합해 가장 정확한 곡 1개와 유사 후보 2~3개를 제시하세요.',
       hintLine,
       '반드시 아래 JSON 형식만 출력하세요:',
-      '{"title":"가장 유력한 곡 제목(전혀 알 수 없을 때만 빈 문자열)","artist":"찬양팀 또는 작곡가","hymnRef":"새찬송가 번호 예: 찬송가 305장 (없으면 빈 문자열)","key":"조성 예: G","bpm":76,"heardLyrics":"추출된 목소리에서 들린 가사 그대로 받아쓰기","audioDescription":"보이스 추출 오디오에서 들린 내용 요약","isInstrumental":false,"confidence":"high|medium|low","candidates":[{"title":"후보곡 제목","artist":"찬양팀","hymnRef":""}],"summary":"곡의 핵심 주제 한 줄 요약","relatedBook":"시편","relatedChapter":23,"relatedVerse":1}',
+      '{"title":"가장 유력한 곡 제목(전혀 알 수 없을 때만 빈 문자열)","artist":"찬양팀 또는 작곡가","hymnRef":"새찬송가 번호 예: 찬송가 305장 (없으면 빈 문자열)","key":"조성 예: G","bpm":76,"heardLyrics":"처음부터 끝까지 들린 모든 가사 구절 받아쓰기","audioDescription":"보이스 추출 오디오에서 들린 내용 요약","isInstrumental":false,"confidence":"high|medium|low","candidates":[{"title":"후보곡 제목","artist":"찬양팀","hymnRef":""}],"summary":"곡의 핵심 주제 한 줄 요약","relatedBook":"시편","relatedChapter":23,"relatedVerse":1}',
     ]
       .filter(Boolean)
       .join('\n');
   }
   return [
     '첨부된 오디오는 다른 스마트폰 스피커나 현장에서 재생 중인 기독교 찬양곡(한국 CCM, 워십, 새찬송가, 복음성가) 녹음입니다.',
-    '다음 순서로 주의 깊게 듣고 분석해 주세요:',
-    '1. 노래 목소리에서 들리는 한국어/영어 가사를 단어나 조각이라도 최대한 정확히 받아쓰기(heardLyrics) 하세요.',
-    '2. 아직 가사가 나오지 않은 전주/간주라면 isInstrumental을 true로 표시하고, 들리는 악기·분위기를 audioDescription에 짧게 적으세요.',
-    '3. 들린 가사나 멜로디로 유력한 기독교 찬양곡을 찾고, 확신이 100%가 아니더라도 가장 비슷한 후보 1~3개를 candidates에 채워 주세요.',
+    '다음 순서로 처음부터 끝까지 주의 깊게 듣고 분석해 주세요:',
+    '1. 노래 목소리에서 들리는 한국어/영어 가사를 녹음 앞·중간·끝까지 모든 구절을 최대한 길고 정확하게 받아쓰기(heardLyrics) 하세요.',
+    '2. 아직 가사가 나오지 않은 전주/간주라면 isInstrumental을 true로 표시하고, 들리는 악기·분위기·템포를 audioDescription에 짧게 적으세요.',
+    '3. 찬양곡은 비슷한 가사가 많으므로, 이어지는 여러 가사 구절의 조합·멜로디 흐름·템포를 종합해 가장 정확한 곡을 title에 넣고, 비슷한 가사의 후보 2~3곡도 candidates에 함께 채워 주세요.',
     hintLine,
     '반드시 아래 JSON 형식만 출력하세요:',
-    '{"title":"가장 유력한 곡 제목(전혀 알 수 없을 때만 빈 문자열)","artist":"찬양팀 또는 작곡가","hymnRef":"새찬송가 번호 예: 찬송가 305장 (없으면 빈 문자열)","key":"조성 예: G","bpm":76,"heardLyrics":"실제로 들린 가사 받아쓰기","audioDescription":"들린 소리 설명 예: 여성 보컬과 피아노 반주 / 피아노 전주만 들림","isInstrumental":false,"confidence":"high|medium|low","candidates":[{"title":"후보곡 제목","artist":"찬양팀","hymnRef":""}],"summary":"곡의 핵심 주제 한 줄 요약","relatedBook":"시편","relatedChapter":23,"relatedVerse":1}',
+    '{"title":"가장 유력한 곡 제목(전혀 알 수 없을 때만 빈 문자열)","artist":"찬양팀 또는 작곡가","hymnRef":"새찬송가 번호 예: 찬송가 305장 (없으면 빈 문자열)","key":"조성 예: G","bpm":76,"heardLyrics":"실제로 들린 전체 가사 구절 받아쓰기","audioDescription":"들린 소리 설명 예: 여성 보컬과 피아노 반주 / 피아노 전주만 들림","isInstrumental":false,"confidence":"high|medium|low","candidates":[{"title":"후보곡 제목","artist":"찬양팀","hymnRef":""}],"summary":"곡의 핵심 주제 한 줄 요약","relatedBook":"시편","relatedChapter":23,"relatedVerse":1}',
   ]
     .filter(Boolean)
     .join('\n');
@@ -821,7 +895,7 @@ function buildAudioPrompt(vocalOnly = false, onDeviceHint = '') {
  */
 export async function identifyPraiseFromAudioWithGemini({
   apiKey,
-  model = 'gemini-3.8-flash',
+  model = 'gemini-3.5-flash-lite',
   audioBlob,
   preparedAudio = null,
   onDeviceHint = '',
@@ -859,7 +933,7 @@ export async function identifyPraiseFromAudioWithGemini({
     };
     const { res, usedModel } = await callGeminiWithFallback(cleanKey, model, payload, {
       mode: 'audio',
-      timeoutMs: 18000,
+      timeoutMs: 14000,
       signal,
       onModelAttempt: (m) => onProgress?.(`${labelPrefix} (${kb}KB · ${m})`),
     });
