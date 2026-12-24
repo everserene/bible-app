@@ -637,10 +637,10 @@ export function extractVocalTrackPcm(samples, sampleRate = 16000) {
 
 /**
  * Decode browser-recorded audio Blob into compact 16kHz mono PCM WAV + vocal-isolated WAV
- * without OfflineAudioContext (which can hang inside async MediaRecorder.onstop on Android Chrome!).
+ * and raw Float32Array PCM buffers (reused directly by On-Device Whisper WebGPU worker!).
  * Guarded by a strict 2.5s timeout so audio preparation can NEVER hang.
  */
-async function prepareGeminiAudioInlineData(audioBlob) {
+export async function preparePraiseAudioBuffers(audioBlob) {
   const rawBuf = await audioBlob.arrayBuffer();
   const AudioCtx =
     typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext);
@@ -664,6 +664,8 @@ async function prepareGeminiAudioInlineData(audioBlob) {
         base64: arrayBufferToBase64(wavBuf),
         wavBlob: new Blob([wavBuf], { type: 'audio/wav' }),
         sizeKb: Math.round(wavBuf.byteLength / 1024),
+        monoPcm: mono,
+        vocalPcm,
         vocalBase64: arrayBufferToBase64(vocalWavBuf),
         vocalWavBlob: new Blob([vocalWavBuf], { type: 'audio/wav' }),
         vocalSizeKb: Math.round(vocalWavBuf.byteLength / 1024),
@@ -681,6 +683,8 @@ async function prepareGeminiAudioInlineData(audioBlob) {
     base64: arrayBufferToBase64(rawBuf),
     wavBlob: audioBlob,
     sizeKb: Math.round(rawBuf.byteLength / 1024),
+    monoPcm: null,
+    vocalPcm: null,
     vocalBase64: '',
     vocalWavBlob: null,
     vocalSizeKb: 0,
@@ -778,14 +782,20 @@ export async function identifyPraiseWithAudD({ apiToken, audioBlob, signal = nul
   };
 }
 
-function buildAudioPrompt(vocalOnly = false) {
+function buildAudioPrompt(vocalOnly = false, onDeviceHint = '') {
+  const hintLine = onDeviceHint
+    ? `참고: 온디바이스 보이스 인식(Whisper)이 먼저 추출한 가사 초안은 "${onDeviceHint}" 입니다. 오디오와 대조해 오탈자를 보정하며 정확한 찬양곡을 찾아주세요.`
+    : '';
   if (vocalOnly) {
     return [
       '첨부된 오디오는 반주·저음·잡음을 제거하고 사람 노래 목소리 대역(240Hz~3600Hz)만 추출한 기독교 찬양곡 녹음입니다.',
       '목소리에 집중해 들리는 한국어/영어 가사를 한 단어라도 최대한 받아쓰기(heardLyrics) 하고, 그 가사에 해당하는 찬송가 또는 한국 CCM/워십 곡을 찾아주세요.',
+      hintLine,
       '반드시 아래 JSON 형식만 출력하세요:',
       '{"title":"가장 유력한 곡 제목(전혀 알 수 없을 때만 빈 문자열)","artist":"찬양팀 또는 작곡가","hymnRef":"새찬송가 번호 예: 찬송가 305장 (없으면 빈 문자열)","key":"조성 예: G","bpm":76,"heardLyrics":"추출된 목소리에서 들린 가사 그대로 받아쓰기","audioDescription":"보이스 추출 오디오에서 들린 내용 요약","isInstrumental":false,"confidence":"high|medium|low","candidates":[{"title":"후보곡 제목","artist":"찬양팀","hymnRef":""}],"summary":"곡의 핵심 주제 한 줄 요약","relatedBook":"시편","relatedChapter":23,"relatedVerse":1}',
-    ].join('\n');
+    ]
+      .filter(Boolean)
+      .join('\n');
   }
   return [
     '첨부된 오디오는 다른 스마트폰 스피커나 현장에서 재생 중인 기독교 찬양곡(한국 CCM, 워십, 새찬송가, 복음성가) 녹음입니다.',
@@ -793,15 +803,18 @@ function buildAudioPrompt(vocalOnly = false) {
     '1. 노래 목소리에서 들리는 한국어/영어 가사를 단어나 조각이라도 최대한 정확히 받아쓰기(heardLyrics) 하세요.',
     '2. 아직 가사가 나오지 않은 전주/간주라면 isInstrumental을 true로 표시하고, 들리는 악기·분위기를 audioDescription에 짧게 적으세요.',
     '3. 들린 가사나 멜로디로 유력한 기독교 찬양곡을 찾고, 확신이 100%가 아니더라도 가장 비슷한 후보 1~3개를 candidates에 채워 주세요.',
+    hintLine,
     '반드시 아래 JSON 형식만 출력하세요:',
     '{"title":"가장 유력한 곡 제목(전혀 알 수 없을 때만 빈 문자열)","artist":"찬양팀 또는 작곡가","hymnRef":"새찬송가 번호 예: 찬송가 305장 (없으면 빈 문자열)","key":"조성 예: G","bpm":76,"heardLyrics":"실제로 들린 가사 받아쓰기","audioDescription":"들린 소리 설명 예: 여성 보컬과 피아노 반주 / 피아노 전주만 들림","isInstrumental":false,"confidence":"high|medium|low","candidates":[{"title":"후보곡 제목","artist":"찬양팀","hymnRef":""}],"summary":"곡의 핵심 주제 한 줄 요약","relatedBook":"시편","relatedChapter":23,"relatedVerse":1}',
-  ].join('\n');
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 /**
  * Fast, non-hanging Multimodal Praise Song Recognition with automatic Vocal-Isolation Fallback:
- * Stage 1: Converts audio in <0.3s to compact 16kHz RMS-normalized WAV + vocal-isolated WAV.
- * Stage 2: Sends audio to Gemini Flash (strict 18s timeout, maxOutputTokens: 2048).
+ * Stage 1: Reuses prepared 16kHz WAV + vocal-isolated WAV (or decodes in <0.3s).
+ * Stage 2: Sends audio (+ optional On-Device Whisper lyric hint) to Gemini Flash (strict 18s timeout).
  * Stage 2b (Auto Vocal-Isolation Fallback): If Stage 2 couldn't extract title or lyrics,
  *          automatically retries with the 240Hz~3600Hz + noise-gate vocal-extracted WAV!
  * Stage 3: If lyrics were heard and title needs verification, runs fast 9s Google Search Grounding.
@@ -810,15 +823,20 @@ export async function identifyPraiseFromAudioWithGemini({
   apiKey,
   model = 'gemini-3.8-flash',
   audioBlob,
+  preparedAudio = null,
+  onDeviceHint = '',
   forceVocalIsolate = false,
   onProgress,
   signal = null,
 }) {
   const cleanKey = String(apiKey || '').replace(/\s+/g, '');
-  if (!cleanKey || !audioBlob) return null;
+  if (!cleanKey || (!audioBlob && !preparedAudio)) return null;
 
-  onProgress?.('1/2 · 녹음 오디오 변환 및 보이스 추출 필터 준비 중...');
-  const prepared = await prepareGeminiAudioInlineData(audioBlob);
+  let prepared = preparedAudio;
+  if (!prepared) {
+    onProgress?.('1/2 · 녹음 오디오 변환 및 보이스 추출 필터 준비 중...');
+    prepared = await preparePraiseAudioBuffers(audioBlob);
+  }
   const { mimeType, base64, wavBlob, sizeKb, vocalBase64, vocalWavBlob, vocalSizeKb } = prepared;
 
   const runAudioPass = async ({ useVocal, labelPrefix }) => {
@@ -830,7 +848,7 @@ export async function identifyPraiseFromAudioWithGemini({
           role: 'user',
           parts: [
             { inline_data: { mime_type: useVocal && vocalBase64 ? 'audio/wav' : mimeType, data: dataB64 } },
-            { text: buildAudioPrompt(useVocal) },
+            { text: buildAudioPrompt(useVocal, onDeviceHint) },
           ],
         },
       ],

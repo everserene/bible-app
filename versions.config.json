@@ -1,7 +1,13 @@
 {
-  "latestVersion": "v27",
-  "latestSummary": "찬양 오디오 무한로딩 수정(타임아웃·취소·OfflineAudio 제거) + 보이스 추출 노이즈캔슬 필터 자동 재분석",
+  "latestVersion": "v28",
+  "latestSummary": "온디바이스 AI 찬양 가속(WebGPU Whisper + Chrome Gemini Nano 하이브리드 · 기기별 켜기/끄기)",
   "archived": [
+    {
+      "id": "v27",
+      "commit": "e58aff3",
+      "label": "v27",
+      "summary": "찬양 오디오 무한로딩 수정(타임아웃·취소·OfflineAudio 제거) + 보이스 추출 노이즈캔슬 필터 자동 재분석"
+    },
     {
       "id": "v26",
       "commit": "3595b5e",

@@ -3,7 +3,7 @@
    version path, verifies target version availability before navigating, and switches cleanly
    while preserving all shared localStorage & IndexedDB user data across the same origin. */
 
-export const CURRENT_LATEST_VERSION = 'v27';
+export const CURRENT_LATEST_VERSION = 'v28';
 
 export const FALLBACK_VERSIONS = [
   {
@@ -12,8 +12,17 @@ export const FALLBACK_VERSIONS = [
     versionTag: CURRENT_LATEST_VERSION,
     commit: 'HEAD',
     date: '',
-    summary: '찬양 오디오 무한로딩 수정(타임아웃·취소·OfflineAudio 제거) + 보이스 추출 노이즈캔슬 필터 자동 재분석',
+    summary: '온디바이스 AI 찬양 가속(WebGPU Whisper + Chrome Gemini Nano 하이브리드 · 기기별 켜기/끄기)',
     path: './',
+  },
+  {
+    id: 'v27',
+    label: 'v27',
+    versionTag: 'v27',
+    commit: 'e58aff3',
+    date: '',
+    summary: '찬양 오디오 무한로딩 수정(타임아웃·취소·OfflineAudio 제거) + 보이스 추출 노이즈캔슬 필터 자동 재분석',
+    path: './versions/v27/',
   },
   {
     id: 'v26',

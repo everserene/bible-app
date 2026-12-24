@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  Cpu,
   ExternalLink,
   FileImage,
   Loader2,
@@ -24,8 +25,19 @@ import {
   identifyPraiseWithGemini,
   loadAudDToken,
   matchPraiseLocally,
+  preparePraiseAudioBuffers,
   saveAudDToken,
 } from '../utils/hymnRecognizer';
+import {
+  detectOnDeviceAiCapabilities,
+  getOnDeviceWorkerStatus,
+  identifyPraiseWithChromeNano,
+  loadOnDeviceAiEnabled,
+  saveOnDeviceAiEnabled,
+  terminateOnDeviceWhisper,
+  transcribePraiseOnDevice,
+  warmupOnDeviceWhisper,
+} from '../utils/onDevicePraiseAi';
 import SheetMusicSvg from './SheetMusicSvg';
 
 function CustomSheetViewer({ sheet, onDelete, onClose }) {
@@ -161,8 +173,20 @@ export default function PraiseView({
   const [auddToken, setAuddToken] = useState(() => loadAudDToken());
   const [auddDraft, setAuddDraft] = useState(() => loadAudDToken());
   const [auddPanelOpen, setAuddPanelOpen] = useState(false);
+  const [onDeviceEnabled, setOnDeviceEnabled] = useState(() => loadOnDeviceAiEnabled());
+  const [deviceCaps, setDeviceCaps] = useState(null);
+  const [onDeviceState, setOnDeviceState] = useState(() => {
+    const st = getOnDeviceWorkerStatus();
+    return {
+      status: st.ready ? 'ready' : 'idle', // 'idle' | 'loading' | 'ready' | 'error'
+      device: st.device || '',
+      progressPct: st.ready ? 100 : 0,
+      file: '',
+      error: '',
+    };
+  });
   const hasAudDToken = Boolean(auddToken);
-  const hasAnyMusicEngine = hasGeminiKey || hasAudDToken;
+  const hasAnyMusicEngine = hasGeminiKey || hasAudDToken || onDeviceEnabled;
 
   const [listenMode, setListenMode] = useState(() => (hasAnyMusicEngine ? 'music' : 'speech')); // 'music' | 'speech'
   const [listening, setListening] = useState(false);
@@ -217,11 +241,89 @@ export default function PraiseView({
   const lastVocalClipUrlRef = useRef('');
   const lastRawBlobRef = useRef(null);
   const aiAbortRef = useRef(null);
+  const warmupAbortRef = useRef(null);
 
   const SpeechRec =
     typeof window !== 'undefined'
       ? window.SpeechRecognition || window.webkitSpeechRecognition
       : null;
+
+  useEffect(() => {
+    let active = true;
+    detectOnDeviceAiCapabilities()
+      .then((caps) => {
+        if (active) setDeviceCaps(caps);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleToggleOnDeviceAi = useCallback(() => {
+    setOnDeviceEnabled((prev) => {
+      const next = !prev;
+      saveOnDeviceAiEnabled(next);
+      if (!next) {
+        warmupAbortRef.current?.abort();
+        warmupAbortRef.current = null;
+        terminateOnDeviceWhisper();
+        setOnDeviceState({ status: 'idle', device: '', progressPct: 0, file: '', error: '' });
+        onNotify?.('온디바이스 AI 가속을 끄고 기기 메모리를 해제했습니다.');
+      } else {
+        onNotify?.(
+          '온디바이스 AI 가속을 켰습니다. 노래 인식 시 기기 GPU/AI가 보이스 가사를 먼저 추출합니다.'
+        );
+      }
+      return next;
+    });
+  }, [onNotify]);
+
+  const handleWarmupOnDeviceModel = useCallback(async () => {
+    if (onDeviceState.status === 'loading') {
+      warmupAbortRef.current?.abort();
+      warmupAbortRef.current = null;
+      setOnDeviceState({ status: 'idle', device: '', progressPct: 0, file: '', error: '' });
+      return;
+    }
+    const ctrl = new AbortController();
+    warmupAbortRef.current = ctrl;
+    setOnDeviceState({ status: 'loading', device: '', progressPct: 2, file: '모델 초기화 중...', error: '' });
+    try {
+      const info = await warmupOnDeviceWhisper((p) => {
+        if (ctrl.signal.aborted) return;
+        const shortFile = p.file ? p.file.split('/').pop() : '';
+        setOnDeviceState((prev) => ({
+          ...prev,
+          status: 'loading',
+          progressPct: typeof p.progress === 'number' ? p.progress : prev.progressPct,
+          file: shortFile || prev.file,
+        }));
+      }, ctrl.signal);
+      setOnDeviceState({
+        status: 'ready',
+        device: info.device,
+        progressPct: 100,
+        file: '',
+        error: '',
+      });
+      onNotify?.(
+        `온디바이스 보이스 모델 준비 완료 (${info.device === 'webgpu' ? 'WebGPU GPU 가속' : 'WASM'})`
+      );
+    } catch (err) {
+      if (!ctrl.signal.aborted) {
+        setOnDeviceState({
+          status: 'error',
+          device: '',
+          progressPct: 0,
+          file: '',
+          error: err?.message || '모델 다운로드에 실패했습니다.',
+        });
+      }
+    } finally {
+      if (warmupAbortRef.current === ctrl) warmupAbortRef.current = null;
+    }
+  }, [onDeviceState.status, onNotify]);
 
   const replaceLastClipBlob = useCallback((blob) => {
     if (lastClipUrlRef.current) {
@@ -530,11 +632,11 @@ export default function PraiseView({
       onNotify?.('성경 녹음을 먼저 정지한 뒤 찬양 인식을 사용해 주세요.');
       return;
     }
-    if (!geminiConfig?.apiKey && !auddToken) {
+    if (!geminiConfig?.apiKey && !auddToken && !onDeviceEnabled) {
       setStatusMsg(
-        '다른 폰·스피커 노래를 직접 인식하려면 무료 Gemini AI 키(가사 포함 곡) 또는 AudD 토큰(전주 포함)을 연결해 주세요.'
+        '다른 폰·스피커 노래를 직접 인식하려면 아래 "온디바이스 AI 가속"을 켜거나 무료 Gemini AI 키 / AudD 토큰을 연결해 주세요.'
       );
-      onNotify?.('무료 Gemini AI 키 또는 AudD 토큰을 연결해 주세요.');
+      onNotify?.('온디바이스 AI를 켜거나 Gemini AI 키를 연결해 주세요.');
       return;
     }
     if (!navigator?.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
@@ -693,15 +795,20 @@ export default function PraiseView({
       aiAbortRef.current = ctrl;
 
       setAiLoading(true);
-      setStatusMsg('녹음 완료 · 오디오 분석을 시작합니다...');
+      setStatusMsg('녹음 완료 · 오디오 정리 및 보이스 추출 필터 적용 중...');
       try {
+        const prepared = await preparePraiseAudioBuffers(blob);
+        if (ctrl.signal.aborted) return;
+        if (prepared?.wavBlob) replaceLastClipBlob(prepared.wavBlob);
+        if (prepared?.vocalWavBlob) replaceLastVocalClipBlob(prepared.vocalWavBlob);
+
         // Engine 1: AudD acoustic audio fingerprinting (works even on pure 4-second instrumental intros!)
         if (auddToken) {
           setStatusMsg('음원 오디오 지문(전주·반주 파형)으로 곡을 찾는 중...');
           try {
             const auddHit = await identifyPraiseWithAudD({
               apiToken: auddToken,
-              audioBlob: blob,
+              audioBlob: prepared?.wavBlob || blob,
               signal: ctrl.signal,
             });
             if (auddHit && auddHit.title) {
@@ -710,28 +817,166 @@ export default function PraiseView({
             }
           } catch (auddErr) {
             if (ctrl.signal.aborted) return;
-            if (!geminiConfig?.apiKey) {
+            if (!geminiConfig?.apiKey && !onDeviceEnabled) {
               setStatusMsg(auddErr?.message || 'AudD 음원 인식에 실패했습니다.');
               return;
             }
-            // Fall through cleanly to Gemini Audio if AudD errored
           }
         }
 
-        // Engine 2: Fast Gemini Audio + Auto Vocal-Isolation Fallback + Google Search Grounding
+        // Engine 2: On-Device Hybrid AI (WebGPU Whisper on vocal-extracted PCM + Chrome Built-in Gemini Nano)
+        let onDeviceLyrics = '';
+        let onDeviceModelLabel = '';
+        if (onDeviceEnabled) {
+          // 2a. Try Chrome Built-in AI (Gemini Nano audio) directly when available
+          if (deviceCaps?.chromeNanoAudio === 'available') {
+            setStatusMsg('온디바이스 Chrome 내장 AI(Gemini Nano)가 오디오를 듣는 중...');
+            const nanoHit = await identifyPraiseWithChromeNano({
+              audioBlob: prepared?.vocalWavBlob || prepared?.wavBlob || blob,
+            });
+            if (ctrl.signal.aborted) return;
+            if (nanoHit?.title) {
+              applyAiPraiseResult(nanoHit, peakPct);
+              return;
+            }
+            if (nanoHit?.heardLyrics) {
+              onDeviceLyrics = nanoHit.heardLyrics;
+            }
+          }
+
+          // 2b. Run On-Device Whisper (WebGPU GPU / WASM) on vocal-extracted 16kHz PCM
+          const pcmForWhisper = prepared?.vocalPcm || prepared?.monoPcm;
+          if (pcmForWhisper && !onDeviceLyrics) {
+            try {
+              setStatusMsg('온디바이스 AI(WebGPU Whisper)가 보이스 가사를 추출 중...');
+              const res = await transcribePraiseOnDevice({
+                pcm16k: pcmForWhisper,
+                signal: ctrl.signal,
+                onProgress: (p) => {
+                  if (ctrl.signal.aborted) return;
+                  const shortFile = p.file ? p.file.split('/').pop() : '';
+                  const pct = typeof p.progress === 'number' ? p.progress : null;
+                  setOnDeviceState((prev) => ({
+                    ...prev,
+                    status: 'loading',
+                    progressPct: pct ?? prev.progressPct,
+                    file: shortFile || prev.file,
+                  }));
+                  if (pct !== null) {
+                    setStatusMsg(`온디바이스 보이스 모델 다운로드 중... ${pct}% (${shortFile})`);
+                  }
+                },
+                onStage: (msg) => {
+                  if (!ctrl.signal.aborted) setStatusMsg(msg);
+                },
+              });
+              if (ctrl.signal.aborted) return;
+              setOnDeviceState({
+                status: 'ready',
+                device: res.device,
+                progressPct: 100,
+                file: '',
+                error: '',
+              });
+              onDeviceModelLabel =
+                res.device === 'webgpu'
+                  ? `On-Device Whisper WebGPU (${res.elapsedMs}ms)`
+                  : `On-Device Whisper WASM (${res.elapsedMs}ms)`;
+              if (res.text) {
+                onDeviceLyrics = res.text;
+                setTranscript(onDeviceLyrics);
+
+                // Instant offline sheet opening if Whisper lyrics match user's sheets or built-in hymns!
+                const instantHit = matchPraiseLocally(onDeviceLyrics, customSheets);
+                if (instantHit) {
+                  setActiveSelection(instantHit);
+                  setAiIdentified(null);
+                  setAudioDiag({
+                    audioDescription: `온디바이스 보이스 가사 추출: “${onDeviceLyrics}”`,
+                    isInstrumental: false,
+                    vocalFilterUsed: true,
+                    usedModel: onDeviceModelLabel,
+                    finishReason: 'STOP',
+                    peakPct,
+                    candidates: [],
+                    source: 'on-device-whisper',
+                  });
+                  const hitTitle =
+                    instantHit.type === 'custom' ? instantHit.item.title : instantHit.item.titleKo;
+                  setStatusMsg(`온디바이스 AI 즉시 인식: "${hitTitle}" 악보를 열었습니다.`);
+                  return;
+                }
+              }
+            } catch (odErr) {
+              if (ctrl.signal.aborted) return;
+              setOnDeviceState((prev) => ({
+                ...prev,
+                status: 'error',
+                error: odErr?.message || '온디바이스 실행 오류',
+              }));
+              // Seamlessly continue to cloud Gemini if configured
+            }
+          }
+
+          // 2c. If no cloud Gemini API key, finish cleanly with Chrome Nano text or Whisper lyrics
+          if (!geminiConfig?.apiKey) {
+            if (onDeviceLyrics) {
+              const nanoFromText = await identifyPraiseWithChromeNano({ lyrics: onDeviceLyrics });
+              if (ctrl.signal.aborted) return;
+              if (nanoFromText?.title) {
+                applyAiPraiseResult(nanoFromText, peakPct);
+                return;
+              }
+              applyAiPraiseResult(
+                {
+                  title: '',
+                  heardLyrics: onDeviceLyrics,
+                  audioDescription: `온디바이스 보이스 가사 추출 완료 (${onDeviceModelLabel})`,
+                  vocalFilterUsed: true,
+                  usedModel: onDeviceModelLabel,
+                  source: 'on-device-whisper',
+                },
+                peakPct
+              );
+            } else {
+              setAudioDiag({
+                audioDescription: '온디바이스 보이스 추출에서 뚜렷한 가사가 감지되지 않았습니다 (전주이거나 반주가 너무 클 수 있음).',
+                isInstrumental: true,
+                vocalFilterUsed: true,
+                usedModel: onDeviceModelLabel || 'On-Device Whisper',
+                finishReason: '',
+                peakPct,
+                candidates: [],
+                source: 'on-device-whisper',
+              });
+              setStatusMsg(
+                '온디바이스 AI가 가사를 감지하지 못했습니다. 가사가 또렷한 구간을 가까이 들려주시거나 무료 Gemini AI 키를 함께 연결해 보세요.'
+              );
+            }
+            return;
+          }
+        }
+
+        // Engine 3: Cloud Gemini Audio (+ On-Device Whisper lyric hint boost + Auto Vocal Fallback + Search Grounding)
         if (geminiConfig?.apiKey) {
           const info = await identifyPraiseFromAudioWithGemini({
             apiKey: geminiConfig.apiKey,
             model: geminiConfig.model || 'gemini-3.8-flash',
             audioBlob: blob,
+            preparedAudio: prepared,
+            onDeviceHint: onDeviceLyrics,
             onProgress: (msg) => {
               if (!ctrl.signal.aborted) setStatusMsg(msg);
             },
             signal: ctrl.signal,
           });
           if (ctrl.signal.aborted) return;
-          if (info?.wavBlob) replaceLastClipBlob(info.wavBlob);
-          if (info?.vocalWavBlob) replaceLastVocalClipBlob(info.vocalWavBlob);
+          if (info && !info.heardLyrics && onDeviceLyrics) {
+            info.heardLyrics = onDeviceLyrics;
+          }
+          if (info && onDeviceModelLabel) {
+            info.usedModel = `${onDeviceModelLabel} + ${info.usedModel || 'Gemini'}`;
+          }
           applyAiPraiseResult(info, peakPct);
         } else {
           setStatusMsg('음원 지문 DB에서 일치하는 곡을 찾지 못했습니다. 스피커에 가까이 대고 다시 시도해 보세요.');
@@ -754,7 +999,9 @@ export default function PraiseView({
     setStatusMsg(
       auddToken
         ? `전주·노래를 듣고 있습니다 (최대 ${MUSIC_CAPTURE_SECONDS}초 · 음원 지문 인식 활성)`
-        : `노래를 듣고 있습니다 (최대 ${MUSIC_CAPTURE_SECONDS}초 · 가사가 나오는 구간을 가까이 들려주세요)`
+        : onDeviceEnabled
+          ? `노래를 듣고 있습니다 (최대 ${MUSIC_CAPTURE_SECONDS}초 · 온디바이스 AI 가속 활성)`
+          : `노래를 듣고 있습니다 (최대 ${MUSIC_CAPTURE_SECONDS}초 · 가사가 나오는 구간을 가까이 들려주세요)`
     );
 
     const startedAt = Date.now();
@@ -777,6 +1024,9 @@ export default function PraiseView({
     isRecording,
     geminiConfig,
     auddToken,
+    onDeviceEnabled,
+    deviceCaps,
+    customSheets,
     onNotify,
     stopListening,
     stopMusicListening,
@@ -1503,6 +1753,137 @@ export default function PraiseView({
                   <span>말로 제목·가사 찾기</span>
                 </button>
               </div>
+            </div>
+          )}
+
+          {/* Toggleable On-Device AI Acceleration (WebGPU Whisper + Chrome Gemini Nano) */}
+          {listenMode === 'music' && !musicListening && (
+            <div
+              style={{
+                marginTop: 12,
+                padding: '10px 12px',
+                borderRadius: 11,
+                backgroundColor: onDeviceEnabled ? 'var(--accent-soft)' : 'var(--bg-muted)',
+                border: `1px solid ${onDeviceEnabled ? 'var(--accent)' : 'var(--border)'}`,
+                textAlign: 'left',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                  <Cpu
+                    size={15}
+                    style={{
+                      color: onDeviceEnabled ? 'var(--accent)' : 'var(--text-muted)',
+                      flexShrink: 0,
+                    }}
+                  />
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--text-primary)' }}>
+                      온디바이스 AI 찬양 가속
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                      {deviceCaps
+                        ? deviceCaps.hasWebGpu
+                          ? `WebGPU GPU 지원${deviceCaps.hasChromeNano ? ' · Gemini Nano 감지' : ''} (권장 기기)`
+                          : deviceCaps.hasChromeNano
+                            ? 'Chrome 내장 AI (Gemini Nano) 감지'
+                            : 'WASM CPU 모드 (고성능 기기 권장)'
+                        : '기기 AI 성능 확인 중...'}
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  id="praise-ondevice-toggle-btn"
+                  type="button"
+                  role="switch"
+                  aria-checked={onDeviceEnabled}
+                  aria-label="온디바이스 AI 가속 켜기 또는 끄기"
+                  onClick={handleToggleOnDeviceAi}
+                  style={{
+                    flexShrink: 0,
+                    padding: '5px 12px',
+                    borderRadius: 999,
+                    border: '1px solid var(--border-strong)',
+                    cursor: 'pointer',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    backgroundColor: onDeviceEnabled ? 'var(--accent)' : 'var(--bg-surface)',
+                    color: onDeviceEnabled ? '#ffffff' : 'var(--text-secondary)',
+                  }}
+                >
+                  {onDeviceEnabled ? '켜짐 ON' : '꺼짐 OFF'}
+                </button>
+              </div>
+
+              {onDeviceEnabled && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 11.5 }}>
+                  <div style={{ color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                    보이스 추출 오디오에서 기기 GPU(Whisper)가 먼저 가사를 추출해 내 악보·찬송가를 오프라인으로 즉시 열고, 클라우드 AI 정확도도 함께 높여줍니다. (저사양 기기는 꺼두면 용량·메모리를 쓰지 않습니다)
+                  </div>
+
+                  {onDeviceState.status === 'loading' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--accent)', fontWeight: 600 }}>
+                        <span>모델 캐시 중 ({onDeviceState.file || '준비 중'})</span>
+                        <span>{onDeviceState.progressPct}%</span>
+                      </div>
+                      <div
+                        style={{
+                          height: 6,
+                          borderRadius: 999,
+                          backgroundColor: 'var(--border)',
+                          overflow: 'hidden',
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: `${Math.max(4, Math.min(100, onDeviceState.progressPct))}%`,
+                            height: '100%',
+                            backgroundColor: 'var(--accent)',
+                            transition: 'width 150ms ease',
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {onDeviceState.status === 'error' && onDeviceState.error && (
+                    <div style={{ color: 'var(--danger, #dc2626)' }}>
+                      오류: {onDeviceState.error}
+                    </div>
+                  )}
+
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                    <span style={{ color: onDeviceState.status === 'ready' ? 'var(--accent)' : 'var(--text-muted)', fontWeight: 600 }}>
+                      {onDeviceState.status === 'ready'
+                        ? `✓ 준비 완료 (${onDeviceState.device === 'webgpu' ? 'WebGPU GPU' : 'WASM'})`
+                        : '최초 1회 약 95MB 모델 캐시 (이후 오프라인 즉시 실행)'}
+                    </span>
+                    {onDeviceState.status !== 'ready' && (
+                      <button
+                        id="praise-ondevice-warmup-btn"
+                        type="button"
+                        className="btn-secondary"
+                        style={{ padding: '4px 10px', fontSize: 11.5 }}
+                        onClick={handleWarmupOnDeviceModel}
+                      >
+                        {onDeviceState.status === 'loading' ? '다운로드 취소' : '모델 미리 받기'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

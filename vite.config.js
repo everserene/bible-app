@@ -224,4 +224,7 @@ function githubProxyPlugin() {
 export default defineConfig({
   base: './',
   plugins: [react(), githubProxyPlugin()],
+  worker: {
+    format: 'es',
+  },
 });
