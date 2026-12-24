@@ -167,20 +167,50 @@ function drawEraserCursor(ctx, x, y, radius = 20) {
   ctx.restore();
 }
 
-function pointHitsStroke(px, py, stroke, widthPx, radius = 18) {
+function distToSegmentSq(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq <= 0.0001) {
+    const ox = px - x1;
+    const oy = py - y1;
+    return ox * ox + oy * oy;
+  }
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+  const projX = x1 + t * dx;
+  const projY = y1 + t * dy;
+  const ox = px - projX;
+  const oy = py - projY;
+  return ox * ox + oy * oy;
+}
+
+function pointHitsStroke(px, py, stroke, widthPx, radius = 24) {
   const pts = stroke.points || [];
+  if (pts.length === 0) return false;
+  const extraHalfWidth =
+    stroke.tool === 'highlighter' ? ((stroke.width || 3) * 5.2) / 2 : (stroke.width || 2.5) / 2;
+  const hitR = radius + extraHalfWidth;
+  const hitRSq = hitR * hitR;
+
   if (stroke.tool === 'line' && pts.length >= 2) {
     const x1 = pts[0].xr * widthPx;
     const x2 = pts[pts.length - 1].xr * widthPx;
     const y = pts[0].y;
-    const minX = Math.min(x1, x2) - radius;
-    const maxX = Math.max(x1, x2) + radius;
-    return px >= minX && px <= maxX && Math.abs(py - y) <= radius;
+    return distToSegmentSq(px, py, x1, y, x2, y) <= hitRSq;
   }
-  for (let i = 0; i < pts.length; i += 1) {
-    const sx = pts[i].xr * widthPx;
-    const sy = pts[i].y;
-    if (Math.hypot(px - sx, py - sy) <= radius) return true;
+
+  if (pts.length === 1) {
+    const sx = pts[0].xr * widthPx;
+    const sy = pts[0].y;
+    return (px - sx) * (px - sx) + (py - sy) * (py - sy) <= hitRSq;
+  }
+
+  for (let i = 0; i < pts.length - 1; i += 1) {
+    const x1 = pts[i].xr * widthPx;
+    const y1 = pts[i].y;
+    const x2 = pts[i + 1].xr * widthPx;
+    const y2 = pts[i + 1].y;
+    if (distToSegmentSq(px, py, x1, y1, x2, y2) <= hitRSq) return true;
   }
   return false;
 }
@@ -392,6 +422,7 @@ export default function ChapterInkLayer({
   width,
   diagOpen = false,
   onDiagEvent,
+  onToggleEraserByButton,
   onTwoFingerUndo,
   onCommitStrokes,
   onSPenDetected,
@@ -410,6 +441,7 @@ export default function ChapterInkLayer({
     width,
     diagOpen,
     onDiagEvent,
+    onToggleEraserByButton,
     onTwoFingerUndo,
     onCommitStrokes,
     onSPenDetected,
@@ -431,6 +463,7 @@ export default function ChapterInkLayer({
       width,
       diagOpen,
       onDiagEvent,
+      onToggleEraserByButton,
       onTwoFingerUndo,
       onCommitStrokes,
       onSPenDetected,
@@ -445,6 +478,7 @@ export default function ChapterInkLayer({
     width,
     diagOpen,
     onDiagEvent,
+    onToggleEraserByButton,
     onTwoFingerUndo,
     onCommitStrokes,
     onSPenDetected,
@@ -524,6 +558,18 @@ export default function ChapterInkLayer({
     }
   }, [strokes, theme, size, redrawBase]);
 
+  // Hide hover eraser ring immediately if user switches away from eraser tool
+  useEffect(() => {
+    if (tool !== 'eraser' && !activeStrokeRef.current) {
+      const liveCanvas = liveCanvasRef.current;
+      if (liveCanvas && liveCanvas.style.visibility !== 'hidden') {
+        const ctx = liveCanvas.getContext('2d');
+        ctx?.clearRect(0, 0, liveCanvas.width, liveCanvas.height);
+        liveCanvas.style.visibility = 'hidden';
+      }
+    }
+  }, [tool]);
+
   // Attach pointer & touch listeners ONCE per stage mount (never torn down mid-stroke!)
   useEffect(() => {
     const stage = stageRef.current;
@@ -531,9 +577,9 @@ export default function ChapterInkLayer({
 
     let penHovering = false;
     let penDetectedDuringStroke = false;
-    let hoverBarrelUntil = 0;
+    let barrelPressed = false;
     let hoverZeroSince = 0;
-    let contextArmedUntil = 0;
+    let lastBarrelToggleTs = 0;
     let lastDiagTs = 0;
     let twoFingerStartTs = 0;
     let twoFingerMoved = false;
@@ -569,7 +615,7 @@ export default function ChapterInkLayer({
       const liveCtx = syncCanvasDimensions(liveCanvas, w, h);
       if (liveCtx) {
         liveCtx.clearRect(0, 0, w, h);
-        drawEraserCursor(liveCtx, x, y, 20);
+        drawEraserCursor(liveCtx, x, y, 22);
       }
     };
 
@@ -580,6 +626,26 @@ export default function ChapterInkLayer({
         const ctx = liveCanvas.getContext('2d');
         ctx?.clearRect(0, 0, liveCanvas.width, liveCanvas.height);
         liveCanvas.style.visibility = 'hidden';
+      }
+    };
+
+    const triggerEraserToggle = (reason, e, showRingAtPoint = true) => {
+      const now = performance.now();
+      if (now - lastBarrelToggleTs < 380) return;
+      lastBarrelToggleTs = now;
+      const wasEraser = propsRef.current.tool === 'eraser';
+      propsRef.current.onToggleEraserByButton?.();
+      reportDiag(reason, e, wasEraser ? '펜 복귀' : '지우개 선택됨');
+      if (
+        !wasEraser &&
+        showRingAtPoint &&
+        typeof e?.clientX === 'number' &&
+        typeof e?.clientY === 'number'
+      ) {
+        const rect = stage.getBoundingClientRect();
+        showHoverEraserRing(e.clientX - rect.left, e.clientY - rect.top);
+      } else if (wasEraser) {
+        hideHoverEraserRing();
       }
     };
 
@@ -617,7 +683,7 @@ export default function ChapterInkLayer({
 
     // Suppress browser text selection handles and long-press menus in S-Pen / drawing mode.
     // On Galaxy Android Chrome/WebView, pressing the S-Pen side button often fires `contextmenu`,
-    // so we arm the temporary eraser window cleanly without letting hover flicker cancel it!
+    // so toggle the actual Eraser tool immediately!
     const onSelectOrContextGuard = (e) => {
       if (
         propsRef.current.inkModeActive ||
@@ -628,15 +694,9 @@ export default function ChapterInkLayer({
         if (e.cancelable) e.preventDefault();
         clearTextSelection();
         if (e.type === 'contextmenu' && (penHovering || propsRef.current.inkModeActive)) {
-          const until = performance.now() + 2400;
-          hoverBarrelUntil = until;
-          contextArmedUntil = until;
+          barrelPressed = true;
           hoverZeroSince = 0;
-          reportDiag('contextmenu', e, '지우개 대기');
-          if (typeof e.clientX === 'number' && typeof e.clientY === 'number') {
-            const rect = stage.getBoundingClientRect();
-            showHoverEraserRing(e.clientX - rect.left, e.clientY - rect.top);
-          }
+          triggerEraserToggle('contextmenu', e, true);
         }
       }
     };
@@ -650,8 +710,7 @@ export default function ChapterInkLayer({
         }
       } else if (e.pointerType === 'touch' && !propsRef.current.drawMode && !activeStrokeRef.current) {
         penHovering = false;
-        hoverBarrelUntil = 0;
-        contextArmedUntil = 0;
+        barrelPressed = false;
         hoverZeroSince = 0;
         hideHoverEraserRing();
         setPenTouchLock(false);
@@ -661,8 +720,7 @@ export default function ChapterInkLayer({
     const onPointerLeave = (e) => {
       if (e.pointerType === 'pen' && !activeStrokeRef.current) {
         penHovering = false;
-        hoverBarrelUntil = 0;
-        contextArmedUntil = 0;
+        barrelPressed = false;
         hoverZeroSince = 0;
         hideHoverEraserRing();
         setPenTouchLock(false);
@@ -711,8 +769,7 @@ export default function ChapterInkLayer({
       if (!shouldCapturePointer(e)) {
         if (e.pointerType === 'touch' && !propsRef.current.drawMode) {
           penHovering = false;
-          hoverBarrelUntil = 0;
-          contextArmedUntil = 0;
+          barrelPressed = false;
           hoverZeroSince = 0;
           hideHoverEraserRing();
           setPenTouchLock(false);
@@ -738,20 +795,22 @@ export default function ChapterInkLayer({
       const pt = getCoordsFromEvent(e, rect, w);
 
       const liveCanvas = liveCanvasRef.current;
-      const now = performance.now();
-      const barrelEraser =
-        isSPenBarrelButton(e) ||
-        (e.pointerType === 'pen' && (now <= hoverBarrelUntil || now <= contextArmedUntil));
+      const barrelEraser = isSPenBarrelButton(e);
+      if (barrelEraser && curTool !== 'eraser') {
+        barrelPressed = true;
+        triggerEraserToggle('down-btn', e, false);
+      }
 
       if (e.pointerType === 'pen') {
-        reportDiag('down', e, barrelEraser ? '지우개' : curTool);
+        reportDiag('down', e, curTool === 'eraser' || barrelEraser ? '지우개 동작' : curTool);
       }
 
       if (curTool === 'eraser' || barrelEraser) {
-        const remaining = (strokesRef.current || []).filter(
-          (st) => !pointHitsStroke(pt.x, pt.y, st, w, 24)
-        );
-        if (remaining.length !== (strokesRef.current || []).length) {
+        const currentList = strokesRef.current || [];
+        const remaining = currentList.filter((st) => !pointHitsStroke(pt.x, pt.y, st, w, 26));
+        if (remaining.length !== currentList.length) {
+          strokesRef.current = remaining;
+          redrawBase();
           commit(remaining);
         }
         let liveCtx = null;
@@ -760,7 +819,7 @@ export default function ChapterInkLayer({
           liveCtx = syncCanvasDimensions(liveCanvas, w, h);
           if (liveCtx) {
             liveCtx.clearRect(0, 0, w, h);
-            drawEraserCursor(liveCtx, pt.x, pt.y, 20);
+            drawEraserCursor(liveCtx, pt.x, pt.y, 22);
           }
         }
         activeStrokeRef.current = {
@@ -837,19 +896,29 @@ export default function ChapterInkLayer({
             setPenTouchLock(true);
           }
           const now = performance.now();
+          const rect = stage.getBoundingClientRect();
+          const hx = e.clientX - rect.left;
+          const hy = e.clientY - rect.top;
+
           // Android Chrome maps S-Pen side button during hover to `pressure === 0 && buttons > 0`!
+          // Pressing the button toggles the real Eraser tool (edge-triggered so holding never flickers).
           if (e.pressure === 0 && (e.buttons > 0 || isSPenBarrelButton(e))) {
-            hoverBarrelUntil = now + 1100;
             hoverZeroSince = 0;
-            reportDiag('hover', e, '버튼감지→지우개');
-            const rect = stage.getBoundingClientRect();
-            showHoverEraserRing(e.clientX - rect.left, e.clientY - rect.top);
+            if (!barrelPressed) {
+              barrelPressed = true;
+              triggerEraserToggle('hover-btn', e, true);
+            } else if (propsRef.current.tool === 'eraser') {
+              showHoverEraserRing(hx, hy);
+            }
           } else if (e.pressure === 0 && e.buttons === 0) {
             reportDiag('hover', e);
-            // Debounce 450ms so 1-frame hardware flicker right before contact NEVER cancels eraser!
             if (!hoverZeroSince) hoverZeroSince = now;
-            if (now - hoverZeroSince >= 450 && now > contextArmedUntil) {
-              hoverBarrelUntil = 0;
+            if (now - hoverZeroSince >= 180) {
+              barrelPressed = false;
+            }
+            if (propsRef.current.tool === 'eraser') {
+              showHoverEraserRing(hx, hy);
+            } else {
               hideHoverEraserRing();
             }
           }
@@ -882,7 +951,7 @@ export default function ChapterInkLayer({
         for (let i = 0; i < samples.length; i += 1) {
           const pt = getCoordsFromEvent(samples[i], rect, w);
           lastPt = pt;
-          const next = list.filter((st) => !pointHitsStroke(pt.x, pt.y, st, w, 24));
+          const next = list.filter((st) => !pointHitsStroke(pt.x, pt.y, st, w, 26));
           if (next.length !== list.length) {
             list = next;
             changed = true;
@@ -890,9 +959,12 @@ export default function ChapterInkLayer({
         }
         if (cur.liveCtx && lastPt) {
           cur.liveCtx.clearRect(0, 0, cur.stageW, cur.stageH);
-          drawEraserCursor(cur.liveCtx, lastPt.x, lastPt.y, 20);
+          drawEraserCursor(cur.liveCtx, lastPt.x, lastPt.y, 22);
         }
         if (changed) {
+          // Update ref & redraw base canvas synchronously so fast drags never resurrect erased strokes!
+          strokesRef.current = list;
+          redrawBase();
           propsRef.current.onCommitStrokes(list);
         }
         return;
@@ -953,8 +1025,7 @@ export default function ChapterInkLayer({
       const cur = activeStrokeRef.current;
       if (!cur || cur.pointerId !== e.pointerId) return;
       activeStrokeRef.current = null;
-      hoverBarrelUntil = 0;
-      contextArmedUntil = 0;
+      barrelPressed = false;
       hoverZeroSince = 0;
       try {
         stage.releasePointerCapture?.(e.pointerId);
@@ -1040,7 +1111,7 @@ export default function ChapterInkLayer({
       stage.removeEventListener('contextmenu', onSelectOrContextGuard, true);
       stage.removeEventListener('auxclick', onSelectOrContextGuard, true);
     };
-  }, [stageRef, syncCanvasDimensions]);
+  }, [stageRef, syncCanvasDimensions, redrawBase]);
 
   const canvasStyle = {
     width: size.w ? `${size.w}px` : '100%',

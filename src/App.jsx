@@ -144,7 +144,7 @@ export default function App() {
   const audioCtxRef = useRef(null);
   const meterRafRef = useRef(null);
   const recLevelRef = useRef(0);
-  const trackedVerseRef = useRef(1);
+  const trackedVerseRef = useRef(0);
   const currentVersesRef = useRef([]);
   const userTouchingScrollRef = useRef(false);
 
@@ -243,7 +243,7 @@ export default function App() {
     }
     mediaRecorderRef.current = null;
     recLevelRef.current = 0;
-    trackedVerseRef.current = 1;
+    trackedVerseRef.current = 0;
     setRecLevel(0);
     setTrackedVerse(0);
     setTrackerStatus('idle');
@@ -424,7 +424,7 @@ export default function App() {
   // - In '일정 속도' mode: scrolls continuously regardless of silence.
   // - Continuously bolds the verse currently at the ~28% reading line (and updates on manual scroll too).
   useEffect(() => {
-    if (recState !== 'recording' || activeTab !== 'read') {
+    if (recState === 'idle' || activeTab !== 'read') {
       return undefined;
     }
 
@@ -436,6 +436,9 @@ export default function App() {
     let userPauseUntil = 0;
     let voiceFlag = false;
     let lastVerseScanTs = 0;
+
+    // Reset ref so verse 1 always triggers setTrackedVerse(1) immediately on recording start or chapter change
+    trackedVerseRef.current = 0;
 
     const isControlTouch = (ev) => Boolean(ev?.target?.closest?.('.recording-sticky-bar'));
 
@@ -497,7 +500,7 @@ export default function App() {
         updateActiveReadingVerse();
       }
 
-      if (settings.recordAutoScroll) {
+      if (recState === 'recording' && settings.recordAutoScroll) {
         const cfg = autoScrollCfgRef.current;
         const fontScale = cfg.fontSize / 18;
         const lineScale = cfg.lineHeight / 1.9;

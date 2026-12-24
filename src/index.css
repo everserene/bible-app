@@ -1613,14 +1613,15 @@ select:focus-visible {
 }
 
 .verse-row.reading-live-verse {
-  box-shadow: inset 3.5px 0 0 var(--accent);
+  box-shadow: inset 4px 0 0 var(--accent);
   background-color: var(--accent-soft);
-  transition: background-color 0.22s ease, box-shadow 0.22s ease;
+  transition: background-color 0.2s ease, box-shadow 0.2s ease;
 }
 
 .verse-row.reading-live-verse .verse-text-main {
   font-weight: 700;
   color: var(--text-primary);
+  text-shadow: 0 0 0.4px currentColor;
 }
 
 .verse-row.reading-live-verse .verse-num {

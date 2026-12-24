@@ -97,12 +97,36 @@ export default function ReaderView({
   const [sPenDiagOpen, setSPenDiagOpen] = useState(false);
   const [sPenDiagText, setSPenDiagText] = useState('');
 
+  const prevInkToolRef = useRef('pen');
   const stageRef = useRef(null);
   const verseRefs = useRef({});
   const scrollTimerRef = useRef(null);
   const longPressTimerRef = useRef(null);
   const pointerStartRef = useRef(null);
   const longPressTriggeredRef = useRef(false);
+
+  const handleSelectInkTool = (nextTool) => {
+    if (nextTool !== 'eraser') {
+      prevInkToolRef.current = nextTool;
+    }
+    setInkTool(nextTool);
+  };
+
+  const handleToggleEraserByButton = () => {
+    setInkToolbarOpen(true);
+    setInkTool((prev) => {
+      if (prev === 'eraser') {
+        const restore = prevInkToolRef.current || 'pen';
+        const label =
+          restore === 'line' ? '밑줄' : restore === 'highlighter' ? '형광펜' : '펜';
+        onCopySuccess(`S펜 버튼: ${label} 모드로 전환했습니다.`);
+        return restore;
+      }
+      prevInkToolRef.current = prev;
+      onCopySuccess('S펜 버튼: 지우개가 선택되었습니다. (다시 누르면 펜으로 복귀)');
+      return 'eraser';
+    });
+  };
 
   const bookMeta = BOOKS_META[bookId];
   const chapterKey = makeChapterKey(bookId, chapter);
@@ -394,7 +418,7 @@ export default function ReaderView({
           onToggleDiag={() => setSPenDiagOpen((o) => !o)}
           onToggleDrawMode={() => setFingerDrawMode((m) => !m)}
           onToggleSPenAuto={setSPenAuto}
-          onChangeTool={setInkTool}
+          onChangeTool={handleSelectInkTool}
           onChangeColor={setInkColor}
           onChangeWidth={setInkWidth}
           onUndo={() => onCommitChapterStrokes(chapterStrokes.slice(0, -1))}
@@ -693,6 +717,7 @@ export default function ReaderView({
             width={inkWidth}
             diagOpen={sPenDiagOpen}
             onDiagEvent={setSPenDiagText}
+            onToggleEraserByButton={handleToggleEraserByButton}
             onTwoFingerUndo={() => {
               onCommitChapterStrokes(chapterStrokes.slice(0, -1));
               onCopySuccess('두 손가락 탭: 마지막 필기를 취소했습니다.');
