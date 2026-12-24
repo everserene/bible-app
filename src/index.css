@@ -1964,13 +1964,92 @@ select:focus-visible {
   text-overflow: ellipsis;
 }
 
+.profile-form-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.profile-form-grid-goal {
+  display: grid;
+  grid-template-columns: 1fr 124px;
+  gap: 10px;
+}
+
+.app-shell,
+.main-area {
+  max-width: 100%;
+  overflow-x: clip;
+}
+
+@media (max-width: 768px) {
+  .top-bar {
+    padding: 0 10px;
+    gap: 6px;
+    height: 56px;
+  }
+
+  .top-bar-left {
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: 5px;
+    overflow: hidden;
+  }
+
+  .top-bar-right {
+    flex: 0 0 auto;
+    gap: 3px;
+  }
+
+  .chapter-selector-btn {
+    padding: 0 9px;
+    font-size: 13.5px;
+    height: 34px;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+  }
+
+  .chapter-selector-btn span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .translation-pill {
+    max-width: 84px;
+    overflow: hidden;
+  }
+
+  .translation-pill span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .top-bar-right .icon-btn {
+    width: 32px;
+    height: 32px;
+  }
+}
+
 @media (max-width: 640px) {
   .topbar-profile-btn {
-    padding: 3px;
+    padding: 2px;
   }
 
   .topbar-profile-label {
     display: none;
   }
 }
+
+@media (max-width: 520px) {
+  .translation-pill {
+    display: none;
+  }
+
+  .profile-form-grid-2,
+  .profile-form-grid-goal {
+    grid-template-columns: 1fr;
+  }
+}
+
 

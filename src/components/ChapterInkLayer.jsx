@@ -384,7 +384,7 @@ export default function ChapterInkLayer({
       canvas.width = pw;
       canvas.height = ph;
     }
-    const ctx = canvas.getContext('2d', { desynchronized: true }) || canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { alpha: true });
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     return ctx;
   }, []);
@@ -393,15 +393,25 @@ export default function ChapterInkLayer({
     const stage = stageRef.current;
     const baseCanvas = baseCanvasRef.current;
     if (!stage || !baseCanvas) return;
+    const list = strokesRef.current || [];
+    if (list.length === 0) {
+      baseCanvas.style.visibility = 'hidden';
+      if (baseCanvas.width !== 0 || baseCanvas.height !== 0) {
+        baseCanvas.width = 0;
+        baseCanvas.height = 0;
+      }
+      return;
+    }
     const w = stage.clientWidth;
     const h = stage.scrollHeight;
     if (w <= 0 || h <= 0) return;
 
+    baseCanvas.style.visibility = 'visible';
     const ctx = syncCanvasDimensions(baseCanvas, w, h);
     if (!ctx) return;
     ctx.clearRect(0, 0, w, h);
     const currentTheme = propsRef.current.theme;
-    (strokesRef.current || []).forEach((st) => drawStrokeOnCtx(ctx, st, w, currentTheme));
+    list.forEach((st) => drawStrokeOnCtx(ctx, st, w, currentTheme));
   }, [stageRef, syncCanvasDimensions]);
 
   // Keep canvas sizes matched to chapter content without interrupting an active stroke
@@ -429,12 +439,15 @@ export default function ChapterInkLayer({
   // Redraw committed base canvas ONLY when strokes, theme, or chapter dimensions change
   useEffect(() => {
     redrawBase();
-    const stage = stageRef.current;
-    if (stage && liveCanvasRef.current && !activeStrokeRef.current) {
-      const ctx = syncCanvasDimensions(liveCanvasRef.current, stage.clientWidth, stage.scrollHeight);
-      ctx?.clearRect(0, 0, stage.clientWidth, stage.scrollHeight);
+    const liveCanvas = liveCanvasRef.current;
+    if (liveCanvas && !activeStrokeRef.current) {
+      liveCanvas.style.visibility = 'hidden';
+      if (liveCanvas.width !== 0 || liveCanvas.height !== 0) {
+        liveCanvas.width = 0;
+        liveCanvas.height = 0;
+      }
     }
-  }, [strokes, theme, size, redrawBase, stageRef, syncCanvasDimensions]);
+  }, [strokes, theme, size, redrawBase]);
 
   // Attach pointer & touch listeners ONCE per stage mount (never torn down mid-stroke!)
   useEffect(() => {
@@ -570,6 +583,8 @@ export default function ChapterInkLayer({
       }
 
       const liveCanvas = liveCanvasRef.current;
+      if (!liveCanvas) return;
+      liveCanvas.style.visibility = 'visible';
       const liveCtx = syncCanvasDimensions(liveCanvas, w, h);
       if (!liveCtx) return;
       liveCtx.clearRect(0, 0, w, h);
@@ -730,21 +745,26 @@ export default function ChapterInkLayer({
         // Paint finished stroke immediately onto baseCanvas so there is zero flash before React commits
         const baseCanvas = baseCanvasRef.current;
         if (baseCanvas) {
+          baseCanvas.style.visibility = 'visible';
           const baseCtx = syncCanvasDimensions(baseCanvas, cur.stageW, cur.stageH);
           if (baseCtx) {
             drawStrokeOnCtx(baseCtx, cur.stroke, cur.stageW, propsRef.current.theme);
           }
         }
 
-        // Clear only the stroke's bounding box on liveCanvas
-        const pad = (cur.stroke.width || 3) * 6 + 20;
-        const cx = Math.max(0, Math.floor(cur.bbox.minX - pad));
-        const cy = Math.max(0, Math.floor(cur.bbox.minY - pad));
-        const cw = Math.min(cur.stageW - cx, Math.ceil(cur.bbox.maxX - cur.bbox.minX + pad * 2));
-        const ch = Math.min(cur.stageH - cy, Math.ceil(cur.bbox.maxY - cur.bbox.minY + pad * 2));
-        cur.liveCtx.clearRect(cx, cy, Math.max(1, cw), Math.max(1, ch));
+        // Clear and hide liveCanvas immediately after stroke finishes
+        const liveCanvas = liveCanvasRef.current;
+        if (liveCanvas) {
+          cur.liveCtx.clearRect(0, 0, cur.stageW, cur.stageH);
+          liveCanvas.style.visibility = 'hidden';
+        }
 
         propsRef.current.onCommitStrokes([...(strokesRef.current || []), cur.stroke]);
+      } else {
+        const liveCanvas = liveCanvasRef.current;
+        if (liveCanvas) {
+          liveCanvas.style.visibility = 'hidden';
+        }
       }
 
       // Open InkToolbar AFTER the stroke finishes so layout never shifts mid-stroke!
@@ -785,6 +805,7 @@ export default function ChapterInkLayer({
     width: size.w ? `${size.w}px` : '100%',
     height: size.h ? `${size.h}px` : '100%',
     pointerEvents: 'none',
+    visibility: 'hidden',
   };
 
   return (

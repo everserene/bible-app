@@ -44,7 +44,7 @@ export default function HandwritingPad({ initialDataUrl = '', onChangeDataUrl })
       initializedRef.current = true;
     }
 
-    const ctx = canvas.getContext('2d', { desynchronized: true }) || canvas.getContext('2d');
+    const ctx = canvas.getContext('2d');
     ctx.clearRect(0, 0, PAD_WIDTH, PAD_HEIGHT);
 
     if (initialDataUrl) {
@@ -111,7 +111,7 @@ export default function HandwritingPad({ initialDataUrl = '', onChangeDataUrl })
     smoothPRef.current = pt.p;
 
     // Immediate dot on tap/pen-down so punctuation & short strokes never vanish
-    const ctx = canvas.getContext('2d', { desynchronized: true }) || canvas.getContext('2d');
+    const ctx = canvas.getContext('2d');
     ctx.save();
     if (isEraser) {
       ctx.globalCompositeOperation = 'destination-out';
@@ -132,7 +132,7 @@ export default function HandwritingPad({ initialDataUrl = '', onChangeDataUrl })
 
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d', { desynchronized: true }) || canvas.getContext('2d');
+    const ctx = canvas.getContext('2d');
     const rect = canvas.getBoundingClientRect();
 
     const nativeEv = e.nativeEvent || e;
@@ -188,7 +188,7 @@ export default function HandwritingPad({ initialDataUrl = '', onChangeDataUrl })
       }
       // Draw final smooth tail to last pointer coordinate
       if (lastPtRef.current && lastMidRef.current) {
-        const ctx = canvas.getContext('2d', { desynchronized: true }) || canvas.getContext('2d');
+        const ctx = canvas.getContext('2d');
         ctx.save();
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
@@ -213,7 +213,7 @@ export default function HandwritingPad({ initialDataUrl = '', onChangeDataUrl })
   const handleClear = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d', { desynchronized: true }) || canvas.getContext('2d');
+    const ctx = canvas.getContext('2d');
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     lastEmittedUrlRef.current = '';
     onChangeDataUrl('');

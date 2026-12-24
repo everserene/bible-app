@@ -354,7 +354,7 @@ export default function ProfileModal({
           )}
 
           {/* Profile Form Fields */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          <div className="profile-form-grid-2">
             <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
               <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-secondary)' }}>
                 이름 / 닉네임
@@ -386,7 +386,7 @@ export default function ProfileModal({
             </label>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 124px', gap: 10 }}>
+          <div className="profile-form-grid-goal">
             <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
               <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-secondary)' }}>
                 애송 성구
