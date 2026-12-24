@@ -62,6 +62,7 @@ import {
 import { fetchChapterFromApi } from './utils/bibleApi';
 import { fetchEnglishChapterMap } from './utils/studyApi';
 import { pickSupportedAudioMime } from './utils/audioRecording';
+import { matchSpokenVersePosition } from './utils/readingTracker';
 import ReaderView from './components/ReaderView';
 import BookPickerModal from './components/BookPickerModal';
 import SettingsPopover from './components/SettingsPopover';
@@ -74,7 +75,11 @@ import ImportModal from './components/ImportModal';
 import VerseStudyModal from './components/VerseStudyModal';
 import VoiceJumpModal from './components/VoiceJumpModal';
 import ProfileModal, { ProfileAvatar } from './components/ProfileModal';
-import { ActiveRecordingBar, SaveRecordingModal } from './components/RecordingBarAndModal';
+import {
+  ActiveRecordingBar,
+  FollowReadingBar,
+  SaveRecordingModal,
+} from './components/RecordingBarAndModal';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('read'); // 'read' | 'search' | 'praise' | 'library' | 'plan' | 'today'
@@ -124,15 +129,20 @@ export default function App() {
   // Optional inline English overlay map (WEB / KJV)
   const [englishOverlayData, setEnglishOverlayData] = useState({ key: '', map: null });
 
-  // Bible Reading Voice Recorder state
+  // Bible Reading Voice Recorder + Live Follow-Reading state
   const [recState, setRecState] = useState('idle'); // 'idle' | 'recording' | 'paused'
   const [recChapterInfo, setRecChapterInfo] = useState({ bookId: 0, chapter: 1 });
   const [recElapsedSec, setRecElapsedSec] = useState(0);
   const [recLevel, setRecLevel] = useState(0);
   const [trackedVerse, setTrackedVerse] = useState(0);
-  const [trackerStatus, setTrackerStatus] = useState('idle'); // 'idle' | 'tracking' | 'fallback'
+  const [trackedCharIdx, setTrackedCharIdx] = useState(0);
+  const [trackerStatus, setTrackerStatus] = useState('idle'); // 'idle' | 'speaking'
   const [recordingDraft, setRecordingDraft] = useState(null);
   const [preferredDirHandle, setPreferredDirHandle] = useState(null);
+
+  // Real-time Korean Speech-to-Text Follow-Reading mode (runs when NOT recording -> zero Android mic conflict!)
+  const [followReading, setFollowReading] = useState(false);
+  const [followHeardText, setFollowHeardText] = useState('');
 
   const mediaRecorderRef = useRef(null);
   const mediaStreamRef = useRef(null);
@@ -145,8 +155,13 @@ export default function App() {
   const meterRafRef = useRef(null);
   const recLevelRef = useRef(0);
   const trackedVerseRef = useRef(0);
+  const recCursorRef = useRef({ verse: 1, charFloat: 0, pauseRemainSec: 0 });
   const currentVersesRef = useRef([]);
   const userTouchingScrollRef = useRef(false);
+  const followRecRef = useRef(null);
+  const followActiveRef = useRef(false);
+  const followRestartTimerRef = useRef(null);
+  const followFinalBufRef = useRef('');
 
   // Resume active profile's last reading position on startup
   const initialSavedPos = useMemo(() => loadLastPosition(activeProfileId), [activeProfileId]);
@@ -244,12 +259,217 @@ export default function App() {
     mediaRecorderRef.current = null;
     recLevelRef.current = 0;
     trackedVerseRef.current = 0;
+    recCursorRef.current = { verse: 1, charFloat: 0, pauseRemainSec: 0 };
     setRecLevel(0);
     setTrackedVerse(0);
+    setTrackedCharIdx(0);
     setTrackerStatus('idle');
   }, []);
 
-  useEffect(() => () => cleanupRecordingHardware(), [cleanupRecordingHardware]);
+  const stopFollowReading = useCallback(() => {
+    followActiveRef.current = false;
+    if (followRestartTimerRef.current) {
+      clearTimeout(followRestartTimerRef.current);
+      followRestartTimerRef.current = null;
+    }
+    if (followRecRef.current) {
+      try {
+        followRecRef.current.onend = null;
+        followRecRef.current.onerror = null;
+        followRecRef.current.onresult = null;
+        followRecRef.current.stop();
+      } catch {
+        // Ignore stop errors
+      }
+      followRecRef.current = null;
+    }
+    followFinalBufRef.current = '';
+    setFollowReading(false);
+    setFollowHeardText('');
+    if (recState === 'idle') {
+      trackedVerseRef.current = 0;
+      setTrackedVerse(0);
+      setTrackedCharIdx(0);
+    }
+  }, [recState]);
+
+  useEffect(
+    () => () => {
+      cleanupRecordingHardware();
+      if (followRestartTimerRef.current) clearTimeout(followRestartTimerRef.current);
+      if (followRecRef.current) {
+        try {
+          followRecRef.current.onend = null;
+          followRecRef.current.stop();
+        } catch {
+          // Ignore
+        }
+      }
+    },
+    [cleanupRecordingHardware]
+  );
+
+  // Stop Follow-Reading when leaving the Read tab
+  useEffect(() => {
+    if (activeTab !== 'read' && followActiveRef.current) {
+      stopFollowReading();
+    }
+  }, [activeTab, stopFollowReading]);
+
+  // Reset follow-reading cursor cleanly when switching chapters
+  useEffect(() => {
+    if (followActiveRef.current) {
+      followFinalBufRef.current = '';
+      trackedVerseRef.current = 1;
+      setTrackedVerse(1);
+      setTrackedCharIdx(0);
+      setFollowHeardText('');
+    }
+  }, [bookId, chapter]);
+
+  const smoothScrollVerseIntoSweetSpot = useCallback((verseNum, charProgress = 0, behavior = 'smooth') => {
+    const el = document.getElementById(`verse-${verseNum}`);
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const desiredTop = Math.max(155, Math.round(window.innerHeight * 0.34));
+    const intraOffset = Math.max(0, Math.min(1, charProgress)) * Math.max(0, rect.height - 52);
+    const targetY = Math.max(0, Math.round(window.scrollY + rect.top + intraOffset - desiredTop));
+    if (Math.abs(targetY - window.scrollY) > 22) {
+      window.scrollTo({ top: targetY, behavior });
+    }
+  }, []);
+
+  const handleToggleFollowReading = useCallback(() => {
+    if (followActiveRef.current) {
+      stopFollowReading();
+      showToast('실시간 따라읽기를 종료했습니다.');
+      return;
+    }
+    if (recState !== 'idle') {
+      showToast('녹음 중에는 상단 녹음 바에서 음성 연동 추적이 동작합니다. (절을 탭해 위치 맞춤 가능)');
+      return;
+    }
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      showToast('현재 브라우저에서는 실시간 음성 단어 인식을 지원하지 않습니다.');
+      return;
+    }
+
+    // Start from the first verse currently visible on screen
+    const versesList = currentVersesRef.current || [];
+    let startV = 1;
+    for (let v = 1; v <= versesList.length; v += 1) {
+      const el = document.getElementById(`verse-${v}`);
+      if (el && el.getBoundingClientRect().bottom > 130) {
+        startV = v;
+        break;
+      }
+    }
+
+    followActiveRef.current = true;
+    followFinalBufRef.current = '';
+    trackedVerseRef.current = startV;
+    setTrackedVerse(startV);
+    setTrackedCharIdx(0);
+    setFollowReading(true);
+    setFollowHeardText('');
+
+    function launchFollowSession() {
+      if (!followActiveRef.current) return;
+      try {
+        const rec = new SpeechRec();
+        rec.lang = 'ko-KR';
+        rec.continuous = true;
+        rec.interimResults = true;
+        rec.maxAlternatives = 1;
+
+        rec.onresult = (ev) => {
+          if (!followActiveRef.current) return;
+          let interim = '';
+          let addedFinal = '';
+          for (let i = ev.resultIndex; i < ev.results.length; i += 1) {
+            const txt = ev.results[i]?.[0]?.transcript || '';
+            if (ev.results[i].isFinal) {
+              addedFinal += ` ${txt}`;
+            } else {
+              interim += ` ${txt}`;
+            }
+          }
+          if (addedFinal.trim()) {
+            followFinalBufRef.current = `${followFinalBufRef.current} ${addedFinal}`
+              .trim()
+              .slice(-90);
+          }
+          const combined = `${followFinalBufRef.current} ${interim}`.trim();
+          if (!combined) return;
+
+          setFollowHeardText(combined.slice(-30));
+          const hit = matchSpokenVersePosition(
+            combined,
+            currentVersesRef.current || [],
+            trackedVerseRef.current || 1
+          );
+          if (hit) {
+            const verseChanged = hit.verse !== trackedVerseRef.current;
+            trackedVerseRef.current = hit.verse;
+            setTrackedVerse(hit.verse);
+            setTrackedCharIdx(hit.charEnd);
+            if (!userTouchingScrollRef.current && (verseChanged || hit.progressInVerse > 0.45)) {
+              smoothScrollVerseIntoSweetSpot(hit.verse, hit.progressInVerse, 'smooth');
+            }
+          }
+        };
+
+        rec.onerror = (ev) => {
+          if (!followActiveRef.current) return;
+          if (ev?.error === 'not-allowed' || ev?.error === 'service-not-allowed') {
+            stopFollowReading();
+            showToast('마이크 권한이 거부되어 따라읽기를 시작할 수 없습니다.');
+          }
+        };
+
+        rec.onend = () => {
+          if (!followActiveRef.current) return;
+          if (followRestartTimerRef.current) clearTimeout(followRestartTimerRef.current);
+          followRestartTimerRef.current = setTimeout(() => {
+            if (followActiveRef.current) launchFollowSession();
+          }, 180);
+        };
+
+        followRecRef.current = rec;
+        rec.start();
+      } catch {
+        if (followActiveRef.current) {
+          followRestartTimerRef.current = setTimeout(() => {
+            if (followActiveRef.current) launchFollowSession();
+          }, 350);
+        }
+      }
+    }
+
+    launchFollowSession();
+    showToast('실시간 따라읽기 시작! 소리 내어 읽으면 해당 단어가 바로 굵게 따라갑니다.');
+  }, [recState, stopFollowReading, smoothScrollVerseIntoSweetSpot, showToast]);
+
+  // 1-tap instant reading cursor sync while recording or follow-reading
+  const handleSelectReadingVerse = useCallback(
+    (vNum) => {
+      if (!vNum) return;
+      recCursorRef.current = {
+        chapterKey: `${bookId}:${chapter}`,
+        verse: vNum,
+        charFloat: 0,
+        pauseRemainSec: 0,
+      };
+      trackedVerseRef.current = vNum;
+      setTrackedVerse(vNum);
+      setTrackedCharIdx(0);
+      followFinalBufRef.current = '';
+      smoothScrollVerseIntoSweetSpot(vNum, 0, 'smooth');
+      showToast(`${vNum}절부터 이어서 추적합니다.`);
+    },
+    [bookId, chapter, smoothScrollVerseIntoSweetSpot, showToast]
+  );
 
   const handleStartRecording = useCallback(async () => {
     if (recState !== 'idle') {
@@ -259,6 +479,11 @@ export default function App() {
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       showToast('현재 브라우저에서는 오디오 녹음(MediaRecorder)을 지원하지 않습니다.');
       return;
+    }
+
+    // Ensure Follow-Reading STT releases the microphone cleanly before MediaRecorder starts
+    if (followActiveRef.current) {
+      stopFollowReading();
     }
 
     try {
@@ -320,7 +545,7 @@ export default function App() {
         }
       }, 1000);
 
-      // Live volume meter via Web Audio API
+      // Live 300Hz~3400Hz human speech-band meter via Web Audio FFT (ignores AC hum & paper rustle!)
       try {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
         if (AudioCtx) {
@@ -331,18 +556,27 @@ export default function App() {
           audioCtxRef.current = ctx;
           const src = ctx.createMediaStreamSource(stream);
           const analyser = ctx.createAnalyser();
-          analyser.fftSize = 256;
+          analyser.fftSize = 512;
+          analyser.smoothingTimeConstant = 0.35;
           src.connect(analyser);
-          const dataArr = new Uint8Array(analyser.frequencyBinCount);
+          const freqArr = new Uint8Array(analyser.frequencyBinCount);
+          const binHz = (ctx.sampleRate || 48000) / analyser.fftSize;
+          const lowBin = Math.max(1, Math.floor(280 / binHz));
+          const highBin = Math.min(freqArr.length - 1, Math.ceil(3400 / binHz));
           const tick = () => {
             if (!audioCtxRef.current) return;
-            analyser.getByteTimeDomainData(dataArr);
-            let peak = 0;
-            for (let i = 0; i < dataArr.length; i += 1) {
-              const v = Math.abs(dataArr[i] - 128) / 128;
-              if (v > peak) peak = v;
+            analyser.getByteFrequencyData(freqArr);
+            let sum = 0;
+            let count = 0;
+            for (let i = lowBin; i <= highBin; i += 1) {
+              sum += freqArr[i] / 255;
+              count += 1;
             }
-            const lv = mediaRecorderRef.current?.state === 'recording' ? Math.min(1, peak * 3.2) : 0;
+            const voiceEnergy = count > 0 ? sum / count : 0;
+            const lv =
+              mediaRecorderRef.current?.state === 'recording'
+                ? Math.min(1, voiceEnergy * 2.5)
+                : 0;
             recLevelRef.current = lv;
             setRecLevel(lv);
             meterRafRef.current = requestAnimationFrame(tick);
@@ -354,7 +588,7 @@ export default function App() {
       }
 
       recorder.start(500);
-      showToast(`${formatChapterLabel(bookId, chapter)} 낭독 녹음을 시작했습니다.`);
+      showToast(`${formatChapterLabel(bookId, chapter)} 녹음 시작! 절을 탭하면 읽는 위치를 즉시 맞출 수 있습니다.`);
     } catch (err) {
       cleanupRecordingHardware();
       setRecState('idle');
@@ -364,7 +598,7 @@ export default function App() {
         showToast(`녹음을 시작할 수 없습니다: ${err?.message || '마이크 장치 오류'}`);
       }
     }
-  }, [recState, bookId, chapter, cleanupRecordingHardware, showToast]);
+  }, [recState, bookId, chapter, cleanupRecordingHardware, stopFollowReading, showToast]);
 
   const handleTogglePauseRecording = useCallback(() => {
     const rec = mediaRecorderRef.current;
@@ -418,11 +652,12 @@ export default function App() {
     settings.lineHeight,
   ]);
 
-  // Live voice-gated auto-scroll + active reading-line bold verse tracker while recording!
-  // - In '음성 연동' mode: taps MediaRecorder's own mic stream (zero Android mic conflict!),
-  //   scrolls ONLY while speaking, and cleanly stops scrolling within ~1.2s when silent.
-  // - In '일정 속도' mode: scrolls continuously regardless of silence.
-  // - Continuously bolds the verse currently at the ~28% reading line (and updates on manual scroll too).
+  // Syllable-weighted voice-band reading cursor + smooth target scroll while recording!
+  // - Tracks exact Korean character count per verse (short vs long verses stay accurately paced,
+  //   all the way from verse 1 through the very last verse of the chapter).
+  // - Uses 300~3400Hz voice-band energy from MediaRecorder's own stream (zero Android mic conflict,
+  //   zero beep!) and freezes cleanly within ~340ms whenever the reader stops speaking.
+  // - Smoothly glides the page to keep the active verse near 34% viewport height.
   useEffect(() => {
     if (recState === 'idle' || activeTab !== 'read') {
       return undefined;
@@ -430,43 +665,36 @@ export default function App() {
 
     let rafId = 0;
     let lastTs = 0;
-    let carryPx = 0;
     let lastVoiceTs = 0;
-    let noiseFloor = 0.016;
+    let noiseFloor = 0.045;
     let userPauseUntil = 0;
     let voiceFlag = false;
-    let lastVerseScanTs = 0;
+    let lastUiSyncTs = 0;
 
-    // Reset ref so verse 1 always triggers setTrackedVerse(1) immediately on recording start or chapter change
-    trackedVerseRef.current = 0;
+    // Initialize cursor at first visible verse on recording start or chapter change
+    const versesInit = currentVersesRef.current || [];
+    const curChapKey = `${bookId}:${chapter}`;
+    if (
+      recCursorRef.current.chapterKey !== curChapKey ||
+      recCursorRef.current.verse < 1 ||
+      recCursorRef.current.verse > Math.max(1, versesInit.length) ||
+      trackedVerseRef.current === 0
+    ) {
+      let startV = 1;
+      for (let v = 1; v <= versesInit.length; v += 1) {
+        const el = document.getElementById(`verse-${v}`);
+        if (el && el.getBoundingClientRect().bottom > 150) {
+          startV = v;
+          break;
+        }
+      }
+      recCursorRef.current = { chapterKey: curChapKey, verse: startV, charFloat: 0, pauseRemainSec: 0 };
+      trackedVerseRef.current = startV;
+      setTrackedVerse(startV);
+      setTrackedCharIdx(0);
+    }
 
     const isControlTouch = (ev) => Boolean(ev?.target?.closest?.('.recording-sticky-bar'));
-
-    const updateActiveReadingVerse = () => {
-      const versesList = currentVersesRef.current || [];
-      if (versesList.length === 0) return;
-      // Focal reading line sits just under the sticky top bar + recording bar (~28% viewport height)
-      const focalY = Math.max(150, Math.round(window.innerHeight * 0.28));
-      let activeV = 1;
-      for (let v = 1; v <= versesList.length; v += 1) {
-        const el = document.getElementById(`verse-${v}`);
-        if (!el) continue;
-        const rect = el.getBoundingClientRect();
-        if (rect.top <= focalY && rect.bottom >= focalY) {
-          activeV = v;
-          break;
-        }
-        if (rect.bottom > focalY) {
-          activeV = v;
-          break;
-        }
-        activeV = v;
-      }
-      if (activeV !== trackedVerseRef.current) {
-        trackedVerseRef.current = activeV;
-        setTrackedVerse(activeV);
-      }
-    };
 
     const onWheel = () => {
       userPauseUntil = performance.now() + 900;
@@ -487,52 +715,32 @@ export default function App() {
     window.addEventListener('touchend', onTouchEnd, { passive: true });
     window.addEventListener('touchcancel', onTouchEnd, { passive: true });
 
-    updateActiveReadingVerse();
-
     const step = (now) => {
       if (!lastTs) lastTs = now;
       const dtSec = Math.min(0.1, Math.max(0, (now - lastTs) / 1000));
       lastTs = now;
 
-      // Refresh bolded reading verse at ~6Hz
-      if (now - lastVerseScanTs >= 160) {
-        lastVerseScanTs = now;
-        updateActiveReadingVerse();
-      }
-
-      if (recState === 'recording' && settings.recordAutoScroll) {
+      const versesList = currentVersesRef.current || [];
+      if (recState === 'recording' && versesList.length > 0) {
         const cfg = autoScrollCfgRef.current;
-        const fontScale = cfg.fontSize / 18;
-        const lineScale = cfg.lineHeight / 1.9;
-        const readerEl = document.querySelector('.verse-list-stage');
-        const colWidth = readerEl ? readerEl.clientWidth : Math.min(window.innerWidth, 720);
-        const widthScale = Math.min(1.15, Math.max(0.6, 390 / Math.max(300, colWidth)));
-        const basePxPerSec = 16 * cfg.speed * fontScale * lineScale * widthScale;
-
         const lv = recLevelRef.current;
-        // Adaptive room noise floor: drops quickly in quiet room, creeps slowly when quiet
+
+        // Adaptive noise floor for 300~3400Hz speech band
         if (lv < noiseFloor) {
           noiseFloor = noiseFloor * 0.9 + lv * 0.1;
-        } else if (lv < noiseFloor * 1.5) {
+        } else if (lv < noiseFloor * 1.45) {
           noiseFloor = noiseFloor * 0.992 + lv * 0.008;
         }
 
-        const speechThreshold = Math.max(0.036, Math.min(0.14, noiseFloor * 2.2));
+        const speechThreshold = Math.max(0.06, Math.min(0.24, noiseFloor * 2.15));
         if (lv >= speechThreshold) {
           lastVoiceTs = now;
         }
 
-        let paceFactor = 1;
+        let speakingNow = true;
         if (cfg.voiceSync) {
           const silenceMs = lastVoiceTs ? now - lastVoiceTs : 9999;
-          if (silenceMs <= 950) {
-            paceFactor = 1;
-          } else if (silenceMs < 1350) {
-            paceFactor = 1 - (silenceMs - 950) / 400;
-          } else {
-            paceFactor = 0;
-          }
-          const speakingNow = silenceMs <= 1050;
+          speakingNow = silenceMs <= 360;
           if (speakingNow !== voiceFlag) {
             voiceFlag = speakingNow;
             setTrackerStatus(speakingNow ? 'speaking' : 'idle');
@@ -542,17 +750,58 @@ export default function App() {
           setTrackerStatus('speaking');
         }
 
-        if (!userTouchingScrollRef.current && now >= userPauseUntil && paceFactor > 0) {
-          const maxScroll = Math.max(
-            0,
-            document.documentElement.scrollHeight - window.innerHeight
-          );
-          if (window.scrollY < maxScroll - 1) {
-            carryPx += basePxPerSec * paceFactor * dtSec;
-            const wholePx = Math.floor(carryPx);
-            if (wholePx >= 1) {
-              carryPx -= wholePx;
-              window.scrollBy({ top: wholePx, left: 0, behavior: 'auto' });
+        // Advance syllable reading cursor proportional to actual Korean character count
+        const cur = recCursorRef.current;
+        if (speakingNow) {
+          if (cur.pauseRemainSec > 0) {
+            cur.pauseRemainSec = Math.max(0, cur.pauseRemainSec - dtSec);
+          } else {
+            const vText = versesList[cur.verse - 1] || '';
+            const charsPerSec = 5.4 * cfg.speed;
+            cur.charFloat += charsPerSec * dtSec;
+            if (cur.charFloat >= Math.max(6, vText.length)) {
+              if (cur.verse < versesList.length) {
+                cur.verse += 1;
+                cur.charFloat = 0;
+                cur.pauseRemainSec = 0.42 / Math.max(0.6, cfg.speed);
+              } else {
+                cur.charFloat = vText.length;
+              }
+            }
+          }
+        }
+
+        // Push reading cursor to React UI at ~8Hz (or immediately when verse advances)
+        const verseChanged = cur.verse !== trackedVerseRef.current;
+        if (verseChanged || now - lastUiSyncTs >= 120) {
+          lastUiSyncTs = now;
+          trackedVerseRef.current = cur.verse;
+          setTrackedVerse(cur.verse);
+          setTrackedCharIdx(Math.floor(cur.charFloat));
+        }
+
+        // Smoothly glide viewport to keep the active verse comfortably near ~34% from top
+        if (settings.recordAutoScroll && !userTouchingScrollRef.current && now >= userPauseUntil) {
+          const el = document.getElementById(`verse-${cur.verse}`);
+          if (el) {
+            const rect = el.getBoundingClientRect();
+            const vLen = Math.max(1, (versesList[cur.verse - 1] || '').length);
+            const prog = Math.min(1, cur.charFloat / vLen);
+            const desiredTop = Math.max(165, Math.round(window.innerHeight * 0.34));
+            const intraOffset = prog * Math.max(0, rect.height - 54);
+            const diff = rect.top + intraOffset - desiredTop;
+            if (Math.abs(diff) > 10) {
+              const maxScroll = Math.max(
+                0,
+                document.documentElement.scrollHeight - window.innerHeight
+              );
+              const nextY = Math.max(
+                0,
+                Math.min(maxScroll, window.scrollY + diff * Math.min(1, dtSec * 3.8))
+              );
+              if (Math.abs(nextY - window.scrollY) >= 0.5) {
+                window.scrollTo({ top: nextY, behavior: 'auto' });
+              }
             }
           }
         }
@@ -1290,15 +1539,29 @@ export default function App() {
               }));
             }}
             onNudgeScrollDown={() => {
-              window.scrollBy({
-                top: Math.max(120, Math.round(window.innerHeight * 0.35)),
-                left: 0,
-                behavior: 'smooth',
-              });
+              const total = currentVersesRef.current?.length || 1;
+              const nextV = Math.min(total, (recCursorRef.current.verse || trackedVerseRef.current || 1) + 1);
+              handleSelectReadingVerse(nextV);
             }}
             onTogglePause={handleTogglePauseRecording}
             onStop={handleStopRecording}
             onCancel={handleCancelRecording}
+          />
+        )}
+
+        {/* Live Korean Speech-to-Text Follow-Reading Bar (runs when not recording) */}
+        {recState === 'idle' && followReading && activeTab === 'read' && (
+          <FollowReadingBar
+            bookId={bookId}
+            chapter={chapter}
+            trackedVerse={trackedVerse}
+            heardText={followHeardText}
+            onNextVerse={() => {
+              const total = currentVersesRef.current?.length || 1;
+              const nextV = Math.min(total, (trackedVerseRef.current || 1) + 1);
+              handleSelectReadingVerse(nextV);
+            }}
+            onStop={stopFollowReading}
           />
         )}
 
@@ -1344,8 +1607,12 @@ export default function App() {
                   onOpenStudy={openStudyModal}
                   onOpenConnectModal={openConnectModal}
                   isRecording={recState !== 'idle'}
-                  trackedVerse={recState !== 'idle' ? trackedVerse : 0}
+                  isFollowReading={followReading}
+                  trackedVerse={recState !== 'idle' || followReading ? trackedVerse : 0}
+                  trackedCharIdx={recState !== 'idle' || followReading ? trackedCharIdx : 0}
                   onStartRecording={handleStartRecording}
+                  onToggleFollowReading={handleToggleFollowReading}
+                  onSelectReadingVerse={handleSelectReadingVerse}
                   chapterStrokes={chapterStrokes}
                   onCommitChapterStrokes={handleCommitChapterStrokes}
                   onRetryChapter={() => {

@@ -10,6 +10,7 @@ import {
   Globe,
   Image as ImageIcon,
   Languages,
+  Mic,
   NotebookPen,
   PenTool,
   RotateCcw,
@@ -23,6 +24,7 @@ import {
   makeChapterKey,
   makeVerseKey,
 } from '../data/booksMeta';
+import { computeReadingPhraseSpan } from '../utils/readingTracker';
 import ChapterInkLayer, { InkToolbar } from './ChapterInkLayer';
 import HandwritingPad from './HandwritingPad';
 
@@ -74,8 +76,12 @@ export default function ReaderView({
   onOpenStudy,
   onOpenConnectModal,
   isRecording,
+  isFollowReading = false,
   trackedVerse = 0,
+  trackedCharIdx = 0,
   onStartRecording,
+  onToggleFollowReading,
+  onSelectReadingVerse,
   onRetryChapter,
   onCopySuccess,
 }) {
@@ -283,6 +289,10 @@ export default function ReaderView({
       longPressTriggeredRef.current = false;
       return;
     }
+    if (isRecording || isFollowReading) {
+      onSelectReadingVerse?.(vNum);
+      return;
+    }
     if (selectedVerse !== null) {
       setSelectedVerse(null);
       setEditingNote(false);
@@ -386,6 +396,22 @@ export default function ReaderView({
                 ? '필기 도구 닫기'
                 : `S펜 · 손필기${chapterStrokes.length ? ` (${chapterStrokes.length})` : ''}`}
             </span>
+          </button>
+
+          <button
+            id="chapter-follow-read-btn"
+            type="button"
+            className={`record-chapter-pill ${isFollowReading ? 'recording' : ''}`}
+            style={
+              isFollowReading
+                ? { backgroundColor: 'var(--accent-soft)', borderColor: 'var(--accent)', color: 'var(--accent)' }
+                : undefined
+            }
+            onClick={onToggleFollowReading}
+            title="녹음 없이 소리 내어 읽는 단어를 실시간 음성 인식해 굵게 따라갑니다"
+          >
+            <Mic size={14} style={{ color: 'var(--accent)' }} />
+            <span>{isFollowReading ? '따라읽기 종료' : '실시간 따라읽기'}</span>
           </button>
 
           <button
@@ -650,7 +676,26 @@ export default function ReaderView({
                     </div>
 
                     <div className="verse-body">
-                      <div className="verse-text-main">{text || '—'}</div>
+                      <div className="verse-text-main">
+                        {trackedVerse === vNum && text ? (() => {
+                          const { phraseStart, phraseEnd } = computeReadingPhraseSpan(
+                            text,
+                            trackedCharIdx
+                          );
+                          const before = text.slice(0, phraseStart);
+                          const active = text.slice(phraseStart, phraseEnd);
+                          const after = text.slice(phraseEnd);
+                          return (
+                            <>
+                              {before && <span className="reading-read-prefix">{before}</span>}
+                              {active && <span className="reading-live-word">{active}</span>}
+                              {after}
+                            </>
+                          );
+                        })() : (
+                          text || '—'
+                        )}
+                      </div>
 
                       {settings.englishOverlay &&
                         settings.englishOverlay !== 'none' &&

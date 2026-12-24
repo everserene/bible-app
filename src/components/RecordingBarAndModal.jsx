@@ -192,12 +192,87 @@ export function ActiveRecordingBar({
               type="button"
               className="rec-scroll-pill"
               onClick={onNudgeScrollDown}
-              title="화면 조금 아래로 이동"
+              title="다음 절로 즉시 이동 (또는 원하는 절을 직접 탭하세요)"
             >
-              <span>▼ 내리기</span>
+              <span>▼ 다음 절</span>
             </button>
           </>
         )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Slim sticky bar for real-time Korean Speech-to-Text Follow-Reading mode (runs without MediaRecorder,
+ * so Android Chrome's SpeechRecognition tracks the exact words being read aloud in real time).
+ */
+export function FollowReadingBar({
+  bookId,
+  chapter,
+  trackedVerse = 0,
+  heardText = '',
+  onNextVerse,
+  onStop,
+}) {
+  return (
+    <div className="recording-sticky-bar follow-reading-bar" role="region" aria-label="실시간 따라읽기 진행 중">
+      <div className="recording-bar-row">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0, flex: 1 }}>
+          <span
+            className="rec-voice-dot speaking"
+            style={{ width: 9, height: 9, flexShrink: 0 }}
+            aria-hidden="true"
+          />
+          <div style={{ minWidth: 0, flex: 1 }}>
+            <div
+              style={{
+                fontSize: 13,
+                fontWeight: 700,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              실시간 따라읽기 · {formatChapterLabel(bookId, chapter)}
+              {trackedVerse > 0 ? ` ${trackedVerse}절` : ''}
+            </div>
+            <div
+              style={{
+                fontSize: 11.5,
+                color: 'var(--text-secondary)',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                marginTop: 1,
+              }}
+            >
+              {heardText ? `인식: "${heardText}"` : '소리 내어 읽으면 해당 구절을 실시간으로 찾습니다 (절 탭으로 위치 맞춤)'}
+            </div>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+          <button
+            id="follow-next-verse-btn"
+            type="button"
+            className="rec-scroll-pill"
+            onClick={onNextVerse}
+            title="다음 절로 이동"
+          >
+            <span>▼ 다음 절</span>
+          </button>
+          <button
+            id="follow-stop-btn"
+            type="button"
+            className="btn-secondary"
+            style={{ padding: '5px 10px', fontSize: 12 }}
+            onClick={onStop}
+          >
+            <X size={13} />
+            <span>종료</span>
+          </button>
+        </div>
       </div>
     </div>
   );
