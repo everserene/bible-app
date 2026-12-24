@@ -413,9 +413,10 @@ export default function App() {
           : 'tracking'
       : 'idle';
 
-  // Layer 1: Real-time Korean spoken-verse position tracker while recording
-  // Matches live spoken words against current chapter's verses and keeps the active verse at ~26% from top
-  // so upcoming verses are always clearly visible ahead even when reading fast!
+  // Layer 1: Optional real-time Korean spoken-verse position correction while recording.
+  // NOTE: Many Android devices give exclusive mic focus to MediaRecorder, starving SpeechRecognition.
+  // If SpeechRecognition receives no match while MediaRecorder hears voice (or hits no-speech),
+  // we quietly fall back so it never beeps into the recording, while Layer 2 continuous scroll keeps moving!
   useEffect(() => {
     if (effectiveTrackerStatus !== 'tracking') {
       return undefined;
@@ -428,8 +429,10 @@ export default function App() {
     let restartTimer = null;
     let recognition = null;
     let lastScrollTs = 0;
+    let noSpeechCount = 0;
+    let matchedOnce = false;
+    const startedAt = performance.now();
 
-    // Seed initial verse from the first visible verse on screen
     const versesList = currentVersesRef.current || [];
     for (let v = 1; v <= versesList.length; v += 1) {
       const el = document.getElementById(`verse-${v}`);
@@ -438,6 +441,25 @@ export default function App() {
         break;
       }
     }
+
+    // Watchdog: if MediaRecorder is actively hearing voice for 4.5s with zero STT results,
+    // Android is holding exclusive mic focus -> cleanly disable STT so recording stays clean.
+    const starvationCheck = setInterval(() => {
+      if (cancelled || matchedOnce) {
+        clearInterval(starvationCheck);
+        return;
+      }
+      if (performance.now() - startedAt > 4500 && recLevelRef.current > 0.04) {
+        cancelled = true;
+        clearInterval(starvationCheck);
+        try {
+          recognition?.abort?.();
+        } catch {
+          // Ignore
+        }
+        setTrackerStatus('fallback');
+      }
+    }, 1000);
 
     const startRecognizer = () => {
       if (cancelled) return;
@@ -450,6 +472,8 @@ export default function App() {
 
         recognition.onresult = (event) => {
           if (cancelled) return;
+          matchedOnce = true;
+          noSpeechCount = 0;
           let transcript = '';
           const startIdx = Math.max(0, event.results.length - 4);
           for (let i = startIdx; i < event.results.length; i += 1) {
@@ -466,7 +490,7 @@ export default function App() {
           setTrackedVerse(hit.verse);
 
           const now = performance.now();
-          if (userTouchingScrollRef.current || now - lastScrollTs < 320) return;
+          if (userTouchingScrollRef.current || now - lastScrollTs < 380) return;
 
           const el = document.getElementById(`verse-${hit.verse}`);
           if (!el) return;
@@ -474,10 +498,9 @@ export default function App() {
           const rect = el.getBoundingClientRect();
           const elDocTop = rect.top + window.scrollY;
           const progressOffset = Math.max(0, Math.min(1, hit.progressInVerse || 0)) * rect.height;
-          // Place the exact line being read at ~26% from viewport top -> ~74% upcoming Scripture always ahead!
           const targetY = Math.max(0, elDocTop + progressOffset - window.innerHeight * 0.26);
 
-          if (Math.abs(targetY - window.scrollY) > 22) {
+          if (Math.abs(targetY - window.scrollY) > 28) {
             lastScrollTs = now;
             window.scrollTo({ top: targetY, behavior: 'smooth' });
           }
@@ -486,7 +509,14 @@ export default function App() {
         recognition.onerror = (ev) => {
           if (cancelled) return;
           const code = ev?.error || '';
-          // If device mic focus blocks simultaneous MediaRecorder + SpeechRecognition, fall back seamlessly
+          if (code === 'no-speech') {
+            noSpeechCount += 1;
+            if (noSpeechCount >= 2 || recLevelRef.current > 0.04) {
+              setTrackerStatus('fallback');
+              cancelled = true;
+            }
+            return;
+          }
           if (
             code === 'audio-capture' ||
             code === 'not-allowed' ||
@@ -500,7 +530,7 @@ export default function App() {
 
         recognition.onend = () => {
           if (cancelled) return;
-          restartTimer = setTimeout(startRecognizer, 260);
+          restartTimer = setTimeout(startRecognizer, 350);
         };
 
         recognition.start();
@@ -513,6 +543,7 @@ export default function App() {
 
     return () => {
       cancelled = true;
+      clearInterval(starvationCheck);
       if (restartTimer) clearTimeout(restartTimer);
       try {
         recognition?.abort?.();
@@ -536,13 +567,10 @@ export default function App() {
     };
   }, [settings.recordAutoScrollSpeed, settings.fontSize, settings.lineHeight]);
 
-  // Layer 2: Continuous smooth teleprompter scroll (never stalls when pausing speech!)
-  // Active when user selects '일정 속도' OR when device falls back from simultaneous SpeechRecognition
+  // Layer 2: ALWAYS-ON smooth continuous teleprompter scroll whenever auto-scroll is enabled during recording!
+  // Never freezes on silence, never stalls on Android single-mic focus, and adjusts speed with 0ms latency.
   const shouldRunSteadyScroll =
-    recState === 'recording' &&
-    activeTab === 'read' &&
-    Boolean(settings.recordAutoScroll) &&
-    (settings.recordAutoScrollVoiceSync === false || effectiveTrackerStatus === 'fallback');
+    recState === 'recording' && activeTab === 'read' && Boolean(settings.recordAutoScroll);
 
   useEffect(() => {
     if (!shouldRunSteadyScroll) {

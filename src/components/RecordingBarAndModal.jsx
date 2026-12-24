@@ -167,35 +167,33 @@ export function ActiveRecordingBar({
               )}
             </button>
 
-            {!isTrackingMode && (
-              <div className="rec-speed-group" aria-label="자동 스크롤 속도 조절">
-                <button
-                  id="rec-scroll-slower"
-                  type="button"
-                  className="rec-speed-btn"
-                  aria-label="스크롤 느리게"
-                  disabled={speed <= 0.5}
-                  onClick={() =>
-                    onChangeAutoScrollSpeed(Math.max(0.5, Math.round((speed - 0.25) * 100) / 100))
-                  }
-                >
-                  <Minus size={12} />
-                </button>
-                <span className="rec-speed-val">{speedLabel}</span>
-                <button
-                  id="rec-scroll-faster"
-                  type="button"
-                  className="rec-speed-btn"
-                  aria-label="스크롤 빠르게"
-                  disabled={speed >= 3.0}
-                  onClick={() =>
-                    onChangeAutoScrollSpeed(Math.min(3.0, Math.round((speed + 0.25) * 100) / 100))
-                  }
-                >
-                  <Plus size={12} />
-                </button>
-              </div>
-            )}
+            <div className="rec-speed-group" aria-label="자동 스크롤 속도 조절">
+              <button
+                id="rec-scroll-slower"
+                type="button"
+                className="rec-speed-btn"
+                aria-label="스크롤 느리게"
+                disabled={speed <= 0.5}
+                onClick={() =>
+                  onChangeAutoScrollSpeed(Math.max(0.5, Math.round((speed - 0.25) * 100) / 100))
+                }
+              >
+                <Minus size={12} />
+              </button>
+              <span className="rec-speed-val">{speedLabel}</span>
+              <button
+                id="rec-scroll-faster"
+                type="button"
+                className="rec-speed-btn"
+                aria-label="스크롤 빠르게"
+                disabled={speed >= 3.0}
+                onClick={() =>
+                  onChangeAutoScrollSpeed(Math.min(3.0, Math.round((speed + 0.25) * 100) / 100))
+                }
+              >
+                <Plus size={12} />
+              </button>
+            </div>
 
             <button
               id="rec-nudge-down-btn"
