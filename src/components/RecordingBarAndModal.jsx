@@ -41,8 +41,8 @@ export function ActiveRecordingBar({
   autoScrollEnabled,
   autoScrollSpeed,
   autoScrollVoiceSync,
+  isVoiceActive = false,
   trackedVerse = 0,
-  trackerStatus = 'idle', // 'idle' | 'tracking' | 'fallback'
   onToggleAutoScroll,
   onChangeAutoScrollSpeed,
   onToggleAutoScrollVoiceSync,
@@ -54,7 +54,6 @@ export function ActiveRecordingBar({
   const isPaused = status === 'paused';
   const speed = Math.min(3.0, Math.max(0.5, autoScrollSpeed || 1));
   const speedLabel = `${speed.toFixed(2).replace(/\.00$/, '.0').replace(/0$/, '')}x`;
-  const isTrackingMode = autoScrollVoiceSync && trackerStatus !== 'fallback';
 
   return (
     <div className="recording-sticky-bar" role="region" aria-label="성경 낭독 녹음 진행 중">
@@ -63,7 +62,8 @@ export function ActiveRecordingBar({
           <span className={`rec-dot ${isPaused ? 'paused' : ''}`} aria-hidden="true" />
           <div style={{ minWidth: 0 }}>
             <div style={{ fontSize: 13, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-              {formatChapterLabel(bookId, chapter)} {isPaused ? '일시정지' : '녹음 중'}
+              {formatChapterLabel(bookId, chapter)}
+              {trackedVerse > 0 ? ` ${trackedVerse}절` : ''} {isPaused ? '일시정지' : '녹음 중'}
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 2 }}>
               <span
@@ -141,27 +141,19 @@ export function ActiveRecordingBar({
             <button
               id="rec-voice-sync-toggle"
               type="button"
-              className={`rec-scroll-pill ${isTrackingMode ? 'voice-on' : ''}`}
+              className={`rec-scroll-pill ${autoScrollVoiceSync ? 'voice-on' : ''}`}
               onClick={onToggleAutoScrollVoiceSync}
               title={
                 autoScrollVoiceSync
-                  ? '읽는 말씀 구절을 실시간 인식해 화면 위쪽에 맞춥니다. 누르면 일정 속도로 전환'
-                  : '말하는 여부와 관계없이 멈추지 않고 일정 속도로 내려갑니다. 누르면 구절 추적으로 전환'
+                  ? '소리 내어 읽을 때만 스크롤하고 멈추면 정지합니다. 누르면 일정 속도로 전환'
+                  : '말소리와 관계없이 계속 스크롤합니다. 누르면 음성 연동으로 전환'
               }
             >
               <Mic size={12} />
-              <span>
-                {autoScrollVoiceSync
-                  ? trackerStatus === 'fallback'
-                    ? '일정 속도(자동)'
-                    : trackedVerse > 0
-                      ? `${trackedVerse}절 추적`
-                      : '구절 추적'
-                  : '일정 속도'}
-              </span>
-              {isTrackingMode && !isPaused && (
+              <span>{autoScrollVoiceSync ? '음성 연동' : '일정 속도'}</span>
+              {autoScrollVoiceSync && !isPaused && (
                 <span
-                  className={`rec-voice-dot ${trackedVerse > 0 ? 'speaking' : ''}`}
+                  className={`rec-voice-dot ${isVoiceActive ? 'speaking' : ''}`}
                   aria-hidden="true"
                 />
               )}

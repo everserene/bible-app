@@ -149,7 +149,9 @@ function isSPenBarrelButton(e) {
   return (
     e.button === 5 ||
     e.button === 2 ||
-    (typeof e.buttons === 'number' && ((e.buttons & 32) !== 0 || (e.buttons & 2) !== 0))
+    e.button === 1 ||
+    (typeof e.buttons === 'number' &&
+      ((e.buttons & 32) !== 0 || (e.buttons & 2) !== 0 || (e.buttons & 4) !== 0))
   );
 }
 
@@ -193,6 +195,9 @@ export function InkToolbar({
   color,
   width,
   strokeCount,
+  diagOpen,
+  diagText,
+  onToggleDiag,
   onToggleDrawMode,
   onToggleSPenAuto,
   onChangeTool,
@@ -241,7 +246,7 @@ export function InkToolbar({
             type="button"
             className={`ink-tool-btn ${tool === 'eraser' ? 'active' : ''}`}
             onClick={() => onChangeTool('eraser')}
-            title="획 지우개"
+            title="획 지우개 (두 손가락 탭으로 실행취소 가능)"
           >
             <Eraser size={14} />
             <span>지우개</span>
@@ -254,7 +259,7 @@ export function InkToolbar({
             className="icon-btn"
             style={{ width: 30, height: 30 }}
             disabled={strokeCount === 0}
-            title="실행 취소"
+            title="실행 취소 (두 손가락 탭)"
             aria-label="필기 실행 취소"
             onClick={onUndo}
           >
@@ -317,8 +322,8 @@ export function InkToolbar({
           ))}
         </div>
 
-        {/* Finger draw toggle & S-Pen auto indicator */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto' }}>
+        {/* Finger draw toggle, S-Pen auto, and optional S-Pen button diagnostics */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 7, marginLeft: 'auto', flexWrap: 'wrap' }}>
           <button
             id="ink-finger-draw-toggle"
             type="button"
@@ -336,8 +341,35 @@ export function InkToolbar({
             />
             S펜 자동
           </label>
+          <button
+            id="ink-spen-diag-btn"
+            type="button"
+            className={`ink-tool-btn ${diagOpen ? 'active' : ''}`}
+            style={{ padding: '3px 7px', fontSize: 11 }}
+            onClick={onToggleDiag}
+            title="S펜 버튼 신호 확인"
+          >
+            버튼확인
+          </button>
         </div>
       </div>
+
+      {diagOpen && (
+        <div
+          style={{
+            marginTop: 7,
+            padding: '6px 9px',
+            borderRadius: 8,
+            backgroundColor: 'var(--bg-subtle)',
+            border: '1px solid var(--border)',
+            fontSize: 11.5,
+            color: 'var(--text-secondary)',
+            fontFamily: 'monospace',
+          }}
+        >
+          {diagText || 'S펜을 화면 가까이 대고 가운데 버튼을 눌러보세요 (두 손가락 탭 = 실행취소)'}
+        </div>
+      )}
     </div>
   );
 }
@@ -358,6 +390,9 @@ export default function ChapterInkLayer({
   tool,
   color,
   width,
+  diagOpen = false,
+  onDiagEvent,
+  onTwoFingerUndo,
   onCommitStrokes,
   onSPenDetected,
 }) {
@@ -373,6 +408,9 @@ export default function ChapterInkLayer({
     tool,
     color,
     width,
+    diagOpen,
+    onDiagEvent,
+    onTwoFingerUndo,
     onCommitStrokes,
     onSPenDetected,
   });
@@ -391,10 +429,26 @@ export default function ChapterInkLayer({
       tool,
       color,
       width,
+      diagOpen,
+      onDiagEvent,
+      onTwoFingerUndo,
       onCommitStrokes,
       onSPenDetected,
     };
-  }, [theme, drawMode, inkModeActive, sPenAuto, tool, color, width, onCommitStrokes, onSPenDetected]);
+  }, [
+    theme,
+    drawMode,
+    inkModeActive,
+    sPenAuto,
+    tool,
+    color,
+    width,
+    diagOpen,
+    onDiagEvent,
+    onTwoFingerUndo,
+    onCommitStrokes,
+    onSPenDetected,
+  ]);
 
   const syncCanvasDimensions = useCallback((canvas, w, h) => {
     if (!canvas || w <= 0 || h <= 0) return null;
@@ -478,6 +532,25 @@ export default function ChapterInkLayer({
     let penHovering = false;
     let penDetectedDuringStroke = false;
     let hoverBarrelUntil = 0;
+    let hoverZeroSince = 0;
+    let contextArmedUntil = 0;
+    let lastDiagTs = 0;
+    let twoFingerStartTs = 0;
+    let twoFingerMoved = false;
+
+    const reportDiag = (evName, e, extra = '') => {
+      if (!propsRef.current.diagOpen || !propsRef.current.onDiagEvent) return;
+      const now = performance.now();
+      if (evName === 'hover' && now - lastDiagTs < 120) return;
+      lastDiagTs = now;
+      const pType = e?.pointerType || '-';
+      const btn = typeof e?.button === 'number' ? e.button : '-';
+      const btns = typeof e?.buttons === 'number' ? e.buttons : '-';
+      const pres = typeof e?.pressure === 'number' ? e.pressure.toFixed(2) : '-';
+      propsRef.current.onDiagEvent(
+        `${evName} | type:${pType} btn:${btn} btns:${btns} p:${pres}${extra ? ` (${extra})` : ''}`
+      );
+    };
 
     const clearTextSelection = () => {
       try {
@@ -543,8 +616,8 @@ export default function ChapterInkLayer({
     };
 
     // Suppress browser text selection handles and long-press menus in S-Pen / drawing mode.
-    // On Galaxy Android Chrome/WebView, pressing the S-Pen side button fires `contextmenu`,
-    // so we also arm the temporary eraser window when contextmenu fires during S-Pen hover/ink mode!
+    // On Galaxy Android Chrome/WebView, pressing the S-Pen side button often fires `contextmenu`,
+    // so we arm the temporary eraser window cleanly without letting hover flicker cancel it!
     const onSelectOrContextGuard = (e) => {
       if (
         propsRef.current.inkModeActive ||
@@ -555,7 +628,11 @@ export default function ChapterInkLayer({
         if (e.cancelable) e.preventDefault();
         clearTextSelection();
         if (e.type === 'contextmenu' && (penHovering || propsRef.current.inkModeActive)) {
-          hoverBarrelUntil = performance.now() + 1800;
+          const until = performance.now() + 2400;
+          hoverBarrelUntil = until;
+          contextArmedUntil = until;
+          hoverZeroSince = 0;
+          reportDiag('contextmenu', e, '지우개 대기');
           if (typeof e.clientX === 'number' && typeof e.clientY === 'number') {
             const rect = stage.getBoundingClientRect();
             showHoverEraserRing(e.clientX - rect.left, e.clientY - rect.top);
@@ -564,7 +641,7 @@ export default function ChapterInkLayer({
       }
     };
 
-    // Galaxy S-Pen hover detection: lock touch-action & detect side button BEFORE nib hits glass!
+    // Galaxy S-Pen hover detection: lock touch-action BEFORE nib hits glass!
     const onPointerEnterOrHover = (e) => {
       if (e.pointerType === 'pen' && propsRef.current.sPenAuto) {
         if (!penHovering) {
@@ -574,6 +651,8 @@ export default function ChapterInkLayer({
       } else if (e.pointerType === 'touch' && !propsRef.current.drawMode && !activeStrokeRef.current) {
         penHovering = false;
         hoverBarrelUntil = 0;
+        contextArmedUntil = 0;
+        hoverZeroSince = 0;
         hideHoverEraserRing();
         setPenTouchLock(false);
       }
@@ -583,13 +662,31 @@ export default function ChapterInkLayer({
       if (e.pointerType === 'pen' && !activeStrokeRef.current) {
         penHovering = false;
         hoverBarrelUntil = 0;
+        contextArmedUntil = 0;
+        hoverZeroSince = 0;
         hideHoverEraserRing();
         setPenTouchLock(false);
       }
     };
 
-    // Guard against mobile browser scroll hijack on touchstart/touchmove during drawing or stylus contact
-    const onTouchGuard = (e) => {
+    // Touch guard + quick two-finger tap Undo (Procreate/GoodNotes style) while in ink mode
+    const onTouchStartGuard = (e) => {
+      const { drawMode: fingerMode, inkModeActive: inkOn, sPenAuto: autoPen } = propsRef.current;
+      if ((inkOn || fingerMode) && e.touches && e.touches.length === 2) {
+        twoFingerStartTs = performance.now();
+        twoFingerMoved = false;
+      } else if (e.touches && e.touches.length > 2) {
+        twoFingerStartTs = 0;
+      }
+      const firstTouch = e.touches && e.touches[0];
+      const isStylus = firstTouch && firstTouch.touchType === 'stylus';
+      if (fingerMode || activeStrokeRef.current || (autoPen && (isStylus || penHovering))) {
+        if (e.cancelable) e.preventDefault();
+      }
+    };
+
+    const onTouchMoveGuard = (e) => {
+      if (twoFingerStartTs) twoFingerMoved = true;
       const { drawMode: fingerMode, sPenAuto: autoPen } = propsRef.current;
       const firstTouch = e.touches && e.touches[0];
       const isStylus = firstTouch && firstTouch.touchType === 'stylus';
@@ -598,11 +695,25 @@ export default function ChapterInkLayer({
       }
     };
 
+    const onTouchEndGuard = (e) => {
+      if (twoFingerStartTs && !twoFingerMoved && (!e.touches || e.touches.length === 0)) {
+        const dt = performance.now() - twoFingerStartTs;
+        twoFingerStartTs = 0;
+        if (dt <= 280 && (strokesRef.current || []).length > 0) {
+          propsRef.current.onTwoFingerUndo?.();
+        }
+      } else if (!e.touches || e.touches.length === 0) {
+        twoFingerStartTs = 0;
+      }
+    };
+
     const onPointerDown = (e) => {
       if (!shouldCapturePointer(e)) {
         if (e.pointerType === 'touch' && !propsRef.current.drawMode) {
           penHovering = false;
           hoverBarrelUntil = 0;
+          contextArmedUntil = 0;
+          hoverZeroSince = 0;
           hideHoverEraserRing();
           setPenTouchLock(false);
         }
@@ -627,13 +738,14 @@ export default function ChapterInkLayer({
       const pt = getCoordsFromEvent(e, rect, w);
 
       const liveCanvas = liveCanvasRef.current;
-      // 3-way S-Pen side button check:
-      // 1) Standard pointer barrel/eraser flags (button 2/5, buttons & 2/32)
-      // 2) Android Chrome hover workaround (pressure===0 && buttons>0 right before contact)
-      // 3) Android WebView contextmenu armed window
+      const now = performance.now();
       const barrelEraser =
         isSPenBarrelButton(e) ||
-        (e.pointerType === 'pen' && performance.now() <= hoverBarrelUntil);
+        (e.pointerType === 'pen' && (now <= hoverBarrelUntil || now <= contextArmedUntil));
+
+      if (e.pointerType === 'pen') {
+        reportDiag('down', e, barrelEraser ? '지우개' : curTool);
+      }
 
       if (curTool === 'eraser' || barrelEraser) {
         const remaining = (strokesRef.current || []).filter(
@@ -724,14 +836,19 @@ export default function ChapterInkLayer({
             penHovering = true;
             setPenTouchLock(true);
           }
+          const now = performance.now();
           // Android Chrome maps S-Pen side button during hover to `pressure === 0 && buttons > 0`!
           if (e.pressure === 0 && (e.buttons > 0 || isSPenBarrelButton(e))) {
-            hoverBarrelUntil = performance.now() + 900;
+            hoverBarrelUntil = now + 1100;
+            hoverZeroSince = 0;
+            reportDiag('hover', e, '버튼감지→지우개');
             const rect = stage.getBoundingClientRect();
             showHoverEraserRing(e.clientX - rect.left, e.clientY - rect.top);
           } else if (e.pressure === 0 && e.buttons === 0) {
-            // If button was released while hovering (not armed by recent contextmenu), disarm immediately
-            if (performance.now() > hoverBarrelUntil - 1300) {
+            reportDiag('hover', e);
+            // Debounce 450ms so 1-frame hardware flicker right before contact NEVER cancels eraser!
+            if (!hoverZeroSince) hoverZeroSince = now;
+            if (now - hoverZeroSince >= 450 && now > contextArmedUntil) {
               hoverBarrelUntil = 0;
               hideHoverEraserRing();
             }
@@ -837,6 +954,8 @@ export default function ChapterInkLayer({
       if (!cur || cur.pointerId !== e.pointerId) return;
       activeStrokeRef.current = null;
       hoverBarrelUntil = 0;
+      contextArmedUntil = 0;
+      hoverZeroSince = 0;
       try {
         stage.releasePointerCapture?.(e.pointerId);
       } catch {
@@ -896,11 +1015,13 @@ export default function ChapterInkLayer({
     stage.addEventListener('pointermove', onPointerMove, { passive: false });
     stage.addEventListener('pointerup', finishPointer);
     stage.addEventListener('pointercancel', finishPointer);
-    stage.addEventListener('touchstart', onTouchGuard, { passive: false });
-    stage.addEventListener('touchmove', onTouchGuard, { passive: false });
-    stage.addEventListener('selectstart', onSelectOrContextGuard);
-    stage.addEventListener('contextmenu', onSelectOrContextGuard);
-    stage.addEventListener('auxclick', onSelectOrContextGuard);
+    stage.addEventListener('touchstart', onTouchStartGuard, { passive: false });
+    stage.addEventListener('touchmove', onTouchMoveGuard, { passive: false });
+    stage.addEventListener('touchend', onTouchEndGuard, { passive: true });
+    stage.addEventListener('touchcancel', onTouchEndGuard, { passive: true });
+    stage.addEventListener('selectstart', onSelectOrContextGuard, true);
+    stage.addEventListener('contextmenu', onSelectOrContextGuard, true);
+    stage.addEventListener('auxclick', onSelectOrContextGuard, true);
 
     return () => {
       stage.style.touchAction = '';
@@ -911,11 +1032,13 @@ export default function ChapterInkLayer({
       stage.removeEventListener('pointermove', onPointerMove);
       stage.removeEventListener('pointerup', finishPointer);
       stage.removeEventListener('pointercancel', finishPointer);
-      stage.removeEventListener('touchstart', onTouchGuard);
-      stage.removeEventListener('touchmove', onTouchGuard);
-      stage.removeEventListener('selectstart', onSelectOrContextGuard);
-      stage.removeEventListener('contextmenu', onSelectOrContextGuard);
-      stage.removeEventListener('auxclick', onSelectOrContextGuard);
+      stage.removeEventListener('touchstart', onTouchStartGuard);
+      stage.removeEventListener('touchmove', onTouchMoveGuard);
+      stage.removeEventListener('touchend', onTouchEndGuard);
+      stage.removeEventListener('touchcancel', onTouchEndGuard);
+      stage.removeEventListener('selectstart', onSelectOrContextGuard, true);
+      stage.removeEventListener('contextmenu', onSelectOrContextGuard, true);
+      stage.removeEventListener('auxclick', onSelectOrContextGuard, true);
     };
   }, [stageRef, syncCanvasDimensions]);
 

@@ -216,7 +216,7 @@ export default function SettingsPopover({
                 style={{ flex: 1, fontSize: 12, padding: '6px 6px' }}
                 onClick={() => update({ recordAutoScrollVoiceSync: true })}
               >
-                구절 추적 (읽는 절 따라감)
+                음성 연동 (읽을 때만)
               </button>
               <button
                 id="settings-rec-mode-steady"
@@ -225,7 +225,7 @@ export default function SettingsPopover({
                 style={{ flex: 1, fontSize: 12, padding: '6px 6px' }}
                 onClick={() => update({ recordAutoScrollVoiceSync: false })}
               >
-                일정 속도 (연속 이동)
+                일정 속도 (계속 이동)
               </button>
             </div>
 

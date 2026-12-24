@@ -1613,9 +1613,19 @@ select:focus-visible {
 }
 
 .verse-row.reading-live-verse {
-  box-shadow: inset 3.5px 0 0 var(--sage);
-  background-color: var(--sage-soft);
-  transition: background-color 0.25s ease, box-shadow 0.25s ease;
+  box-shadow: inset 3.5px 0 0 var(--accent);
+  background-color: var(--accent-soft);
+  transition: background-color 0.22s ease, box-shadow 0.22s ease;
+}
+
+.verse-row.reading-live-verse .verse-text-main {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.verse-row.reading-live-verse .verse-num {
+  color: var(--accent);
+  font-weight: 800;
 }
 
 @keyframes recBlink {

@@ -94,6 +94,8 @@ export default function ReaderView({
   const [inkTool, setInkTool] = useState('pen'); // 'pen' | 'line' | 'highlighter' | 'eraser'
   const [inkColor, setInkColor] = useState('red');
   const [inkWidth, setInkWidth] = useState(3);
+  const [sPenDiagOpen, setSPenDiagOpen] = useState(false);
+  const [sPenDiagText, setSPenDiagText] = useState('');
 
   const stageRef = useRef(null);
   const verseRefs = useRef({});
@@ -387,6 +389,9 @@ export default function ReaderView({
           color={inkColor}
           width={inkWidth}
           strokeCount={chapterStrokes.length}
+          diagOpen={sPenDiagOpen}
+          diagText={sPenDiagText}
+          onToggleDiag={() => setSPenDiagOpen((o) => !o)}
           onToggleDrawMode={() => setFingerDrawMode((m) => !m)}
           onToggleSPenAuto={setSPenAuto}
           onChangeTool={setInkTool}
@@ -686,6 +691,12 @@ export default function ReaderView({
             tool={inkTool}
             color={inkColor}
             width={inkWidth}
+            diagOpen={sPenDiagOpen}
+            onDiagEvent={setSPenDiagText}
+            onTwoFingerUndo={() => {
+              onCommitChapterStrokes(chapterStrokes.slice(0, -1));
+              onCopySuccess('두 손가락 탭: 마지막 필기를 취소했습니다.');
+            }}
             onCommitStrokes={onCommitChapterStrokes}
             onSPenDetected={() => {
               if (!inkToolbarOpen) setInkToolbarOpen(true);

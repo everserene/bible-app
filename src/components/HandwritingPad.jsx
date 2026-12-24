@@ -17,7 +17,9 @@ function isSPenBarrelButton(e) {
   return (
     ev.button === 5 ||
     ev.button === 2 ||
-    (typeof ev.buttons === 'number' && ((ev.buttons & 32) !== 0 || (ev.buttons & 2) !== 0))
+    ev.button === 1 ||
+    (typeof ev.buttons === 'number' &&
+      ((ev.buttons & 32) !== 0 || (ev.buttons & 2) !== 0 || (ev.buttons & 4) !== 0))
   );
 }
 
@@ -32,6 +34,8 @@ export default function HandwritingPad({ initialDataUrl = '', onChangeDataUrl })
   const activePointerIdRef = useRef(null);
   const activeErasingRef = useRef(false);
   const hoverBarrelUntilRef = useRef(0);
+  const hoverZeroSinceRef = useRef(0);
+  const contextArmedUntilRef = useRef(0);
   const lastPtRef = useRef(null);
   const lastMidRef = useRef(null);
   const smoothPRef = useRef(0.5);
@@ -115,10 +119,12 @@ export default function HandwritingPad({ initialDataUrl = '', onChangeDataUrl })
       // Ignore capture errors
     }
 
+    const now = performance.now();
     const erasingNow =
       isEraser ||
       isSPenBarrelButton(e) ||
-      (e.pointerType === 'pen' && performance.now() <= hoverBarrelUntilRef.current);
+      (e.pointerType === 'pen' &&
+        (now <= hoverBarrelUntilRef.current || now <= contextArmedUntilRef.current));
     activeErasingRef.current = erasingNow;
 
     const rect = canvas.getBoundingClientRect();
@@ -147,12 +153,20 @@ export default function HandwritingPad({ initialDataUrl = '', onChangeDataUrl })
 
   const handlePointerMove = (e) => {
     if (!drawingRef.current) {
-      // Android Chrome S-Pen hover side button detection: pressure === 0 && buttons > 0
+      // Flicker-proof Android Chrome S-Pen hover side button detection
       if (e.pointerType === 'pen') {
+        const now = performance.now();
         if (e.pressure === 0 && (e.buttons > 0 || isSPenBarrelButton(e))) {
-          hoverBarrelUntilRef.current = performance.now() + 900;
+          hoverBarrelUntilRef.current = now + 1100;
+          hoverZeroSinceRef.current = 0;
         } else if (e.pressure === 0 && e.buttons === 0) {
-          hoverBarrelUntilRef.current = 0;
+          if (!hoverZeroSinceRef.current) hoverZeroSinceRef.current = now;
+          if (
+            now - hoverZeroSinceRef.current >= 450 &&
+            now > contextArmedUntilRef.current
+          ) {
+            hoverBarrelUntilRef.current = 0;
+          }
         }
       }
       return;
@@ -303,7 +317,9 @@ export default function HandwritingPad({ initialDataUrl = '', onChangeDataUrl })
         className="handwriting-pad-canvas"
         onContextMenu={(e) => {
           e.preventDefault();
-          hoverBarrelUntilRef.current = performance.now() + 1800;
+          const until = performance.now() + 2200;
+          hoverBarrelUntilRef.current = until;
+          contextArmedUntilRef.current = until;
         }}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
