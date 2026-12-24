@@ -172,6 +172,14 @@ export default function App() {
   const userTouchingScrollRef = useRef(false);
   const cameraTargetYRef = useRef(null);
   const cameraRafRef = useRef(0);
+  const followTeleprompterRef = useRef({
+    verse: 0,
+    progress: 0,
+    lastDocY: null,
+    lastSpeechTs: 0,
+    liveVelPxSec: 20,
+    smoothVelPxSec: 0,
+  });
   const followRecRef = useRef(null);
   const followActiveRef = useRef(false);
   const followRestartTimerRef = useRef(null);
@@ -354,24 +362,158 @@ export default function App() {
     }
   }, []);
 
-  // Cancel smooth camera immediately whenever the user manually scrolls during Follow-Reading
+  // One-shot smooth scroll used ONLY when user manually taps a verse to reposition
+  const scrollToReadingVerseOnce = useCallback((verseNum) => {
+    const el = document.getElementById(`verse-${verseNum}`);
+    if (!el) return;
+    const vh = window.innerHeight || 780;
+    const rect = el.getBoundingClientRect();
+    const desiredTop = Math.max(162, Math.round(vh * 0.30));
+    const maxScroll = Math.max(0, document.documentElement.scrollHeight - vh);
+    const nextTarget = Math.max(
+      0,
+      Math.min(maxScroll, Math.round(window.scrollY + rect.top - desiredTop))
+    );
+    if (Math.abs(nextTarget - window.scrollY) < 12) return;
+
+    cameraTargetYRef.current = nextTarget;
+    if (cameraRafRef.current) return;
+
+    let prevTs = 0;
+    let carry = 0;
+    const glide = (now) => {
+      if (cameraTargetYRef.current === null || userTouchingScrollRef.current) {
+        cameraRafRef.current = 0;
+        return;
+      }
+      if (!prevTs) prevTs = now;
+      const dt = Math.min(0.05, Math.max(0.008, (now - prevTs) / 1000));
+      prevTs = now;
+
+      const target = cameraTargetYRef.current;
+      const diff = target - window.scrollY;
+      if (Math.abs(diff) <= 1.2) {
+        window.scrollTo({ top: target, behavior: 'auto' });
+        cameraTargetYRef.current = null;
+        cameraRafRef.current = 0;
+        return;
+      }
+      const maxStep = 720 * dt;
+      const step = Math.max(-maxStep, Math.min(maxStep, diff * Math.min(0.24, dt * 7.2)));
+      carry += step;
+      const whole = Math.trunc(carry);
+      if (whole !== 0) {
+        carry -= whole;
+        window.scrollBy({ top: whole, left: 0, behavior: 'auto' });
+      }
+      cameraRafRef.current = requestAnimationFrame(glide);
+    };
+
+    cameraRafRef.current = requestAnimationFrame(glide);
+  }, []);
+
+  // Continuous 60fps Speed-Synced Teleprompter for Follow-Reading mode:
+  // - Scrolls continuously (no dead-zone jumps!), matching the user's real-time reading velocity:
+  //   faster reading smoothly accelerates scroll; slower reading slows down; pausing coasts cleanly to 0.
   useEffect(() => {
-    if (!followReading) return undefined;
+    if (!followReading || activeTab !== 'read') return undefined;
+
+    let rafId = 0;
+    let lastTs = 0;
+    let carryPx = 0;
+    let userPauseUntil = 0;
+
+    const isControlTouch = (ev) => Boolean(ev?.target?.closest?.('.recording-sticky-bar'));
     const onTouchStart = (ev) => {
-      if (ev?.target?.closest?.('.recording-sticky-bar')) return;
+      if (isControlTouch(ev)) return;
       userTouchingScrollRef.current = true;
+      userPauseUntil = performance.now() + 900;
+      followTeleprompterRef.current.smoothVelPxSec = 0;
       cancelCameraScroll();
     };
     const onTouchEnd = (ev) => {
-      if (ev?.target?.closest?.('.recording-sticky-bar')) return;
+      if (isControlTouch(ev)) return;
       userTouchingScrollRef.current = false;
+      userPauseUntil = performance.now() + 700;
     };
-    const onWheel = () => cancelCameraScroll();
+    const onWheel = () => {
+      userPauseUntil = performance.now() + 900;
+      followTeleprompterRef.current.smoothVelPxSec = 0;
+      cancelCameraScroll();
+    };
+
     window.addEventListener('touchstart', onTouchStart, { passive: true });
     window.addEventListener('touchend', onTouchEnd, { passive: true });
     window.addEventListener('touchcancel', onTouchEnd, { passive: true });
     window.addEventListener('wheel', onWheel, { passive: true });
+
+    const tick = (now) => {
+      if (!lastTs) lastTs = now;
+      const dtSec = Math.min(0.08, Math.max(0.004, (now - lastTs) / 1000));
+      lastTs = now;
+
+      const tp = followTeleprompterRef.current;
+      if (
+        tp.verse > 0 &&
+        !userTouchingScrollRef.current &&
+        now >= userPauseUntil &&
+        cameraTargetYRef.current === null
+      ) {
+        const el = document.getElementById(`verse-${tp.verse}`);
+        if (el) {
+          const vh = window.innerHeight || 780;
+          const rect = el.getBoundingClientRect();
+          const focalY = Math.max(162, Math.round(vh * 0.32));
+          const intraOffset = Math.max(0, Math.min(1, tp.progress)) * Math.max(0, rect.height - 28);
+          const lineY = rect.top + intraOffset;
+          const errorPx = lineY - focalY;
+
+          const silenceMs = tp.lastSpeechTs ? now - tp.lastSpeechTs : 9999;
+          let coastFactor = 1;
+          if (silenceMs > 900) {
+            coastFactor = Math.max(0, 1 - (silenceMs - 900) / 550);
+          }
+
+          // Feedforward measured reading velocity + proportional focal-line sync:
+          // - Reading faster -> higher liveVelPxSec & positive errorPx -> smooth speed-up
+          // - Reading slower -> lower liveVelPxSec & negative errorPx -> smooth slow-down / wait
+          // - Paused -> coasts smoothly down to 0 px/s
+          let targetVel = 0;
+          if (coastFactor > 0) {
+            const baseFeed = tp.liveVelPxSec * coastFactor;
+            if (errorPx >= -18) {
+              targetVel = Math.max(0, baseFeed + errorPx * 2.2);
+            } else {
+              // Scroll crept slightly ahead of reader -> slow down smoothly and let reader catch up
+              targetVel = Math.max(0, baseFeed * Math.max(0, 1 + errorPx / 70));
+            }
+            targetVel = Math.min(260, targetVel);
+          } else if (errorPx > 45) {
+            // Even right after a pause, if reader ended well below focal line, finish gentle catch-up
+            targetVel = Math.min(140, errorPx * 1.6);
+          }
+
+          tp.smoothVelPxSec += (targetVel - tp.smoothVelPxSec) * Math.min(1, dtSec * 6.2);
+
+          const maxScroll = Math.max(0, document.documentElement.scrollHeight - vh);
+          if (tp.smoothVelPxSec > 0.4 && window.scrollY < maxScroll - 0.5) {
+            carryPx += tp.smoothVelPxSec * dtSec;
+            const wholePx = Math.trunc(carryPx);
+            if (wholePx >= 1) {
+              carryPx -= wholePx;
+              window.scrollBy({ top: wholePx, left: 0, behavior: 'auto' });
+            }
+          }
+        }
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+
     return () => {
+      cancelAnimationFrame(rafId);
       userTouchingScrollRef.current = false;
       cancelCameraScroll();
       window.removeEventListener('touchstart', onTouchStart);
@@ -379,74 +521,7 @@ export default function App() {
       window.removeEventListener('touchcancel', onTouchEnd);
       window.removeEventListener('wheel', onWheel);
     };
-  }, [followReading, cancelCameraScroll]);
-
-  // Unified Comfort-Zone Smooth Camera:
-  // - Keeps text 100% motionless while active reading line is inside the calm reading zone (21%~54% viewport).
-  // - Only glides smoothly via a single rAF exponential ease-out when the reading line leaves the comfort zone
-  //   (or when user explicitly taps a verse), eliminating all jerky overlapping native smooth-scroll fights!
-  const ensureReadingLineInComfortZone = useCallback(
-    (verseNum, charProgress = 0, forceAlign = false) => {
-      if (!forceAlign && userTouchingScrollRef.current) return;
-      const el = document.getElementById(`verse-${verseNum}`);
-      if (!el) return;
-
-      const vh = window.innerHeight || 780;
-      const rect = el.getBoundingClientRect();
-      const intraOffset = Math.max(0, Math.min(1, charProgress)) * Math.max(0, rect.height - 44);
-      const lineY = rect.top + intraOffset;
-
-      const topBound = Math.max(155, Math.round(vh * 0.21));
-      const bottomBound = Math.round(vh * 0.54);
-
-      if (!forceAlign && lineY >= topBound && lineY <= bottomBound) {
-        return;
-      }
-
-      const desiredLineY = Math.max(162, Math.round(vh * 0.28));
-      const maxScroll = Math.max(0, document.documentElement.scrollHeight - vh);
-      const nextTarget = Math.max(
-        0,
-        Math.min(maxScroll, Math.round(window.scrollY + lineY - desiredLineY))
-      );
-
-      if (Math.abs(nextTarget - window.scrollY) < 16) return;
-
-      cameraTargetYRef.current = nextTarget;
-      if (cameraRafRef.current) return;
-
-      let prevTs = 0;
-      const glide = (now) => {
-        if (cameraTargetYRef.current === null || userTouchingScrollRef.current) {
-          cameraRafRef.current = 0;
-          return;
-        }
-        if (!prevTs) prevTs = now;
-        const dt = Math.min(0.05, Math.max(0.008, (now - prevTs) / 1000));
-        prevTs = now;
-
-        const target = cameraTargetYRef.current;
-        const diff = target - window.scrollY;
-        if (Math.abs(diff) <= 1.2) {
-          window.scrollTo({ top: target, behavior: 'auto' });
-          cameraTargetYRef.current = null;
-          cameraRafRef.current = 0;
-          return;
-        }
-
-        const maxStep = 680 * dt;
-        const rawStep = diff * Math.min(0.22, dt * 6.5);
-        const step = Math.max(-maxStep, Math.min(maxStep, rawStep));
-        // Ensure minimum visual progression so ease-out never crawls endlessly at sub-pixel speed
-        const nudged = Math.abs(step) < 0.7 ? Math.sign(diff) * 0.7 : step;
-        window.scrollTo({ top: window.scrollY + nudged, behavior: 'auto' });
-        cameraRafRef.current = requestAnimationFrame(glide);
-      };
-
-      cameraRafRef.current = requestAnimationFrame(glide);
-    },
-    []
-  );
+  }, [followReading, activeTab, cancelCameraScroll]);
 
   const handleToggleFollowReading = useCallback(() => {
     if (followActiveRef.current) {
@@ -488,6 +563,14 @@ export default function App() {
     });
     followTrackerRef.current = tracker;
     followActiveRef.current = true;
+    followTeleprompterRef.current = {
+      verse: 0,
+      progress: 0,
+      lastDocY: null,
+      lastSpeechTs: 0,
+      liveVelPxSec: 22,
+      smoothVelPxSec: 0,
+    };
     trackedVerseRef.current = startV;
     setReadingSync(tracker.getSnapshot());
     setFollowReading(true);
@@ -532,6 +615,7 @@ export default function App() {
           });
 
           if (res.changed && res.confirmedVerse > 0) {
+            const now = performance.now();
             trackedVerseRef.current = res.confirmedVerse;
             setReadingSync({
               anchorVerse: res.anchorVerse,
@@ -539,7 +623,27 @@ export default function App() {
               confirmedCharEnd: res.confirmedCharEnd,
               confidence: res.confidence,
             });
-            ensureReadingLineInComfortZone(res.confirmedVerse, res.progressInVerse, false);
+
+            // Measure live reading velocity in document px/sec to drive continuous teleprompter sync!
+            const tp = followTeleprompterRef.current;
+            const el = document.getElementById(`verse-${res.confirmedVerse}`);
+            if (el) {
+              const rect = el.getBoundingClientRect();
+              const intra = Math.max(0, Math.min(1, res.progressInVerse)) * Math.max(0, rect.height - 28);
+              const docY = window.scrollY + rect.top + intra;
+              if (tp.lastDocY !== null && tp.lastSpeechTs > 0) {
+                const dt = (now - tp.lastSpeechTs) / 1000;
+                const dy = docY - tp.lastDocY;
+                if (dt >= 0.12 && dt <= 4.0 && dy >= 0) {
+                  const instVel = Math.max(6, Math.min(190, dy / dt));
+                  tp.liveVelPxSec = tp.liveVelPxSec * 0.58 + instVel * 0.42;
+                }
+              }
+              tp.lastDocY = docY;
+            }
+            tp.verse = res.confirmedVerse;
+            tp.progress = res.progressInVerse;
+            tp.lastSpeechTs = now;
           }
         };
 
@@ -573,8 +677,8 @@ export default function App() {
     }
 
     launchFollowSession();
-    showToast('실시간 따라읽기 시작! 화면에 보이는 어느 절부터 읽어도 바로 찾아 굵게 표시합니다.');
-  }, [recState, cancelCameraScroll, stopFollowReading, ensureReadingLineInComfortZone, showToast]);
+    showToast('실시간 따라읽기 시작! 읽는 속도에 맞춰 스크롤이 연속으로 따라갑니다.');
+  }, [recState, cancelCameraScroll, stopFollowReading, showToast]);
 
   // 1-tap instant reading anchor reposition while recording or follow-reading
   const handleSelectReadingVerse = useCallback(
@@ -588,6 +692,14 @@ export default function App() {
         pauseRemainSec: 0,
         hasSpoken: false,
       };
+      followTeleprompterRef.current = {
+        verse: vNum,
+        progress: 0,
+        lastDocY: null,
+        lastSpeechTs: 0,
+        liveVelPxSec: followTeleprompterRef.current.liveVelPxSec || 22,
+        smoothVelPxSec: 0,
+      };
       trackedVerseRef.current = vNum;
       if (followTrackerRef.current) {
         const snap = followTrackerRef.current.setAnchorVerse(vNum);
@@ -600,10 +712,10 @@ export default function App() {
           confidence: 0,
         });
       }
-      ensureReadingLineInComfortZone(vNum, 0, true);
+      scrollToReadingVerseOnce(vNum);
       showToast(`${vNum}절부터 이어서 추적합니다.`);
     },
-    [bookId, chapter, ensureReadingLineInComfortZone, showToast]
+    [bookId, chapter, scrollToReadingVerseOnce, showToast]
   );
 
   const handleStartRecording = useCallback(async () => {
@@ -796,12 +908,10 @@ export default function App() {
     settings.lineHeight,
   ]);
 
-  // Syllable-weighted voice-band reading cursor + smooth target scroll while recording!
-  // - Tracks exact Korean character count per verse (short vs long verses stay accurately paced,
-  //   all the way from verse 1 through the very last verse of the chapter).
-  // - Uses 300~3400Hz voice-band energy from MediaRecorder's own stream (zero Android mic conflict,
-  //   zero beep!) and freezes cleanly within ~340ms whenever the reader stops speaking.
-  // - Smoothly glides the page to keep the active verse near 34% viewport height.
+  // Continuous Speed-Synced Teleprompter + Syllable-Onset Pace Tracker while recording!
+  // - Measures real-time syllable-onset rate (2~10 syl/sec) from 300~3400Hz voice-band energy:
+  //   reading faster smoothly accelerates cursor & scroll; reading slower eases down; silence coasts to 0.
+  // - Scrolls continuously at 60fps with sub-pixel carryPx accumulation (no dead-zone jumps!).
   useEffect(() => {
     if (recState === 'idle' || activeTab !== 'read') {
       return undefined;
@@ -814,6 +924,18 @@ export default function App() {
     let userPauseUntil = 0;
     let voiceFlag = false;
     let lastUiSyncTs = 0;
+
+    // Live syllable-onset rate estimator (tracks vocal energy peaks >= 95ms apart over a 2.2s window)
+    let fastEnv = 0;
+    let slowEnv = 0;
+    let wasRisingPeak = false;
+    let lastOnsetTs = 0;
+    const onsetTimestamps = [];
+    let adaptivePaceRatio = 1.0; // 0.55x (slow) ~ 1.85x (fast) around user's base speed
+
+    // Continuous smooth teleprompter velocity & sub-pixel accumulator
+    let smoothScrollVel = 0;
+    let carryPx = 0;
 
     // Initialize cursor at first visible verse on recording start or chapter change
     const versesInit = currentVersesRef.current || [];
@@ -853,11 +975,13 @@ export default function App() {
 
     const onWheel = () => {
       cancelCameraScroll();
+      smoothScrollVel = 0;
       userPauseUntil = performance.now() + 900;
     };
     const onTouchStart = (ev) => {
       if (isControlTouch(ev)) return;
       cancelCameraScroll();
+      smoothScrollVel = 0;
       userTouchingScrollRef.current = true;
       userPauseUntil = performance.now() + 900;
     };
@@ -877,7 +1001,7 @@ export default function App() {
 
     const step = (now) => {
       if (!lastTs) lastTs = now;
-      const dtSec = Math.min(0.1, Math.max(0, (now - lastTs) / 1000));
+      const dtSec = Math.min(0.08, Math.max(0.004, (now - lastTs) / 1000));
       lastTs = now;
 
       const versesList = currentVersesRef.current || [];
@@ -897,34 +1021,68 @@ export default function App() {
           lastVoiceTs = now;
         }
 
+        // Detect live syllable onsets (vocal envelope peaks spaced >= 95ms apart)
+        fastEnv = fastEnv * 0.62 + lv * 0.38;
+        slowEnv = slowEnv * 0.92 + lv * 0.08;
+        const isPeak = lv >= speechThreshold && fastEnv > slowEnv * 1.18;
+        if (isPeak && !wasRisingPeak && now - lastOnsetTs >= 95) {
+          lastOnsetTs = now;
+          onsetTimestamps.push(now);
+        }
+        wasRisingPeak = isPeak;
+
+        // Prune onsets older than 2.2 seconds
+        while (onsetTimestamps.length > 0 && now - onsetTimestamps[0] > 2200) {
+          onsetTimestamps.shift();
+        }
+
         let speakingNow = true;
+        let coastFactor = 1;
         if (cfg.voiceSync) {
           const silenceMs = lastVoiceTs ? now - lastVoiceTs : 9999;
-          speakingNow = silenceMs <= 380;
+          speakingNow = silenceMs <= 420;
+          if (silenceMs <= 420) {
+            coastFactor = 1;
+          } else if (silenceMs < 820) {
+            coastFactor = 1 - (silenceMs - 420) / 400;
+          } else {
+            coastFactor = 0;
+          }
           if (speakingNow !== voiceFlag) {
             voiceFlag = speakingNow;
             setTrackerStatus(speakingNow ? 'speaking' : 'idle');
           }
-        } else if (!voiceFlag) {
-          voiceFlag = true;
-          setTrackerStatus('speaking');
+
+          // Smoothly adapt pace multiplier to speaker's actual syllable rate (baseline ~5.2 syl/s)
+          if (speakingNow && onsetTimestamps.length >= 3) {
+            const spanSec = Math.max(0.7, (now - onsetTimestamps[0]) / 1000);
+            const measuredSylPerSec = onsetTimestamps.length / spanSec;
+            const targetRatio = Math.max(0.55, Math.min(1.85, measuredSylPerSec / 5.2));
+            adaptivePaceRatio = adaptivePaceRatio * 0.93 + targetRatio * 0.07;
+          }
+        } else {
+          adaptivePaceRatio = 1.0;
+          if (!voiceFlag) {
+            voiceFlag = true;
+            setTrackerStatus('speaking');
+          }
         }
 
-        // Advance syllable reading cursor proportional to actual Korean character count
+        // Advance syllable reading cursor proportional to actual Korean character count & live pace
         const cur = recCursorRef.current;
+        const liveCharsPerSec = 5.8 * cfg.speed * adaptivePaceRatio;
         if (speakingNow) {
           cur.hasSpoken = true;
           if (cur.pauseRemainSec > 0) {
             cur.pauseRemainSec = Math.max(0, cur.pauseRemainSec - dtSec);
           } else {
             const vText = versesList[cur.verse - 1] || '';
-            const charsPerSec = 6.2 * cfg.speed;
-            cur.charFloat += charsPerSec * dtSec;
+            cur.charFloat += liveCharsPerSec * dtSec;
             if (cur.charFloat >= Math.max(5, vText.length)) {
               if (cur.verse < versesList.length) {
                 cur.verse += 1;
                 cur.charFloat = 0;
-                cur.pauseRemainSec = 0.22 / Math.max(0.6, cfg.speed);
+                cur.pauseRemainSec = 0.2 / Math.max(0.6, cfg.speed * adaptivePaceRatio);
               } else {
                 cur.charFloat = vText.length;
               }
@@ -932,7 +1090,7 @@ export default function App() {
           }
         }
 
-        // Push progressive completed-word position to React UI & glide comfort-zone camera smoothly
+        // Push progressive completed-word position to React UI at ~9Hz
         if (cur.hasSpoken && (cur.verse !== lastEmittedVerse || now - lastUiSyncTs >= 110)) {
           lastUiSyncTs = now;
           const curText = versesList[cur.verse - 1] || '';
@@ -947,9 +1105,51 @@ export default function App() {
               confirmedCharEnd: completedEnd,
               confidence: 1,
             });
-            if (settings.recordAutoScroll && !userTouchingScrollRef.current && now >= userPauseUntil) {
-              const prog = curText.length > 0 ? Math.min(1, cur.charFloat / curText.length) : 0;
-              ensureReadingLineInComfortZone(cur.verse, prog, false);
+          }
+        }
+
+        // Continuous 60fps Speed-Synced Teleprompter Scroll (no dead-zone jumps!)
+        if (
+          settings.recordAutoScroll &&
+          !userTouchingScrollRef.current &&
+          now >= userPauseUntil &&
+          cameraTargetYRef.current === null
+        ) {
+          const el = document.getElementById(`verse-${cur.verse}`);
+          if (el) {
+            const vh = window.innerHeight || 780;
+            const rect = el.getBoundingClientRect();
+            const vLen = Math.max(6, (versesList[cur.verse - 1] || '').length);
+            const prog = Math.min(1, cur.charFloat / vLen);
+            const focalY = Math.max(162, Math.round(vh * 0.32));
+            const lineY = rect.top + prog * Math.max(0, rect.height - 24);
+            const errorPx = lineY - focalY;
+
+            // Compute natural feedforward scroll velocity matching this verse's pixel height & live reading rate
+            const pxPerChar = Math.max(0.8, rect.height / vLen);
+            const feedVel = pxPerChar * liveCharsPerSec * coastFactor;
+
+            let targetVel = 0;
+            if (coastFactor > 0) {
+              if (errorPx >= -16) {
+                targetVel = Math.max(0, feedVel + errorPx * 2.1);
+              } else {
+                // Reading line is still above focal line (e.g. top of chapter) -> ease softly until reaching focal line
+                targetVel = Math.max(0, feedVel * Math.max(0, 1 + errorPx / 65));
+              }
+              targetVel = Math.min(240, targetVel);
+            }
+
+            smoothScrollVel += (targetVel - smoothScrollVel) * Math.min(1, dtSec * 6.0);
+
+            const maxScroll = Math.max(0, document.documentElement.scrollHeight - vh);
+            if (smoothScrollVel > 0.35 && window.scrollY < maxScroll - 0.5) {
+              carryPx += smoothScrollVel * dtSec;
+              const wholePx = Math.trunc(carryPx);
+              if (wholePx >= 1) {
+                carryPx -= wholePx;
+                window.scrollBy({ top: wholePx, left: 0, behavior: 'auto' });
+              }
             }
           }
         }
@@ -969,7 +1169,7 @@ export default function App() {
       window.removeEventListener('touchend', onTouchEnd);
       window.removeEventListener('touchcancel', onTouchEnd);
     };
-  }, [recState, activeTab, settings.recordAutoScroll, bookId, chapter, cancelCameraScroll, ensureReadingLineInComfortZone]);
+  }, [recState, activeTab, settings.recordAutoScroll, bookId, chapter, cancelCameraScroll]);
 
   const handleSelectPreferredFolder = useCallback(async () => {
     if (typeof window.showDirectoryPicker !== 'function') return;
