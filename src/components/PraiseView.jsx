@@ -11,13 +11,18 @@ import {
   Search,
   Sparkles,
   Trash2,
+  Volume2,
   X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import { PUBLIC_HYMNS } from '../data/publicHymns';
 import { formatVerseRef } from '../data/booksMeta';
-import { identifyPraiseWithGemini, matchPraiseLocally } from '../utils/hymnRecognizer';
+import {
+  identifyPraiseFromAudioWithGemini,
+  identifyPraiseWithGemini,
+  matchPraiseLocally,
+} from '../utils/hymnRecognizer';
 import SheetMusicSvg from './SheetMusicSvg';
 
 function CustomSheetViewer({ sheet, onDelete, onClose }) {
@@ -136,19 +141,33 @@ function CustomSheetViewer({ sheet, onDelete, onClose }) {
   );
 }
 
+const MUSIC_CAPTURE_SECONDS = 8;
+const EMPTY_BARS = Array.from({ length: 14 }, () => 8);
+
 export default function PraiseView({
   customSheets = [],
   geminiConfig,
+  isRecording = false,
   onSaveSheet,
   onDeleteSheet,
   onJumpToVerse,
+  onOpenAiSettings,
   onNotify,
 }) {
+  const hasGeminiKey = Boolean(geminiConfig?.apiKey);
+  const [listenMode, setListenMode] = useState(() => (hasGeminiKey ? 'music' : 'speech')); // 'music' | 'speech'
   const [listening, setListening] = useState(false);
+  const [musicListening, setMusicListening] = useState(false);
+  const [musicElapsedSec, setMusicElapsedSec] = useState(0);
+  const [musicSignalDetected, setMusicSignalDetected] = useState(false);
+  const [audioBars, setAudioBars] = useState(EMPTY_BARS);
+  const [noSpeechHint, setNoSpeechHint] = useState(false);
   const [transcript, setTranscript] = useState('');
   const [searchInput, setSearchInput] = useState('');
-  const [statusMsg, setStatusMsg] = useState(
-    '마이크를 누르고 찬양 제목·찬송가 번호·가사 한 소절을 불러보세요.'
+  const [statusMsg, setStatusMsg] = useState(() =>
+    hasGeminiKey
+      ? '다른 폰·스피커에서 노래가 나오면 버튼을 눌러 8초간 들려주세요.'
+      : '마이크를 누르고 찬양 제목·찬송가 번호·가사를 말로 불러보세요.'
   );
   const [aiLoading, setAiLoading] = useState(false);
   const [aiIdentified, setAiIdentified] = useState(null);
@@ -165,26 +184,109 @@ export default function PraiseView({
   const recognitionRef = useRef(null);
   const wantListeningRef = useRef(false);
   const restartTimerRef = useRef(null);
+  const autoSearchTimerRef = useRef(null);
+  const noSpeechTimerRef = useRef(null);
+  const abortRetriesRef = useRef(0);
   const accumulatedRef = useRef('');
   const latestDisplayRef = useRef('');
   const fileInputRef = useRef(null);
+
+  // Raw music audio capture refs
+  const mediaStreamRef = useRef(null);
+  const mediaRecorderRef = useRef(null);
+  const musicChunksRef = useRef([]);
+  const musicAudioCtxRef = useRef(null);
+  const musicMeterRafRef = useRef(null);
+  const musicCountdownTimerRef = useRef(null);
+  const musicAutoStopTimerRef = useRef(null);
+  const musicPeakRmsRef = useRef(0);
+  const musicCanceledRef = useRef(false);
 
   const SpeechRec =
     typeof window !== 'undefined'
       ? window.SpeechRecognition || window.webkitSpeechRecognition
       : null;
 
-  const stopListening = useCallback(() => {
-    wantListeningRef.current = false;
+  const clearTimers = useCallback(() => {
     if (restartTimerRef.current) {
       clearTimeout(restartTimerRef.current);
       restartTimerRef.current = null;
     }
+    if (autoSearchTimerRef.current) {
+      clearTimeout(autoSearchTimerRef.current);
+      autoSearchTimerRef.current = null;
+    }
+    if (noSpeechTimerRef.current) {
+      clearTimeout(noSpeechTimerRef.current);
+      noSpeechTimerRef.current = null;
+    }
+  }, []);
+
+  const cleanupMusicAudioResources = useCallback(() => {
+    if (musicMeterRafRef.current) {
+      cancelAnimationFrame(musicMeterRafRef.current);
+      musicMeterRafRef.current = null;
+    }
+    if (musicCountdownTimerRef.current) {
+      clearInterval(musicCountdownTimerRef.current);
+      musicCountdownTimerRef.current = null;
+    }
+    if (musicAutoStopTimerRef.current) {
+      clearTimeout(musicAutoStopTimerRef.current);
+      musicAutoStopTimerRef.current = null;
+    }
+    if (musicAudioCtxRef.current) {
+      try {
+        musicAudioCtxRef.current.close();
+      } catch {
+        // Ignore close error
+      }
+      musicAudioCtxRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((t) => {
+        try {
+          t.stop();
+        } catch {
+          // Ignore track stop error
+        }
+      });
+      mediaStreamRef.current = null;
+    }
+    setAudioBars(EMPTY_BARS);
+  }, []);
+
+  const stopMusicListening = useCallback(
+    (cancelAnalysis = true) => {
+      musicCanceledRef.current = cancelAnalysis;
+      const mr = mediaRecorderRef.current;
+      if (mr && mr.state !== 'inactive') {
+        try {
+          mr.stop();
+        } catch {
+          cleanupMusicAudioResources();
+        }
+      } else {
+        cleanupMusicAudioResources();
+      }
+      mediaRecorderRef.current = null;
+      setMusicListening(false);
+    },
+    [cleanupMusicAudioResources]
+  );
+
+  const stopListening = useCallback(() => {
+    wantListeningRef.current = false;
+    clearTimers();
     if (recognitionRef.current) {
       try {
+        recognitionRef.current.onstart = null;
+        recognitionRef.current.onaudiostart = null;
+        recognitionRef.current.onspeechstart = null;
         recognitionRef.current.onend = null;
         recognitionRef.current.onerror = null;
         recognitionRef.current.onresult = null;
+        recognitionRef.current.abort?.();
         recognitionRef.current.stop();
       } catch {
         // Ignore already stopped
@@ -192,16 +294,66 @@ export default function PraiseView({
       recognitionRef.current = null;
     }
     setListening(false);
-  }, []);
+  }, [clearTimers]);
 
-  useEffect(() => () => stopListening(), [stopListening]);
+  useEffect(
+    () => () => {
+      stopListening();
+      stopMusicListening(true);
+    },
+    [stopListening, stopMusicListening]
+  );
+
+  const applyAiPraiseResult = useCallback(
+    (info) => {
+      if (!info || (!info.title && !info.heardLyrics)) {
+        setStatusMsg(
+          '찬양곡을 판별하지 못했습니다. 스피커에 조금 더 가까이 대거나 가사가 잘 나오는 구간(후렴)을 들려주세요.'
+        );
+        return;
+      }
+      if (info.heardLyrics) {
+        setTranscript(info.heardLyrics);
+      } else if (info.title) {
+        setTranscript(info.title);
+      }
+
+      const combinedForLocal = `${info.title || ''} ${info.hymnRef || ''} ${info.heardLyrics || ''}`.trim();
+      const localHit = matchPraiseLocally(combinedForLocal, customSheets);
+      if (localHit) {
+        setActiveSelection(localHit);
+        setAiIdentified(info.heardLyrics ? info : null);
+        const title = localHit.type === 'custom' ? localHit.item.title : localHit.item.titleKo;
+        setStatusMsg(`인식 완료: "${title}" 악보를 바로 열었습니다.`);
+      } else if (info.title) {
+        setAiIdentified(info);
+        setActiveSelection(null);
+        setStatusMsg(
+          `곡 인식: "${info.title}" — 내 악보함에 등록하거나 아래에서 악보를 찾아보세요.`
+        );
+      } else {
+        setAiIdentified({
+          title: info.heardLyrics,
+          artist: '',
+          hymnRef: '',
+          key: info.key || '',
+          bpm: info.bpm || null,
+          heardLyrics: info.heardLyrics,
+          summary: '들린 가사로 곡 제목을 확정하지 못했습니다. 아래 "웹에서 악보 검색"으로 바로 찾아보세요.',
+        });
+        setActiveSelection(null);
+        setStatusMsg('가사는 들렸으나 곡 제목을 확정하지 못했습니다. 아래 버튼으로 검색해 보세요.');
+      }
+    },
+    [customSheets]
+  );
 
   const recognizeQuery = useCallback(
     async (rawQuery, isFinal = true) => {
       const clean = String(rawQuery || '').trim();
-      if (!clean) return;
+      if (!clean) return false;
 
-      // 1 & 2. Instant match against user's uploaded sheets & built-in public-domain hymns
+      // 1 & 2. Instant fuzzy / phonetic Jamo / spoken-number match against user's uploaded sheets & built-in hymns
       const localHit = matchPraiseLocally(clean, customSheets);
       if (localHit) {
         setActiveSelection(localHit);
@@ -209,10 +361,10 @@ export default function PraiseView({
         const title = localHit.type === 'custom' ? localHit.item.title : localHit.item.titleKo;
         setStatusMsg(`인식 완료: "${title}" 악보를 열었습니다.`);
         stopListening();
-        return;
+        return true;
       }
 
-      if (!isFinal) return;
+      if (!isFinal) return false;
 
       // 3. Gemini AI identification for any modern CCM / Korean hymn
       if (geminiConfig?.apiKey) {
@@ -221,28 +373,10 @@ export default function PraiseView({
         try {
           const info = await identifyPraiseWithGemini({
             apiKey: geminiConfig.apiKey,
-            model: geminiConfig.model || 'gemini-3.5-flash-lite',
+            model: geminiConfig.model || 'gemini-2.5-flash',
             transcript: clean,
           });
-          if (info) {
-            setAiIdentified(info);
-            // Also re-check if AI-resolved canonical title matches any built-in or user sheet!
-            const secondHit = matchPraiseLocally(
-              `${info.title} ${info.hymnRef}`,
-              customSheets
-            );
-            if (secondHit) {
-              setActiveSelection(secondHit);
-              setStatusMsg(`AI 인식 완료: "${info.title}" 악보를 바로 열었습니다.`);
-            } else {
-              setActiveSelection(null);
-              setStatusMsg(
-                `곡 인식: "${info.title}" — 내 악보함에 등록하거나 아래에서 악보를 찾아보세요.`
-              );
-            }
-          } else {
-            setStatusMsg('일치하는 찬양곡을 찾지 못했습니다. 제목이나 가사를 조금 더 또렷하게 말해 보세요.');
-          }
+          applyAiPraiseResult(info);
         } catch (err) {
           setStatusMsg(err?.message || 'AI 찬양 인식 중 오류가 발생했습니다.');
         } finally {
@@ -255,13 +389,213 @@ export default function PraiseView({
           hymnRef: '',
           key: '',
           summary:
-            '기본 수록 고전 찬송가(12곡)나 내 악보함에 없는 곡입니다. 악보 이미지를 내 악보함에 등록해 두면 다음부터 음성으로 바로 열립니다.',
+            '기본 수록 고전 찬송가(12곡)나 내 악보함에 없는 곡입니다. 아래 "웹에서 악보 검색"으로 바로 찾거나, 악보 이미지를 내 악보함에 등록해 두면 다음부터 음성으로 바로 열립니다.',
         });
-        setStatusMsg(`"${clean}" — 내 악보함에 등록하거나 외부 검색으로 악보를 확인해 보세요.`);
+        setStatusMsg(`"${clean}" 인식 완료 — 아래에서 악보를 검색하거나 내 악보함에 등록해 보세요.`);
       }
+      return true;
     },
-    [customSheets, geminiConfig, stopListening]
+    [customSheets, geminiConfig, stopListening, applyAiPraiseResult]
   );
+
+  const startMusicListening = useCallback(async () => {
+    if (isRecording) {
+      setStatusMsg('성경 읽기 녹음이 진행 중이라 마이크를 사용할 수 없습니다. 상단 바에서 녹음을 먼저 정지해 주세요.');
+      onNotify?.('성경 녹음을 먼저 정지한 뒤 찬양 인식을 사용해 주세요.');
+      return;
+    }
+    if (!geminiConfig?.apiKey) {
+      setStatusMsg(
+        '다른 폰·스피커에서 나오는 반주 포함 노래를 직접 듣고 인식하려면 무료 Gemini AI 키 연결이 필요합니다.'
+      );
+      onNotify?.('무료 Gemini AI 키를 연결하면 스피커 음악을 바로 인식할 수 있습니다.');
+      return;
+    }
+    if (!navigator?.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setStatusMsg('현재 브라우저에서 오디오 녹음을 지원하지 않습니다. "말로 찾기"나 아래 검색창을 이용해 주세요.');
+      return;
+    }
+
+    stopListening();
+    stopMusicListening(true);
+
+    musicCanceledRef.current = false;
+    musicChunksRef.current = [];
+    musicPeakRmsRef.current = 0;
+    setTranscript('');
+    setAiIdentified(null);
+    setNoSpeechHint(false);
+    setMusicElapsedSec(0);
+    setMusicSignalDetected(false);
+    setStatusMsg('마이크를 음악 수신 모드(잡음 제거 끔)로 여는 중...');
+
+    let stream = null;
+    try {
+      try {
+        // Turn off speech noiseSuppression & echoCancellation so instruments/melody are preserved!
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false,
+          },
+        });
+      } catch {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      }
+    } catch (err) {
+      const name = err?.name || '';
+      if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+        setStatusMsg('마이크 권한이 차단되어 있습니다. 브라우저 주소창 자물쇠 → 마이크를 허용해 주세요.');
+      } else {
+        setStatusMsg(`마이크를 열지 못했습니다 (${err?.message || name || '권한 오류'}).`);
+      }
+      return;
+    }
+
+    mediaStreamRef.current = stream;
+
+    // Real-time 14-bar audio equalizer & loudness monitor so user immediately sees speaker audio arriving
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (AudioCtx) {
+      try {
+        const ctx = new AudioCtx();
+        const source = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.72;
+        source.connect(analyser);
+        musicAudioCtxRef.current = ctx;
+
+        const freqData = new Uint8Array(analyser.frequencyBinCount);
+        const timeData = new Uint8Array(analyser.fftSize);
+        let lastUiUpdate = 0;
+
+        const pumpMeter = (now) => {
+          if (!musicAudioCtxRef.current) return;
+          analyser.getByteFrequencyData(freqData);
+          analyser.getByteTimeDomainData(timeData);
+
+          let sumSq = 0;
+          for (let i = 0; i < timeData.length; i += 1) {
+            const norm = (timeData[i] - 128) / 128;
+            sumSq += norm * norm;
+          }
+          const rms = Math.sqrt(sumSq / timeData.length);
+          if (rms > musicPeakRmsRef.current) musicPeakRmsRef.current = rms;
+
+          if (now - lastUiUpdate > 65) {
+            lastUiUpdate = now;
+            if (rms > 0.015) setMusicSignalDetected(true);
+            const nextBars = [];
+            const binStep = Math.max(1, Math.floor((freqData.length * 0.65) / 14));
+            for (let b = 0; b < 14; b += 1) {
+              const val = freqData[2 + b * binStep] || 0;
+              nextBars.push(Math.max(8, Math.min(100, Math.round((val / 220) * 100))));
+            }
+            setAudioBars(nextBars);
+          }
+          musicMeterRafRef.current = requestAnimationFrame(pumpMeter);
+        };
+        musicMeterRafRef.current = requestAnimationFrame(pumpMeter);
+      } catch {
+        // Visualizer optional; recording still proceeds
+      }
+    }
+
+    const mimeCandidates = [
+      'audio/webm;codecs=opus',
+      'audio/webm',
+      'audio/mp4',
+      'audio/ogg;codecs=opus',
+    ];
+    const chosenMime =
+      mimeCandidates.find((m) => MediaRecorder.isTypeSupported?.(m)) || '';
+
+    let recorder;
+    try {
+      recorder = chosenMime
+        ? new MediaRecorder(stream, { mimeType: chosenMime })
+        : new MediaRecorder(stream);
+    } catch {
+      recorder = new MediaRecorder(stream);
+    }
+
+    recorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) {
+        musicChunksRef.current.push(ev.data);
+      }
+    };
+
+    recorder.onstop = async () => {
+      const wasCanceled = musicCanceledRef.current;
+      const peakRms = musicPeakRmsRef.current;
+      const chunks = musicChunksRef.current.slice();
+      const mimeType = recorder.mimeType || chosenMime || 'audio/webm';
+      cleanupMusicAudioResources();
+      setMusicListening(false);
+
+      if (wasCanceled) {
+        setStatusMsg('음악 듣기를 취소했습니다.');
+        return;
+      }
+
+      const blob = new Blob(chunks, { type: mimeType });
+      if (blob.size < 1200 || peakRms < 0.004) {
+        setStatusMsg(
+          '소리가 거의 녹음되지 않았습니다. 노래가 나오는 다른 폰 스피커에 가까이 대고 볼륨을 조금 높여 다시 시도해 주세요.'
+        );
+        return;
+      }
+
+      setAiLoading(true);
+      setStatusMsg('녹음된 노래·반주에서 가사와 곡 제목을 AI로 분석하는 중...');
+      try {
+        const info = await identifyPraiseFromAudioWithGemini({
+          apiKey: geminiConfig.apiKey,
+          model: geminiConfig.model || 'gemini-2.5-flash',
+          audioBlob: blob,
+        });
+        applyAiPraiseResult(info);
+      } catch (err) {
+        setStatusMsg(err?.message || '오디오 찬양 인식 중 오류가 발생했습니다.');
+      } finally {
+        setAiLoading(false);
+      }
+    };
+
+    mediaRecorderRef.current = recorder;
+    recorder.start(250);
+    setMusicListening(true);
+    setStatusMsg(
+      `노래·반주를 듣고 있습니다 (${MUSIC_CAPTURE_SECONDS}초) · 다른 폰 스피커 가까이 대주세요.`
+    );
+
+    const startedAt = Date.now();
+    musicCountdownTimerRef.current = setInterval(() => {
+      const sec = Math.min(MUSIC_CAPTURE_SECONDS, Math.floor((Date.now() - startedAt) / 1000));
+      setMusicElapsedSec(sec);
+    }, 250);
+
+    musicAutoStopTimerRef.current = setTimeout(() => {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        musicCanceledRef.current = false;
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // Ignore stop error
+        }
+      }
+    }, MUSIC_CAPTURE_SECONDS * 1000);
+  }, [
+    isRecording,
+    geminiConfig,
+    onNotify,
+    stopListening,
+    stopMusicListening,
+    cleanupMusicAudioResources,
+    applyAiPraiseResult,
+  ]);
 
   const launchRecognitionSession = useCallback(
     function launchSession() {
@@ -271,25 +605,57 @@ export default function PraiseView({
       rec.lang = 'ko-KR';
       rec.interimResults = true;
       rec.continuous = true;
-      rec.maxAlternatives = 1;
+      rec.maxAlternatives = 2;
+
+      let lastConsumedFinalIdx = -1;
 
       rec.onstart = () => {
+        abortRetriesRef.current = 0;
         setListening(true);
         setStatusMsg(
           accumulatedRef.current
-            ? '계속 듣고 있습니다... 가사를 이어서 불러주시거나 마이크를 눌러 검색하세요.'
-            : '계속 듣고 있습니다... 찬양 제목이나 가사를 한 소절 이상 편하게 불러주세요.'
+            ? '계속 듣고 있습니다... 잠시 멈추면 자동으로 찬양을 찾습니다.'
+            : '마이크 켜짐 · 찬양 제목, 찬송가 번호(예: 305장), 가사를 말로 읽어주세요.'
         );
+        if (!accumulatedRef.current && !noSpeechTimerRef.current) {
+          noSpeechTimerRef.current = setTimeout(() => {
+            if (wantListeningRef.current && !latestDisplayRef.current) {
+              setNoSpeechHint(true);
+              setStatusMsg(
+                '아직 글자가 인식되지 않았어요. 다른 폰에서 나오는 반주 섞인 노래는 위 "노래·반주 듣기" 모드를 사용해 주세요.'
+              );
+            }
+          }, 4500);
+        }
+      };
+
+      rec.onaudiostart = () => {
+        if (!accumulatedRef.current && wantListeningRef.current) {
+          setStatusMsg('마이크 연결됨 · 찬양 제목이나 가사를 또렷하게 말로 불러주세요.');
+        }
+      };
+
+      rec.onspeechstart = () => {
+        if (wantListeningRef.current) {
+          setNoSpeechHint(false);
+          setStatusMsg('목소리 감지됨 · 듣고 있습니다... (말씀을 마치면 자동으로 검색합니다)');
+        }
       };
 
       rec.onresult = (ev) => {
         if (!wantListeningRef.current) return;
         let interim = '';
         let newlyFinal = '';
-        for (let i = ev.resultIndex; i < ev.results.length; i += 1) {
-          const t = ev.results[i][0]?.transcript || '';
-          if (ev.results[i].isFinal) newlyFinal += ` ${t}`;
-          else interim += ` ${t}`;
+        for (let i = Math.max(0, ev.resultIndex); i < ev.results.length; i += 1) {
+          const t = ev.results[i]?.[0]?.transcript || '';
+          if (ev.results[i].isFinal) {
+            if (i > lastConsumedFinalIdx) {
+              lastConsumedFinalIdx = i;
+              newlyFinal += ` ${t}`;
+            }
+          } else {
+            interim += ` ${t}`;
+          }
         }
         if (newlyFinal.trim()) {
           accumulatedRef.current = `${accumulatedRef.current} ${newlyFinal}`
@@ -299,23 +665,61 @@ export default function PraiseView({
         }
         const combined = `${accumulatedRef.current} ${interim}`.replace(/\s+/g, ' ').trim();
         if (combined) {
+          if (noSpeechTimerRef.current) {
+            clearTimeout(noSpeechTimerRef.current);
+            noSpeechTimerRef.current = null;
+          }
+          setNoSpeechHint(false);
           latestDisplayRef.current = combined;
           setTranscript(combined);
-          // Check local sheets & built-in hymns in real time without cutting off listening!
-          recognizeQuery(combined, false);
+
+          // Check local sheets & built-in hymns in real time (also check 2nd alternative if present)
+          const alt = ev.results[ev.results.length - 1]?.[1]?.transcript || '';
+          const hit = matchPraiseLocally(combined, customSheets) || (alt ? matchPraiseLocally(alt, customSheets) : null);
+          if (hit) {
+            recognizeQuery(hit.type === 'custom' ? hit.item.title : hit.item.titleKo, true);
+            return;
+          }
+
+          // Auto-trigger final search ~1.7s after user finishes speaking/singing so no extra tap is needed!
+          if (autoSearchTimerRef.current) clearTimeout(autoSearchTimerRef.current);
+          autoSearchTimerRef.current = setTimeout(() => {
+            if (!wantListeningRef.current) return;
+            const captured = (latestDisplayRef.current || accumulatedRef.current).trim();
+            if (captured.length >= 2) {
+              stopListening();
+              recognizeQuery(captured, true);
+            }
+          }, 1700);
         }
       };
 
       rec.onerror = (ev) => {
         const code = ev?.error || '';
-        // Ignore brief pauses between sung phrases so the mic never shuts off mid-song
-        if (code === 'no-speech' || code === 'aborted') return;
+        if (code === 'no-speech') {
+          if (!latestDisplayRef.current) {
+            setNoSpeechHint(true);
+            setStatusMsg(
+              '말소리가 감지되지 않았어요. 반주·노래를 다른 폰으로 틀어놓으셨다면 "노래·반주 듣기" 모드로 전환해 주세요.'
+            );
+          }
+          return;
+        }
+        if (code === 'aborted') {
+          abortRetriesRef.current += 1;
+          if (abortRetriesRef.current <= 2) return;
+        }
         wantListeningRef.current = false;
+        clearTimers();
         setListening(false);
         if (code === 'not-allowed' || code === 'service-not-allowed') {
-          setStatusMsg('마이크 권한을 허용해 주세요.');
+          setStatusMsg('마이크 권한이 차단되어 있습니다. 브라우저 주소창 자물쇠 → 마이크를 허용해 주세요.');
+        } else if (code === 'audio-capture') {
+          setStatusMsg('마이크에 접근할 수 없습니다. 다른 앱이나 녹음 기능이 마이크를 사용 중인지 확인해 주세요.');
+        } else if (code === 'network') {
+          setStatusMsg('음성 인식 서버 연결에 실패했습니다. 네트워크 상태를 확인해 주세요.');
         } else {
-          setStatusMsg(`음성 인식 오류: ${code}`);
+          setStatusMsg(`음성 인식을 시작하지 못했습니다 (${code || 'unknown'}). 아래 검색창에서도 바로 찾을 수 있습니다.`);
         }
       };
 
@@ -324,8 +728,8 @@ export default function PraiseView({
         // On Android Chrome, SpeechRecognition often ends after a breath/pause — auto-restart seamlessly!
         if (wantListeningRef.current) {
           restartTimerRef.current = setTimeout(() => {
-            launchSession();
-          }, 220);
+            if (wantListeningRef.current) launchSession();
+          }, 160);
         } else {
           setListening(false);
         }
@@ -334,32 +738,59 @@ export default function PraiseView({
       recognitionRef.current = rec;
       try {
         rec.start();
-      } catch {
-        if (wantListeningRef.current) {
+      } catch (err) {
+        if (wantListeningRef.current && abortRetriesRef.current < 2) {
+          abortRetriesRef.current += 1;
           restartTimerRef.current = setTimeout(() => {
-            launchSession();
-          }, 350);
+            if (wantListeningRef.current) launchSession();
+          }, 260);
         } else {
+          wantListeningRef.current = false;
           setListening(false);
+          setStatusMsg(
+            `마이크를 열지 못했습니다 (${err?.message || '브라우저 제한'}). 다시 눌러보시거나 아래 검색창을 이용해 주세요.`
+          );
         }
       }
     },
-    [SpeechRec, recognizeQuery]
+    [SpeechRec, customSheets, clearTimers, stopListening, recognizeQuery]
   );
 
   const startListening = () => {
+    if (isRecording) {
+      setStatusMsg('성경 읽기 녹음이 진행 중이라 마이크를 사용할 수 없습니다. 상단 바에서 녹음을 먼저 정지해 주세요.');
+      onNotify?.('성경 녹음을 먼저 정지한 뒤 찬양 음성 인식을 사용해 주세요.');
+      return;
+    }
     if (!SpeechRec) {
       setStatusMsg('현재 브라우저에서 음성 인식을 지원하지 않습니다. 아래 검색창에 가사나 제목을 입력해 보세요.');
       return;
     }
-    stopListening();
+    stopMusicListening(true);
+    const hadExisting = Boolean(recognitionRef.current);
+    if (hadExisting) {
+      stopListening();
+    } else {
+      clearTimers();
+    }
+    abortRetriesRef.current = 0;
     accumulatedRef.current = '';
     latestDisplayRef.current = '';
     setTranscript('');
     setAiIdentified(null);
+    setNoSpeechHint(false);
     wantListeningRef.current = true;
     setListening(true);
-    launchRecognitionSession();
+    setStatusMsg('마이크를 여는 중입니다...');
+
+    if (hadExisting) {
+      restartTimerRef.current = setTimeout(() => {
+        if (wantListeningRef.current) launchRecognitionSession();
+      }, 150);
+    } else {
+      // Launch synchronously inside click gesture for maximum Android Chrome reliability
+      launchRecognitionSession();
+    }
   };
 
   const handleManualStopAndSearch = () => {
@@ -369,6 +800,23 @@ export default function PraiseView({
       recognizeQuery(captured, true);
     } else {
       setStatusMsg('듣기를 중지했습니다. 다시 마이크를 눌러 찬양 제목이나 가사를 불러주세요.');
+    }
+  };
+
+  const switchListenMode = (nextMode) => {
+    if (nextMode === listenMode) return;
+    stopListening();
+    stopMusicListening(true);
+    setNoSpeechHint(false);
+    setListenMode(nextMode);
+    if (nextMode === 'music') {
+      setStatusMsg(
+        hasGeminiKey
+          ? '다른 폰·스피커에서 노래가 나오면 버튼을 눌러 8초간 들려주세요.'
+          : '반주 포함 노래를 직접 듣고 인식하려면 무료 Gemini AI 키를 연결해 주세요.'
+      );
+    } else {
+      setStatusMsg('마이크를 누르고 찬양 제목·찬송가 번호·가사를 직접 말로 읽어주세요.');
     }
   };
 
@@ -410,16 +858,22 @@ export default function PraiseView({
   };
 
   const filteredPublic = useMemo(() => {
-    const q = searchInput.trim().toLowerCase();
+    const q = (searchInput || transcript).trim().toLowerCase();
     if (!q) return PUBLIC_HYMNS;
-    return PUBLIC_HYMNS.filter(
+    const hit = matchPraiseLocally(q, []);
+    const direct = PUBLIC_HYMNS.filter(
       (h) =>
         h.titleKo.toLowerCase().includes(q) ||
         h.titleEn.toLowerCase().includes(q) ||
         h.hymnRef.includes(q) ||
-        h.keywords.some((k) => k.toLowerCase().includes(q))
+        h.keywords.some((k) => k.toLowerCase().includes(q)) ||
+        (hit?.type === 'public' && hit.item.id === h.id)
     );
-  }, [searchInput]);
+    return direct.length > 0 ? direct : PUBLIC_HYMNS;
+  }, [searchInput, transcript]);
+
+  const isAnyListening = listening || musicListening;
+  const musicRemainingSec = Math.max(0, MUSIC_CAPTURE_SECONDS - musicElapsedSec);
 
   return (
     <section className="page-container" aria-label="찬양곡 인식 및 악보">
@@ -436,7 +890,7 @@ export default function PraiseView({
         <div>
           <h2 className="section-heading">찬양 인식 · 악보</h2>
           <p className="section-sub" style={{ marginBottom: 0 }}>
-            찬양 제목이나 가사를 들려주면 고전 찬송가 악보(이조·멜로디 재생)나 내 악보함 파일을 바로 열어줍니다.
+            다른 폰에서 나오는 노래·반주를 들려주거나, 제목·가사를 말로 불러 악보를 바로 찾을 수 있습니다.
           </p>
         </div>
 
@@ -451,7 +905,7 @@ export default function PraiseView({
         </button>
       </div>
 
-      {/* Real-time Voice Recognition Hero Card */}
+      {/* Real-time Music & Voice Recognition Hero Card */}
       <div
         className="surface-card"
         style={{
@@ -460,18 +914,110 @@ export default function PraiseView({
           flexDirection: 'column',
           alignItems: 'center',
           gap: 14,
-          padding: '22px 18px',
+          padding: '20px 18px 22px',
         }}
       >
+        {/* Mode Toggle: Speaker Music vs Spoken Lyrics */}
+        <div
+          role="tablist"
+          aria-label="찬양 인식 방식 선택"
+          style={{
+            display: 'inline-flex',
+            padding: 4,
+            borderRadius: 999,
+            backgroundColor: 'var(--bg-muted)',
+            border: '1px solid var(--border)',
+            gap: 4,
+            flexWrap: 'wrap',
+            justifyContent: 'center',
+          }}
+        >
+          <button
+            id="praise-mode-music-btn"
+            type="button"
+            role="tab"
+            aria-selected={listenMode === 'music'}
+            onClick={() => switchListenMode('music')}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '7px 13px',
+              borderRadius: 999,
+              border: 'none',
+              cursor: 'pointer',
+              fontSize: 12.5,
+              fontWeight: 700,
+              backgroundColor: listenMode === 'music' ? 'var(--bg-surface)' : 'transparent',
+              color: listenMode === 'music' ? 'var(--accent)' : 'var(--text-secondary)',
+              boxShadow: listenMode === 'music' ? '0 1px 4px rgba(0,0,0,0.08)' : 'none',
+            }}
+          >
+            <Volume2 size={14} />
+            <span>노래·반주 듣기 (다른 폰 음악)</span>
+          </button>
+          <button
+            id="praise-mode-speech-btn"
+            type="button"
+            role="tab"
+            aria-selected={listenMode === 'speech'}
+            onClick={() => switchListenMode('speech')}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '7px 13px',
+              borderRadius: 999,
+              border: 'none',
+              cursor: 'pointer',
+              fontSize: 12.5,
+              fontWeight: 700,
+              backgroundColor: listenMode === 'speech' ? 'var(--bg-surface)' : 'transparent',
+              color: listenMode === 'speech' ? 'var(--accent)' : 'var(--text-secondary)',
+              boxShadow: listenMode === 'speech' ? '0 1px 4px rgba(0,0,0,0.08)' : 'none',
+            }}
+          >
+            <Mic size={14} />
+            <span>말로 찾기 (제목·가사)</span>
+          </button>
+        </div>
+
         <button
           id="praise-voice-btn"
           type="button"
-          className={`voice-orb ${listening ? 'listening' : ''}`}
-          onClick={listening ? handleManualStopAndSearch : startListening}
-          aria-label={listening ? '찬양 듣기 완료 및 검색' : '음성으로 찬양곡 인식'}
+          className={`voice-orb ${isAnyListening ? 'listening' : ''}`}
+          disabled={aiLoading}
+          onClick={() => {
+            if (listenMode === 'music') {
+              if (musicListening) {
+                stopMusicListening(false);
+              } else {
+                startMusicListening();
+              }
+            } else if (listening) {
+              handleManualStopAndSearch();
+            } else {
+              startListening();
+            }
+          }}
+          aria-label={
+            listenMode === 'music'
+              ? musicListening
+                ? '지금까지 들은 음악 분석하기'
+                : '다른 폰·스피커 노래 듣기 시작'
+              : listening
+                ? '찬양 듣기 완료 및 검색'
+                : '음성으로 찬양곡 인식'
+          }
         >
           {aiLoading ? (
             <Loader2 size={28} className="spin" />
+          ) : listenMode === 'music' ? (
+            musicListening ? (
+              <Volume2 size={28} />
+            ) : (
+              <Music size={28} />
+            )
           ) : listening ? (
             <Mic size={28} />
           ) : (
@@ -479,15 +1025,79 @@ export default function PraiseView({
           )}
         </button>
 
-        <div style={{ textAlign: 'center' }}>
-          <div style={{ fontSize: 15.5, fontWeight: 700, minHeight: 22 }}>
-            {transcript ? `“${transcript}”` : '찬양 제목이나 가사를 불러보세요'}
+        {/* Live 14-bar audio equalizer during raw music listening */}
+        {musicListening && (
+          <div
+            aria-label="실시간 오디오 입력 크기"
+            style={{
+              display: 'flex',
+              alignItems: 'flex-end',
+              justifyContent: 'center',
+              gap: 4,
+              height: 36,
+              padding: '2px 12px',
+            }}
+          >
+            {audioBars.map((pct, idx) => (
+              <span
+                key={idx}
+                style={{
+                  width: 5,
+                  height: `${Math.max(14, pct)}%`,
+                  borderRadius: 999,
+                  backgroundColor: musicSignalDetected ? 'var(--accent)' : 'var(--border-strong)',
+                  transition: 'height 70ms ease-out',
+                }}
+              />
+            ))}
           </div>
-          <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 4 }}>
+        )}
+
+        <div style={{ textAlign: 'center', maxWidth: 520 }}>
+          <div style={{ fontSize: 15.5, fontWeight: 700, minHeight: 22 }}>
+            {musicListening
+              ? musicSignalDetected
+                ? `음악 소리 감지됨 · ${musicRemainingSec}초 남음`
+                : `노래 소리를 기다리는 중... (${musicRemainingSec}초)`
+              : transcript
+                ? `“${transcript}”`
+                : listenMode === 'music'
+                  ? '다른 폰·스피커 노래를 들려주세요'
+                  : '찬양 제목이나 가사를 말로 불러보세요'}
+          </div>
+          <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 4, lineHeight: 1.55 }}>
             {statusMsg}
           </div>
-          {listening && (
+
+          {/* Action buttons while Music Listening */}
+          {musicListening && (
             <div style={{ display: 'flex', justifyContent: 'center', gap: 8, marginTop: 10 }}>
+              {musicElapsedSec >= 2 && (
+                <button
+                  id="praise-analyze-music-now-btn"
+                  type="button"
+                  className="btn-primary"
+                  style={{ padding: '6px 14px', fontSize: 12.5 }}
+                  onClick={() => stopMusicListening(false)}
+                >
+                  <Sparkles size={13} />
+                  <span>지금 바로 곡 분석</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ padding: '6px 12px', fontSize: 12.5 }}
+                onClick={() => stopMusicListening(true)}
+              >
+                취소
+              </button>
+            </div>
+          )}
+
+          {/* Action buttons while Speech Listening */}
+          {listening && (
+            <div style={{ display: 'flex', justifyContent: 'center', gap: 8, marginTop: 10, flexWrap: 'wrap' }}>
               {transcript && (
                 <button
                   id="praise-finish-search-btn"
@@ -511,6 +1121,86 @@ export default function PraiseView({
               >
                 중지
               </button>
+            </div>
+          )}
+
+          {/* Diagnostic guidance when speaker music yields 0 characters in Speech mode */}
+          {listenMode === 'speech' && noSpeechHint && !transcript && (
+            <div
+              style={{
+                marginTop: 12,
+                padding: '10px 12px',
+                borderRadius: 12,
+                backgroundColor: 'var(--accent-soft)',
+                border: '1px solid var(--border)',
+                fontSize: 12.5,
+                lineHeight: 1.55,
+                textAlign: 'left',
+              }}
+            >
+              <div style={{ fontWeight: 700, color: 'var(--accent)', marginBottom: 4 }}>
+                다른 폰에서 노래를 틀어놓으셨나요?
+              </div>
+              <div style={{ color: 'var(--text-secondary)' }}>
+                일반 음성인식(STT)은 반주·스피커 음악을 배경 잡음으로 걸러내어 글자가 표시되지 않습니다.
+                음악을 그대로 들려주려면 <strong>노래·반주 듣기</strong> 모드로 전환해 주세요.
+              </div>
+              <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  style={{ padding: '5px 11px', fontSize: 12 }}
+                  onClick={() => switchListenMode('music')}
+                >
+                  <Volume2 size={13} />
+                  <span>노래·반주 듣기로 전환</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Friendly setup guide when in Music mode without Gemini API key */}
+          {listenMode === 'music' && !hasGeminiKey && (
+            <div
+              style={{
+                marginTop: 12,
+                padding: '11px 13px',
+                borderRadius: 12,
+                backgroundColor: 'var(--accent-soft)',
+                border: '1px solid var(--border)',
+                fontSize: 12.5,
+                lineHeight: 1.55,
+                textAlign: 'left',
+              }}
+            >
+              <div style={{ fontWeight: 700, color: 'var(--accent)', marginBottom: 4 }}>
+                스피커 노래·반주 직접 인식 (무료 Gemini AI 키 필요)
+              </div>
+              <div style={{ color: 'var(--text-secondary)' }}>
+                브라우저 기본 음성인식은 반주가 섞인 음악을 인식하지 못합니다. Google AI Studio 무료 API 키를 한 번만 저장하면 다른 폰에서 나오는 찬양·CCM 오디오를 AI가 직접 듣고 가사와 제목을 찾아줍니다.
+              </div>
+              <div style={{ display: 'flex', gap: 8, marginTop: 9, flexWrap: 'wrap' }}>
+                {onOpenAiSettings && (
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    style={{ padding: '6px 12px', fontSize: 12 }}
+                    onClick={onOpenAiSettings}
+                  >
+                    <Sparkles size={13} />
+                    <span>무료 Gemini AI 키 연결하기</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ padding: '6px 12px', fontSize: 12 }}
+                  onClick={() => switchListenMode('speech')}
+                >
+                  <Mic size={13} />
+                  <span>말로 제목·가사 찾기</span>
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -563,6 +1253,20 @@ export default function PraiseView({
             {aiIdentified.title}
             {aiIdentified.hymnRef ? ` (${aiIdentified.hymnRef})` : ''}
           </div>
+          {aiIdentified.heardLyrics && (
+            <div
+              style={{
+                fontSize: 13,
+                color: 'var(--text-primary)',
+                padding: '7px 10px',
+                borderRadius: 8,
+                backgroundColor: 'var(--bg-surface)',
+                border: '1px solid var(--border)',
+              }}
+            >
+              들린 가사: “{aiIdentified.heardLyrics}”
+            </div>
+          )}
           {(aiIdentified.artist || aiIdentified.key || aiIdentified.bpm) && (
             <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
               {[

@@ -1,7 +1,13 @@
 {
-  "latestVersion": "v24",
-  "latestSummary": "S펜 모드 전역 컨텍스트·선택·드래그 메뉴 차단 강화 + 연속 속도 싱크 스크롤",
+  "latestVersion": "v25",
+  "latestSummary": "찬양 노래·반주 직접 듣기(스피커 음악 AI 오디오 인식 + 실시간 음량 바) 및 말로 찾기 안정화",
   "archived": [
+    {
+      "id": "v24",
+      "commit": "318d8ba",
+      "label": "v24",
+      "summary": "S펜 모드 전역 컨텍스트·선택·드래그 메뉴 차단 강화 + 연속 속도 싱크 스크롤"
+    },
     {
       "id": "v23",
       "commit": "e4dc125",

@@ -2066,9 +2066,11 @@ export default function App() {
                 <PraiseView
                   customSheets={customSheets}
                   geminiConfig={geminiConfig}
+                  isRecording={recState !== 'idle'}
                   onSaveSheet={handleSaveSheet}
                   onDeleteSheet={handleDeleteSheet}
                   onJumpToVerse={(b, c, v) => navigateTo(b, c, v, true)}
+                  onOpenAiSettings={() => openStudyModal(focusVerse || 1, 'ai')}
                   onNotify={showToast}
                 />
               )}

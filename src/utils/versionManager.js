@@ -3,7 +3,7 @@
    version path, verifies target version availability before navigating, and switches cleanly
    while preserving all shared localStorage & IndexedDB user data across the same origin. */
 
-export const CURRENT_LATEST_VERSION = 'v24';
+export const CURRENT_LATEST_VERSION = 'v25';
 
 export const FALLBACK_VERSIONS = [
   {
@@ -12,8 +12,17 @@ export const FALLBACK_VERSIONS = [
     versionTag: CURRENT_LATEST_VERSION,
     commit: 'HEAD',
     date: '',
-    summary: 'S펜 모드 전역 컨텍스트·선택·드래그 메뉴 차단 강화 + 연속 속도 싱크 스크롤',
+    summary: '찬양 노래·반주 직접 듣기(스피커 음악 AI 오디오 인식 + 실시간 음량 바) 및 말로 찾기 안정화',
     path: './',
+  },
+  {
+    id: 'v24',
+    label: 'v24',
+    versionTag: 'v24',
+    commit: '318d8ba',
+    date: '',
+    summary: 'S펜 모드 전역 컨텍스트·선택·드래그 메뉴 차단 강화 + 연속 속도 싱크 스크롤',
+    path: './versions/v24/',
   },
   {
     id: 'v23',
