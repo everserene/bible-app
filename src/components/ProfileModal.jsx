@@ -712,7 +712,7 @@ export default function ProfileModal({
             )}
 
             <div style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.45 }}>
-              성경 본문·묵상·하이라이트·S펜 필기는 모든 버전에서 공유되며, 이전 버전 실행 중에도 우측 하단 버튼으로 언제든 최신 버전으로 돌아올 수 있습니다.
+              성경 본문·묵상·하이라이트·S펜 필기는 모든 버전에서 공유되며, 이전 버전 실행 중에도 프로필 설정에서 언제든 최신 버전으로 돌아올 수 있습니다.
             </div>
           </div>
 

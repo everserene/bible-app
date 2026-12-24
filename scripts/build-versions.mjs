@@ -21,6 +21,7 @@ function buildVersionSwitcherSnippet(currentId, latestVersion, allVersions) {
   const payload = JSON.stringify({ currentId, latestVersion, versions: allVersions });
   return `
 <script>
+/* bible-ver-switcher-root (profile-modal-only) */
 (function () {
   var cfg = ${payload};
   var PROFILES_KEY = 'bible_nkrv_profiles_v1';
@@ -53,22 +54,39 @@ function buildVersionSwitcherSnippet(currentId, latestVersion, allVersions) {
     }
   }
 
-  function mount() {
+  function injectIntoProfileModal() {
+    var mottoInput = document.getElementById('profile-motto-input');
+    if (!mottoInput) return;
+    // Skip if this version already has native ProfileModal version switcher (v19+)
+    if (document.getElementById('profile-version-opt-latest')) return;
     if (document.getElementById('bible-ver-switcher-root')) return;
-    var root = document.createElement('div');
-    root.id = 'bible-ver-switcher-root';
-    root.style.cssText = 'position:fixed;right:12px;bottom:74px;z-index:99999;font-family:"Noto Sans KR",-apple-system,sans-serif;';
 
-    var panel = document.createElement('div');
-    panel.style.cssText = 'display:none;position:absolute;right:0;bottom:44px;width:252px;max-width:calc(100vw - 24px);background:#fffdf8;color:#24201b;border:1px solid rgba(36,32,27,0.18);border-radius:14px;box-shadow:0 12px 32px rgba(0,0,0,0.22);padding:10px;';
+    var mottoLabel = mottoInput.closest('label');
+    if (!mottoLabel || !mottoLabel.parentElement) return;
 
-    var header = document.createElement('div');
-    header.style.cssText = 'font-size:12px;font-weight:700;color:#6e6459;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;';
-    header.textContent = '앱 코드 버전 전환';
-    panel.appendChild(header);
+    var box = document.createElement('div');
+    box.id = 'bible-ver-switcher-root';
+    box.style.cssText =
+      'padding:12px;border-radius:12px;background:var(--bg-subtle,#f6f1e7);border:1px solid var(--border,rgba(0,0,0,0.12));display:flex;flex-direction:column;gap:8px;margin-top:2px;';
+
+    var head = document.createElement('div');
+    head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;';
+
+    var titleEl = document.createElement('span');
+    titleEl.style.cssText = 'font-size:12.5px;font-weight:700;color:var(--text-primary,#24201b);';
+    titleEl.textContent = '실행할 앱 코드 버전';
+
+    var badge = document.createElement('span');
+    badge.style.cssText =
+      'font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--accent-soft,rgba(166,94,56,0.14));color:var(--accent,#a65e38);';
+    badge.textContent = '현재 실행 중: ' + cfg.currentId;
+
+    head.appendChild(titleEl);
+    head.appendChild(badge);
+    box.appendChild(head);
 
     var listWrap = document.createElement('div');
-    listWrap.style.cssText = 'display:flex;flex-direction:column;gap:5px;max-height:240px;overflow-y:auto;';
+    listWrap.style.cssText = 'display:flex;flex-direction:column;gap:6px;';
 
     cfg.versions.forEach(function (v) {
       var btn = document.createElement('button');
@@ -76,23 +94,27 @@ function buildVersionSwitcherSnippet(currentId, latestVersion, allVersions) {
       var isCur = v.id === cfg.currentId;
       var isLatest = v.id === 'latest';
       btn.style.cssText =
-        'text-align:left;padding:7px 9px;border-radius:9px;cursor:pointer;border:1px solid ' +
-        (isLatest ? '#a65e38' : isCur ? '#8a7f72' : 'rgba(36,32,27,0.12)') +
+        'text-align:left;padding:8px 10px;border-radius:10px;cursor:' +
+        (isCur ? 'default' : 'pointer') +
+        ';border:' +
+        (isCur ? '1.5px solid var(--accent,#a65e38)' : '1px solid var(--border,rgba(0,0,0,0.12))') +
         ';background:' +
-        (isLatest ? '#a65e38' : isCur ? '#f3ece1' : '#ffffff') +
-        ';color:' +
-        (isLatest ? '#ffffff' : '#24201b') +
-        ';font-size:12px;line-height:1.35;';
-      var title = document.createElement('div');
-      title.style.cssText = 'font-weight:700;';
-      title.textContent = isLatest
-        ? '✨ 최신 버전 (' + cfg.latestVersion + ')으로 복귀'
+        (isCur ? 'var(--bg-surface,#ffffff)' : 'transparent') +
+        ';color:var(--text-primary,#24201b);font-size:12px;line-height:1.35;';
+
+      var rowTitle = document.createElement('div');
+      rowTitle.style.cssText = 'font-weight:700;display:flex;align-items:center;gap:6px;flex-wrap:wrap;';
+      rowTitle.textContent = isLatest
+        ? '✨ 최신 버전 (' + cfg.latestVersion + ')으로 전환'
         : v.label + (isCur ? ' (현재 실행 중)' : '');
+
       var desc = document.createElement('div');
-      desc.style.cssText = 'font-size:10.5px;opacity:' + (isLatest ? '0.9' : '0.72') + ';margin-top:2px;';
-      desc.textContent = v.summary;
-      btn.appendChild(title);
-      btn.appendChild(desc);
+      desc.style.cssText = 'font-size:11px;color:var(--text-secondary,#6e6459);margin-top:2px;';
+      desc.textContent = v.summary || '';
+
+      btn.appendChild(rowTitle);
+      if (v.summary) btn.appendChild(desc);
+
       if (!isCur) {
         btn.addEventListener('click', function () {
           navigateToVersion(v.id);
@@ -101,32 +123,23 @@ function buildVersionSwitcherSnippet(currentId, latestVersion, allVersions) {
       listWrap.appendChild(btn);
     });
 
-    panel.appendChild(listWrap);
+    box.appendChild(listWrap);
+    mottoLabel.insertAdjacentElement('afterend', box);
+  }
 
-    var pill = document.createElement('button');
-    pill.type = 'button';
-    pill.style.cssText = 'display:inline-flex;align-items:center;gap:6px;padding:7px 12px;border-radius:999px;border:1px solid rgba(255,255,255,0.22);background:#2c2520;color:#fffaf2;font-size:12px;font-weight:700;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,0.28);';
-    pill.textContent = cfg.currentId + ' 실행 중 · 버전 전환 ▴';
-    pill.addEventListener('click', function () {
-      var open = panel.style.display !== 'none';
-      panel.style.display = open ? 'none' : 'block';
+  function startObserver() {
+    injectIntoProfileModal();
+    if (typeof MutationObserver === 'undefined') return;
+    var observer = new MutationObserver(function () {
+      injectIntoProfileModal();
     });
-
-    document.addEventListener('click', function (ev) {
-      if (!root.contains(ev.target)) {
-        panel.style.display = 'none';
-      }
-    });
-
-    root.appendChild(panel);
-    root.appendChild(pill);
-    document.body.appendChild(root);
+    observer.observe(document.body, { childList: true, subtree: true });
   }
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', mount);
+    document.addEventListener('DOMContentLoaded', startObserver);
   } else {
-    mount();
+    startObserver();
   }
 })();
 </script>
