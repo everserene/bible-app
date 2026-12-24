@@ -9,8 +9,10 @@ import {
   FolderGit2,
   Globe,
   Image as ImageIcon,
+  Languages,
   NotebookPen,
   RotateCcw,
+  Sparkles,
   X,
 } from 'lucide-react';
 import {
@@ -32,6 +34,7 @@ const HIGHLIGHT_OPTIONS = [
 export default function ReaderView({
   verses,
   secondaryVerses,
+  englishVerseMap,
   hasSource,
   isLoadingChapter,
   chapterError,
@@ -55,6 +58,7 @@ export default function ReaderView({
   onSaveNote,
   onToggleChapterRead,
   onCreateVerseCard,
+  onOpenStudy,
   onOpenConnectModal,
   onRetryChapter,
   onCopySuccess,
@@ -512,6 +516,15 @@ export default function ReaderView({
                   <div className="verse-body">
                     <div>{text || '—'}</div>
 
+                    {settings.englishOverlay &&
+                      settings.englishOverlay !== 'none' &&
+                      englishVerseMap?.get(vNum) && (
+                        <div className="verse-english-line">
+                          <span className="verse-parallel-label">{settings.englishOverlay}</span>
+                          <span>{englishVerseMap.get(vNum)}</span>
+                        </div>
+                      )}
+
                     {settings.parallelMode && secText && (
                       <div className="verse-parallel-second">
                         <span className="verse-parallel-label">{secondaryTranslationName}</span>
@@ -594,7 +607,7 @@ export default function ReaderView({
         </div>
       </footer>
 
-      {/* Floating Verse Action Sheet */}
+      {/* Floating Verse Action Sheet (opened via long press) */}
       {selectedVerse && (
         <div className="verse-action-bar" role="dialog" aria-label="구절 도구">
           <div className="verse-action-head">
@@ -643,6 +656,39 @@ export default function ReaderView({
                 <X size={13} />
               </button>
             )}
+          </div>
+
+          {/* Original Language (Hebrew/Greek) + English + Gemini AI quick launch */}
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 8 }}>
+            <button
+              id="verse-action-languages-btn"
+              type="button"
+              className="btn-secondary"
+              style={{ padding: '8px 10px', fontSize: 12.5, width: '100%' }}
+              onClick={() => {
+                const targetV = selectedVerse;
+                setSelectedVerse(null);
+                onOpenStudy(targetV, 'languages');
+              }}
+            >
+              <Languages size={15} style={{ color: 'var(--accent)' }} />
+              영어 · {bookMeta.testament === 'OT' ? '히브리어' : '헬라어'} 원어
+            </button>
+
+            <button
+              id="verse-action-ai-btn"
+              type="button"
+              className="btn-primary"
+              style={{ padding: '8px 10px', fontSize: 12.5, width: '100%' }}
+              onClick={() => {
+                const targetV = selectedVerse;
+                setSelectedVerse(null);
+                onOpenStudy(targetV, 'ai');
+              }}
+            >
+              <Sparkles size={15} />
+              Gemini AI 해설
+            </button>
           </div>
 
           <div className="verse-action-buttons">

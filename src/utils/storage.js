@@ -10,6 +10,7 @@ const STORAGE_KEYS = {
   NOTES: 'bible_nkrv_notes_v1',
   READ_CHAPTERS: 'bible_nkrv_read_chapters_v1',
   API_CONFIG: 'bible_nkrv_api_config_v1',
+  GEMINI_CONFIG: 'bible_nkrv_gemini_config_v1',
 };
 
 export const DEFAULT_SETTINGS = {
@@ -18,6 +19,7 @@ export const DEFAULT_SETTINGS = {
   fontSize: 18, // 14 - 28
   lineHeight: 1.9, // 1.65 | 1.9 | 2.2
   parallelMode: false,
+  englishOverlay: 'none', // 'none' | 'WEB' | 'KJV'
   activeSourceId: '', // custom translation ID or 'api'
 };
 
@@ -64,6 +66,22 @@ export function saveApiConfig(config) {
     localStorage.removeItem(STORAGE_KEYS.API_CONFIG);
   } else {
     writeJSON(STORAGE_KEYS.API_CONFIG, config);
+  }
+}
+
+export function loadGeminiConfig() {
+  return {
+    apiKey: '',
+    model: 'gemini-2.5-flash',
+    ...readJSON(STORAGE_KEYS.GEMINI_CONFIG, {}),
+  };
+}
+
+export function saveGeminiConfig(config) {
+  if (!config || !config.apiKey) {
+    localStorage.removeItem(STORAGE_KEYS.GEMINI_CONFIG);
+  } else {
+    writeJSON(STORAGE_KEYS.GEMINI_CONFIG, config);
   }
 }
 

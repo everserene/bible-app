@@ -76,7 +76,6 @@ export default function BookPickerModal({
                   placeholder="책 이름 또는 구절 바로가기 (예: 시편 23, 요 3:16)"
                   value={filterText}
                   onChange={(e) => setFilterText(e.target.value)}
-                  autoFocus
                 />
               </div>
 

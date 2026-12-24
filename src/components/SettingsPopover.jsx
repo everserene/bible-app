@@ -153,7 +153,32 @@ export default function SettingsPopover({
         </div>
       </div>
 
-      {/* Parallel Mode (only active when user imported another translation like 개역개정) */}
+      {/* English Bible Overlay */}
+      <div>
+        <div className="setting-group-label">
+          <span>영어 성경 함께 보기</span>
+        </div>
+        <div className="segmented-tabs" style={{ width: '100%' }}>
+          {[
+            { value: 'none', label: '끄기' },
+            { value: 'WEB', label: 'WEB (현대)' },
+            { value: 'KJV', label: 'KJV' },
+          ].map((opt) => (
+            <button
+              key={opt.value}
+              id={`english-overlay-${opt.value}`}
+              type="button"
+              className={`segmented-tab ${(settings.englishOverlay || 'none') === opt.value ? 'active' : ''}`}
+              style={{ flex: 1, fontSize: 12.5, padding: '7px 6px' }}
+              onClick={() => update({ englishOverlay: opt.value })}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Parallel Mode (only active when user imported another translation) */}
       {hasMultipleTranslations && (
         <div
           style={{

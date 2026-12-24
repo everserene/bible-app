@@ -5,6 +5,8 @@ import {
   CheckSquare,
   ChevronDown,
   FileUp,
+  Languages,
+  Mic,
   Moon,
   Search,
   SlidersHorizontal,
@@ -23,6 +25,7 @@ import {
   listCustomTranslations,
   loadApiConfig,
   loadBookmarks,
+  loadGeminiConfig,
   loadHighlights,
   loadHistory,
   loadLastPosition,
@@ -32,6 +35,7 @@ import {
   saveApiConfig,
   saveBookmarks,
   saveCustomTranslation,
+  saveGeminiConfig,
   saveHighlights,
   saveHistory,
   saveLastPosition,
@@ -40,6 +44,7 @@ import {
   saveSettings,
 } from './utils/storage';
 import { fetchChapterFromApi } from './utils/bibleApi';
+import { fetchEnglishChapterMap } from './utils/studyApi';
 import ReaderView from './components/ReaderView';
 import BookPickerModal from './components/BookPickerModal';
 import SettingsPopover from './components/SettingsPopover';
@@ -48,6 +53,8 @@ import LibraryView from './components/LibraryView';
 import ReadingPlanView from './components/ReadingPlanView';
 import TodayAndCardView from './components/TodayAndCardView';
 import ImportModal from './components/ImportModal';
+import VerseStudyModal from './components/VerseStudyModal';
+import VoiceJumpModal from './components/VoiceJumpModal';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('read'); // 'read' | 'search' | 'library' | 'plan' | 'today'
@@ -56,6 +63,7 @@ export default function App() {
   // Dedicated NKRV data sources: user-imported local files (IndexedDB) + optional Bible API config
   const [translations, setTranslations] = useState([]);
   const [apiConfig, setApiConfig] = useState(() => loadApiConfig());
+  const [geminiConfig, setGeminiConfig] = useState(() => loadGeminiConfig());
   const [bootstrapping, setBootstrapping] = useState(true);
 
   // Live API chapter cache { ["bookId:chapter"]: string[] }
@@ -63,6 +71,9 @@ export default function App() {
   const [apiLoadingKey, setApiLoadingKey] = useState('');
   const [apiError, setApiError] = useState('');
   const [apiRetryNonce, setApiRetryNonce] = useState(0);
+
+  // Optional inline English overlay map (WEB / KJV)
+  const [englishOverlayData, setEnglishOverlayData] = useState({ key: '', map: null });
 
   // Resume last reading position on startup
   const initialSavedPos = useMemo(() => loadLastPosition(), []);
@@ -97,6 +108,8 @@ export default function App() {
   const [bookPickerOpen, setBookPickerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [importModalState, setImportModalState] = useState({ open: false, tab: 'github' });
+  const [studyModal, setStudyModal] = useState({ open: false, verse: 1, tab: 'languages' });
+  const [voiceModalOpen, setVoiceModalOpen] = useState(false);
   const [cardVerseDraft, setCardVerseDraft] = useState(null);
   const [toastMsg, setToastMsg] = useState('');
 
@@ -159,6 +172,32 @@ export default function App() {
   const hasSource = Boolean(resolvedSourceId);
   const currentChapterKey = makeChapterKey(bookId, chapter);
 
+  // Fetch inline English chapter (WEB / KJV) when enabled in settings
+  const englishOverlayKey =
+    settings.englishOverlay && settings.englishOverlay !== 'none'
+      ? `${settings.englishOverlay}:${bookId}:${chapter}`
+      : '';
+
+  useEffect(() => {
+    if (!englishOverlayKey) return undefined;
+    let cancelled = false;
+    fetchEnglishChapterMap(settings.englishOverlay, bookId, chapter)
+      .then((map) => {
+        if (!cancelled) setEnglishOverlayData({ key: englishOverlayKey, map });
+      })
+      .catch(() => {
+        if (!cancelled) setEnglishOverlayData({ key: englishOverlayKey, map: null });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [englishOverlayKey, settings.englishOverlay, bookId, chapter]);
+
+  const englishVerseMap =
+    englishOverlayKey && englishOverlayData.key === englishOverlayKey
+      ? englishOverlayData.map
+      : null;
+
   // Fetch current chapter live when in API mode
   useEffect(() => {
     if (resolvedSourceId !== 'api' || !apiConfig) return undefined;
@@ -185,14 +224,29 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [resolvedSourceId, apiConfig, bookId, chapter, currentChapterKey, apiChapterCache, apiRetryNonce]);
+  }, [
+    resolvedSourceId,
+    apiConfig,
+    bookId,
+    chapter,
+    currentChapterKey,
+    apiChapterCache,
+    apiRetryNonce,
+  ]);
 
   const currentVerses = useMemo(() => {
     if (resolvedSourceId === 'api') {
       return apiChapterCache[currentChapterKey] || [];
     }
     return activeLocalTranslation?.books?.[bookId]?.chapters?.[chapter - 1] || [];
-  }, [resolvedSourceId, apiChapterCache, currentChapterKey, activeLocalTranslation, bookId, chapter]);
+  }, [
+    resolvedSourceId,
+    apiChapterCache,
+    currentChapterKey,
+    activeLocalTranslation,
+    bookId,
+    chapter,
+  ]);
 
   const secondaryVerses = useMemo(() => {
     if (!settings.parallelMode || !secondaryLocalTranslation) return null;
@@ -277,6 +331,20 @@ export default function App() {
     });
   }, []);
 
+  const handleSaveAiToNote = useCallback(
+    (verseKey, aiText) => {
+      setNotes((prev) => {
+        const existing = prev[verseKey]?.text || '';
+        const merged = existing ? `${existing}\n\n[Gemini AI 해설]\n${aiText}` : `[Gemini AI 해설]\n${aiText}`;
+        const next = { ...prev, [verseKey]: { text: merged, updatedAt: Date.now() } };
+        saveNotes(next);
+        return next;
+      });
+      showToast('Gemini AI 해설을 묵상 노트에 저장했습니다.');
+    },
+    [showToast]
+  );
+
   const handleToggleChapterRead = useCallback(
     (bId, ch) => {
       const key = makeChapterKey(bId, ch);
@@ -323,7 +391,7 @@ export default function App() {
     await saveCustomTranslation(record);
     setTranslations((prev) => [...prev, record]);
     setSettings((prev) => ({ ...prev, activeSourceId: record.id }));
-    setImportModalState({ open: false, tab: 'file' });
+    setImportModalState({ open: false, tab: 'github' });
     showToast(`${record.name} (${record.verseCount.toLocaleString()}절)을 불러왔습니다.`);
   };
 
@@ -359,9 +427,20 @@ export default function App() {
     showToast('성경 API 연결을 해제했습니다.');
   };
 
-  const openConnectModal = (tab = 'file') => {
+  const handleSaveGeminiConfig = (cfg) => {
+    saveGeminiConfig(cfg);
+    setGeminiConfig(cfg);
+    showToast(cfg?.apiKey ? 'Gemini AI 연결이 저장되었습니다.' : 'Gemini API 키를 삭제했습니다.');
+  };
+
+  const openConnectModal = (tab = 'github') => {
     setSettingsOpen(false);
     setImportModalState({ open: true, tab });
+  };
+
+  const openStudyModal = (verseNum = 1, tab = 'languages') => {
+    setSettingsOpen(false);
+    setStudyModal({ open: true, verse: Math.max(1, verseNum), tab });
   };
 
   const totalReadCount = Object.keys(readChapters).length;
@@ -432,6 +511,16 @@ export default function App() {
           </div>
 
           <button
+            id="sidebar-study-btn"
+            type="button"
+            className="sidebar-import-btn"
+            onClick={() => openStudyModal(focusVerse || 1, 'languages')}
+          >
+            <Languages size={16} style={{ color: 'var(--accent)' }} />
+            <span>영어 · 원어 · Gemini AI</span>
+          </button>
+
+          <button
             id="sidebar-import-btn"
             type="button"
             className="sidebar-import-btn"
@@ -466,7 +555,7 @@ export default function App() {
               type="button"
               className="translation-pill"
               onClick={() => openConnectModal('github')}
-              title="개역개정 파일 불러오기 또는 API 연결"
+              title="개역개정 본문 연결 및 관리"
             >
               <span>{hasSource ? activeTranslationName : '개역개정 · 미연결'}</span>
             </button>
@@ -474,17 +563,28 @@ export default function App() {
 
           <div className="top-bar-right">
             <button
-              id="quick-search-btn"
+              id="quick-voice-btn"
               type="button"
-              className={`icon-btn ${activeTab === 'search' ? 'active' : ''}`}
-              aria-label="말씀 검색"
-              title="말씀 검색"
+              className={`icon-btn ${voiceModalOpen ? 'active' : ''}`}
+              aria-label="음성으로 구절 바로가기"
+              title="실시간 음성 · AI 구절 이동"
               onClick={() => {
-                setActiveTab('search');
                 setSettingsOpen(false);
+                setVoiceModalOpen(true);
               }}
             >
-              <Search size={18} />
+              <Mic size={18} />
+            </button>
+
+            <button
+              id="quick-study-btn"
+              type="button"
+              className={`icon-btn ${studyModal.open ? 'active' : ''}`}
+              aria-label="영어 · 히브리어 · 헬라어 · Gemini AI 해설"
+              title="영어 · 원어 · Gemini AI 해설"
+              onClick={() => openStudyModal(focusVerse || 1, 'languages')}
+            >
+              <Languages size={18} />
             </button>
 
             <button
@@ -523,6 +623,7 @@ export default function App() {
                 <ReaderView
                   verses={currentVerses}
                   secondaryVerses={secondaryVerses}
+                  englishVerseMap={englishVerseMap}
                   hasSource={hasSource}
                   isLoadingChapter={resolvedSourceId === 'api' && apiLoadingKey === currentChapterKey}
                   chapterError={resolvedSourceId === 'api' ? apiError : ''}
@@ -549,6 +650,7 @@ export default function App() {
                     setCardVerseDraft(versePayload);
                     setActiveTab('today');
                   }}
+                  onOpenStudy={openStudyModal}
                   onOpenConnectModal={openConnectModal}
                   onRetryChapter={() => {
                     setApiError('');
@@ -672,6 +774,37 @@ export default function App() {
           onSaveApiConfig={handleSaveApiConfig}
           onDisconnectApi={handleDisconnectApi}
           onClose={() => setImportModalState((s) => ({ ...s, open: false }))}
+        />
+      )}
+
+      {studyModal.open && (
+        <VerseStudyModal
+          key={`${bookId}:${chapter}:${studyModal.verse}`}
+          bookId={bookId}
+          chapter={chapter}
+          verse={studyModal.verse}
+          totalVerses={currentVerses.length || 30}
+          koreanText={currentVerses[studyModal.verse - 1] || ''}
+          activeTranslationName={activeTranslationName}
+          initialTab={studyModal.tab}
+          geminiConfig={geminiConfig}
+          onSaveGeminiConfig={handleSaveGeminiConfig}
+          onChangeVerse={(nextV) => setStudyModal((s) => ({ ...s, verse: nextV }))}
+          onSaveAiToNote={handleSaveAiToNote}
+          onClose={() => setStudyModal((s) => ({ ...s, open: false }))}
+        />
+      )}
+
+      {voiceModalOpen && (
+        <VoiceJumpModal
+          bibleData={activeLocalTranslation?.books || null}
+          geminiConfig={geminiConfig}
+          onJumpToVerse={(b, c, v) => navigateTo(b, c, v, true)}
+          onOpenGeminiSetup={() => {
+            setVoiceModalOpen(false);
+            openStudyModal(focusVerse || 1, 'ai');
+          }}
+          onClose={() => setVoiceModalOpen(false)}
         />
       )}
 
