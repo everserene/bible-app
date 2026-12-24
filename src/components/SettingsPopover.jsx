@@ -1,0 +1,186 @@
+import React from 'react';
+import { Columns2, Minus, Plus, X } from 'lucide-react';
+
+export default function SettingsPopover({
+  settings,
+  hasMultipleTranslations,
+  onChangeSettings,
+  onClose,
+}) {
+  const update = (patch) => onChangeSettings({ ...settings, ...patch });
+
+  return (
+    <div className="settings-popover" role="dialog" aria-label="읽기 화면 설정">
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <strong style={{ fontSize: 15 }}>읽기 화면 설정</strong>
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="설정 닫기"
+          style={{ width: 28, height: 28 }}
+          onClick={onClose}
+        >
+          <X size={16} />
+        </button>
+      </div>
+
+      {/* Theme Selector */}
+      <div>
+        <div className="setting-group-label">
+          <span>화면 테마</span>
+        </div>
+        <div className="theme-choice-grid">
+          <button
+            id="theme-light-btn"
+            type="button"
+            className={`theme-choice-btn ${settings.theme === 'light' ? 'active' : ''}`}
+            style={{ backgroundColor: '#faf7f2', color: '#211e1a' }}
+            onClick={() => update({ theme: 'light' })}
+          >
+            <span className="theme-dot" style={{ backgroundColor: '#faf7f2' }} />
+            라이트
+          </button>
+          <button
+            id="theme-sepia-btn"
+            type="button"
+            className={`theme-choice-btn ${settings.theme === 'sepia' ? 'active' : ''}`}
+            style={{ backgroundColor: '#f3ead8', color: '#2c2318' }}
+            onClick={() => update({ theme: 'sepia' })}
+          >
+            <span className="theme-dot" style={{ backgroundColor: '#e6d6b8' }} />
+            세피아
+          </button>
+          <button
+            id="theme-dark-btn"
+            type="button"
+            className={`theme-choice-btn ${settings.theme === 'dark' ? 'active' : ''}`}
+            style={{ backgroundColor: '#181715', color: '#eae4da' }}
+            onClick={() => update({ theme: 'dark' })}
+          >
+            <span className="theme-dot" style={{ backgroundColor: '#2a2621', borderColor: '#544d43' }} />
+            다크
+          </button>
+        </div>
+      </div>
+
+      {/* Font Family */}
+      <div>
+        <div className="setting-group-label">
+          <span>글꼴</span>
+        </div>
+        <div className="segmented-tabs" style={{ width: '100%' }}>
+          <button
+            type="button"
+            className={`segmented-tab font-scripture-serif ${settings.fontFamily === 'serif' ? 'active' : ''}`}
+            style={{ flex: 1 }}
+            onClick={() => update({ fontFamily: 'serif' })}
+          >
+            바탕 (명조)
+          </button>
+          <button
+            type="button"
+            className={`segmented-tab font-scripture-sans ${settings.fontFamily === 'sans' ? 'active' : ''}`}
+            style={{ flex: 1 }}
+            onClick={() => update({ fontFamily: 'sans' })}
+          >
+            고딕 (산세리프)
+          </button>
+        </div>
+      </div>
+
+      {/* Font Size */}
+      <div>
+        <div className="setting-group-label">
+          <span>글자 크기</span>
+          <strong style={{ color: 'var(--accent)', fontVariantNumeric: 'tabular-nums' }}>
+            {settings.fontSize}px
+          </strong>
+        </div>
+        <div className="font-size-controls">
+          <button
+            id="font-size-decrease"
+            type="button"
+            className="btn-secondary"
+            style={{ padding: '6px 9px' }}
+            aria-label="글자 작게"
+            onClick={() => update({ fontSize: Math.max(14, settings.fontSize - 1) })}
+          >
+            <Minus size={15} />
+          </button>
+          <input
+            id="font-size-slider"
+            type="range"
+            min={14}
+            max={28}
+            step={1}
+            value={settings.fontSize}
+            onChange={(e) => update({ fontSize: Number(e.target.value) })}
+          />
+          <button
+            id="font-size-increase"
+            type="button"
+            className="btn-secondary"
+            style={{ padding: '6px 9px' }}
+            aria-label="글자 크게"
+            onClick={() => update({ fontSize: Math.min(28, settings.fontSize + 1) })}
+          >
+            <Plus size={15} />
+          </button>
+        </div>
+      </div>
+
+      {/* Line Height */}
+      <div>
+        <div className="setting-group-label">
+          <span>줄 간격</span>
+        </div>
+        <div className="segmented-tabs" style={{ width: '100%' }}>
+          {[
+            { value: 1.65, label: '좁게' },
+            { value: 1.9, label: '보통' },
+            { value: 2.2, label: '넓게' },
+          ].map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              className={`segmented-tab ${settings.lineHeight === opt.value ? 'active' : ''}`}
+              style={{ flex: 1 }}
+              onClick={() => update({ lineHeight: opt.value })}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Parallel Mode (only active when user imported another translation like 개역개정) */}
+      {hasMultipleTranslations && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            paddingTop: 12,
+            borderTop: '1px solid var(--border)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Columns2 size={16} style={{ color: 'var(--accent)' }} />
+            <div>
+              <div style={{ fontSize: 13.5, fontWeight: 600 }}>번역본 대조 읽기</div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                불러온 번역본과 함께 비교
+              </div>
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            checked={settings.parallelMode}
+            onChange={(e) => update({ parallelMode: e.target.checked })}
+            style={{ width: 18, height: 18, accentColor: 'var(--accent)' }}
+          />
+        </div>
+      )}
+    </div>
+  );
+}

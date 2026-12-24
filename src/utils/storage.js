@@ -1,0 +1,193 @@
+/* LocalStorage persistence for reading preferences, resume position, highlights, bookmarks, notes, reading progress,
+   and API configuration, plus IndexedDB persistence for user-imported 개역개정 Bible files. */
+
+const STORAGE_KEYS = {
+  SETTINGS: 'bible_nkrv_settings_v1',
+  LAST_POSITION: 'bible_nkrv_last_pos_v1',
+  HISTORY: 'bible_nkrv_history_v1',
+  HIGHLIGHTS: 'bible_nkrv_highlights_v1',
+  BOOKMARKS: 'bible_nkrv_bookmarks_v1',
+  NOTES: 'bible_nkrv_notes_v1',
+  READ_CHAPTERS: 'bible_nkrv_read_chapters_v1',
+  API_CONFIG: 'bible_nkrv_api_config_v1',
+};
+
+export const DEFAULT_SETTINGS = {
+  theme: 'light', // 'light' | 'sepia' | 'dark'
+  fontFamily: 'serif', // 'serif' | 'sans'
+  fontSize: 18, // 14 - 28
+  lineHeight: 1.9, // 1.65 | 1.9 | 2.2
+  parallelMode: false,
+  activeSourceId: '', // custom translation ID or 'api'
+};
+
+export const DEFAULT_POSITION = {
+  bookId: 0,
+  chapter: 1,
+  verse: 1,
+  scrollY: 0,
+  updatedAt: null,
+};
+
+function readJSON(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJSON(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (err) {
+    console.warn('Failed to write localStorage key:', key, err);
+  }
+}
+
+export function loadSettings() {
+  return { ...DEFAULT_SETTINGS, ...readJSON(STORAGE_KEYS.SETTINGS, {}) };
+}
+
+export function saveSettings(settings) {
+  writeJSON(STORAGE_KEYS.SETTINGS, settings);
+}
+
+export function loadApiConfig() {
+  return readJSON(STORAGE_KEYS.API_CONFIG, null);
+}
+
+export function saveApiConfig(config) {
+  if (!config) {
+    localStorage.removeItem(STORAGE_KEYS.API_CONFIG);
+  } else {
+    writeJSON(STORAGE_KEYS.API_CONFIG, config);
+  }
+}
+
+export function loadLastPosition() {
+  const saved = readJSON(STORAGE_KEYS.LAST_POSITION, null);
+  if (!saved || typeof saved.bookId !== 'number') return null;
+  return { ...DEFAULT_POSITION, ...saved };
+}
+
+export function saveLastPosition(pos) {
+  writeJSON(STORAGE_KEYS.LAST_POSITION, { ...pos, updatedAt: Date.now() });
+}
+
+export function loadHistory() {
+  return readJSON(STORAGE_KEYS.HISTORY, []);
+}
+
+export function saveHistory(history) {
+  writeJSON(STORAGE_KEYS.HISTORY, history.slice(0, 14));
+}
+
+export function loadHighlights() {
+  return readJSON(STORAGE_KEYS.HIGHLIGHTS, {});
+}
+
+export function saveHighlights(highlights) {
+  writeJSON(STORAGE_KEYS.HIGHLIGHTS, highlights);
+}
+
+export function loadBookmarks() {
+  return readJSON(STORAGE_KEYS.BOOKMARKS, {});
+}
+
+export function saveBookmarks(bookmarks) {
+  writeJSON(STORAGE_KEYS.BOOKMARKS, bookmarks);
+}
+
+export function loadNotes() {
+  return readJSON(STORAGE_KEYS.NOTES, {});
+}
+
+export function saveNotes(notes) {
+  writeJSON(STORAGE_KEYS.NOTES, notes);
+}
+
+export function loadReadChapters() {
+  return readJSON(STORAGE_KEYS.READ_CHAPTERS, {});
+}
+
+export function saveReadChapters(readChapters) {
+  writeJSON(STORAGE_KEYS.READ_CHAPTERS, readChapters);
+}
+
+export function exportPersonalBackup() {
+  return {
+    version: 1,
+    translation: '개역개정',
+    exportedAt: new Date().toISOString(),
+    settings: loadSettings(),
+    lastPosition: loadLastPosition(),
+    highlights: loadHighlights(),
+    bookmarks: loadBookmarks(),
+    notes: loadNotes(),
+    readChapters: loadReadChapters(),
+  };
+}
+
+/* ---------- IndexedDB for Imported 개역개정 Translations ---------- */
+const IDB_NAME = 'bible_nkrv_translations_db';
+const IDB_VERSION = 1;
+const STORE_NAME = 'translations';
+
+function openTranslationsDB() {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB is not supported in this browser.'));
+      return;
+    }
+    const req = indexedDB.open(IDB_NAME, IDB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(STORE_NAME)) {
+        db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function listCustomTranslations() {
+  try {
+    const db = await openTranslationsDB();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readonly');
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.getAll();
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => reject(req.error);
+    });
+  } catch (err) {
+    console.warn('IndexedDB unavailable:', err);
+    return [];
+  }
+}
+
+export async function saveCustomTranslation(translationRecord) {
+  const db = await openTranslationsDB();
+  return await new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    const store = tx.objectStore(STORE_NAME);
+    const req = store.put(translationRecord);
+    req.onsuccess = () => resolve(translationRecord);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function deleteCustomTranslation(id) {
+  const db = await openTranslationsDB();
+  return await new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NAME, 'readwrite');
+    const store = tx.objectStore(STORE_NAME);
+    const req = store.delete(id);
+    req.onsuccess = () => resolve(true);
+    req.onerror = () => reject(req.error);
+  });
+}

@@ -1,0 +1,26 @@
+{
+  "name": "말씀 — 개역개정 성경",
+  "short_name": "말씀 성경",
+  "description": "개역개정 성경 읽기, 검색, 하이라이트, 묵상 노트, 통독표, 말씀 카드 제작 앱",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#faf7f2",
+  "theme_color": "#8b5e34",
+  "lang": "ko",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
