@@ -3,7 +3,7 @@
    version path, verifies target version availability before navigating, and switches cleanly
    while preserving all shared localStorage & IndexedDB user data across the same origin. */
 
-export const CURRENT_LATEST_VERSION = 'v32';
+export const CURRENT_LATEST_VERSION = 'v33';
 
 export const FALLBACK_VERSIONS = [
   {
@@ -12,8 +12,17 @@ export const FALLBACK_VERSIONS = [
     versionTag: CURRENT_LATEST_VERSION,
     commit: 'HEAD',
     date: '',
-    summary: '상단 고정바 따라읽기·녹음·S펜 아이콘 추가 + 초저지연 Bold(온디바이스 스트리밍 STT·앞음절 즉시 매칭·속도 지연 보정)',
+    summary: '모바일 브라우저(삼성 인터넷 등) 따라읽기 탭 크래시 긴급 수정(SpeechRecognition.available 제거) + 앞음절 즉시 Bold·지연 보정 유지',
     path: './',
+  },
+  {
+    id: 'v32',
+    label: 'v32',
+    versionTag: 'v32',
+    commit: '238fa5f',
+    date: '',
+    summary: '상단 고정바 따라읽기·녹음·S펜 아이콘 추가 + 초저지연 Bold(온디바이스 스트리밍 STT·앞음절 즉시 매칭·속도 지연 보정)',
+    path: './versions/v32/',
   },
   {
     id: 'v31',

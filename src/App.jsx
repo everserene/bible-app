@@ -625,19 +625,6 @@ export default function App() {
     setFollowReading(true);
     setFollowHeardText('');
 
-    // Build contextual biasing vocabulary from current chapter (for Chrome 139+ SpeechRecognitionPhrase)
-    const chapterBiasWords = [];
-    const seenBias = new Set();
-    for (let i = 0; i < tracker.tokens.length && chapterBiasWords.length < 40; i += 1) {
-      const cleanWord = String(tracker.tokens[i].text || '').replace(/[^\p{L}\p{N}]/gu, '');
-      if (cleanWord.length >= 3 && !seenBias.has(cleanWord)) {
-        seenBias.add(cleanWord);
-        chapterBiasWords.push(cleanWord);
-      }
-    }
-
-    let useLocalSpeech = false;
-
     function launchFollowSession() {
       if (!followActiveRef.current) return;
       try {
@@ -646,28 +633,6 @@ export default function App() {
         rec.continuous = true;
         rec.interimResults = true;
         rec.maxAlternatives = 1;
-
-        if (useLocalSpeech && 'processLocally' in rec) {
-          try {
-            rec.processLocally = true;
-          } catch {
-            // Ignore unsupported assignment
-          }
-        }
-        if (
-          typeof window !== 'undefined' &&
-          typeof window.SpeechRecognitionPhrase === 'function' &&
-          'phrases' in rec &&
-          chapterBiasWords.length > 0
-        ) {
-          try {
-            rec.phrases = chapterBiasWords.map(
-              (phrase) => new window.SpeechRecognitionPhrase(phrase, 4.0)
-            );
-          } catch {
-            // Optional contextual biasing
-          }
-        }
 
         let lastConsumedFinalIdx = -1;
 
@@ -780,11 +745,6 @@ export default function App() {
 
         rec.onerror = (ev) => {
           if (!followActiveRef.current) return;
-          if (useLocalSpeech && (ev?.error === 'language-not-supported' || ev?.error === 'service-not-allowed' || ev?.error === 'network')) {
-            // Gracefully fall back from local on-device pack to standard streaming STT
-            useLocalSpeech = false;
-            return;
-          }
           if (ev?.error === 'not-allowed' || ev?.error === 'service-not-allowed') {
             stopFollowReading();
             showToast('마이크 권한이 거부되어 따라읽기를 시작할 수 없습니다.');
@@ -804,9 +764,6 @@ export default function App() {
         followRecRef.current = rec;
         rec.start();
       } catch {
-        if (useLocalSpeech) {
-          useLocalSpeech = false;
-        }
         if (followActiveRef.current) {
           followRestartTimerRef.current = setTimeout(() => {
             if (followActiveRef.current) launchFollowSession();
@@ -815,28 +772,8 @@ export default function App() {
       }
     }
 
-    // Prefer Chrome 139+ native on-device streaming speech pack (uses OS NPU/DSP with 0 cloud/VPN lag!)
-    if (typeof SpeechRec.available === 'function') {
-      SpeechRec.available({ langs: ['ko-KR'], processLocally: true })
-        .then((avail) => {
-          if (!followActiveRef.current) return;
-          useLocalSpeech = avail === 'available';
-          launchFollowSession();
-          showToast(
-            useLocalSpeech
-              ? '온디바이스 초고속 따라읽기 시작! (기기 음성엔진 · 지연 보정 활성)'
-              : '실시간 따라읽기 시작! (앞음절 즉시 굵게 · 지연 보정 활성)'
-          );
-        })
-        .catch(() => {
-          if (!followActiveRef.current) return;
-          launchFollowSession();
-          showToast('실시간 따라읽기 시작! (앞음절 즉시 굵게 · 지연 보정 활성)');
-        });
-    } else {
-      launchFollowSession();
-      showToast('실시간 따라읽기 시작! (앞음절 즉시 굵게 · 지연 보정 활성)');
-    }
+    launchFollowSession();
+    showToast('실시간 따라읽기 시작! (앞음절 즉시 굵게 · 지연 보정 활성)');
   }, [recState, cancelCameraScroll, stopFollowReading, scrollToReadingVerseOnce, showToast]);
 
   // 1-tap instant reading anchor reposition while recording or follow-reading
