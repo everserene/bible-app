@@ -1,7 +1,13 @@
 {
-  "latestVersion": "v33",
-  "latestSummary": "모바일 브라우저(삼성 인터넷 등) 따라읽기 탭 크래시 긴급 수정(SpeechRecognition.available 제거) + 앞음절 즉시 Bold·지연 보정 유지",
+  "latestVersion": "v34",
+  "latestSummary": "글자 단위 60fps 실시간 카라오케 Bold 동기화(onspeechstart 즉시 추적·일시정지 시 즉시 멈춤) + 상단 인식 바 숨김",
   "archived": [
+    {
+      "id": "v33",
+      "commit": "51d85c3",
+      "label": "v33",
+      "summary": "모바일 브라우저(삼성 인터넷 등) 따라읽기 탭 크래시 긴급 수정(SpeechRecognition.available 제거) + 앞음절 즉시 Bold·지연 보정 유지"
+    },
     {
       "id": "v32",
       "commit": "238fa5f",

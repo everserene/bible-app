@@ -80,7 +80,6 @@ import VoiceJumpModal from './components/VoiceJumpModal';
 import ProfileModal, { ProfileAvatar } from './components/ProfileModal';
 import {
   ActiveRecordingBar,
-  FollowReadingBar,
   SaveRecordingModal,
 } from './components/RecordingBarAndModal';
 
@@ -149,7 +148,6 @@ export default function App() {
 
   // Real-time Korean Speech-to-Text Follow-Reading mode (runs when NOT recording -> zero Android mic conflict!)
   const [followReading, setFollowReading] = useState(false);
-  const [followHeardText, setFollowHeardText] = useState('');
   const [inkToolbarOpen, setInkToolbarOpen] = useState(false);
 
   const mediaRecorderRef = useRef(null);
@@ -181,11 +179,15 @@ export default function App() {
     lastDocY: null,
     lastSpeechTs: 0,
     lastSttEventTs: 0,
+    isSpeakingNow: false,
+    speechEndTs: 0,
     liveVelPxSec: 22,
     smoothVelPxSec: 0,
-    charsPerSec: 7.2,
-    lastWordIdx: -1,
-    displayedWordIdx: -1,
+    charsPerSec: 6.4,
+    confirmedGlobalChar: 0,
+    visualGlobalChar: 0,
+    lastEmittedVerse: 0,
+    lastEmittedCharEnd: 0,
   });
   const followRecRef = useRef(null);
   const followActiveRef = useRef(false);
@@ -320,7 +322,6 @@ export default function App() {
     }
     followTrackerRef.current = null;
     setFollowReading(false);
-    setFollowHeardText('');
     if (recState === 'idle') {
       trackedVerseRef.current = 0;
       setReadingSync({ anchorVerse: 0, confirmedVerse: 0, confirmedCharEnd: 0, confidence: 0 });
@@ -355,9 +356,24 @@ export default function App() {
     if (followActiveRef.current) {
       const tracker = new ChapterReadingTracker(currentVersesRef.current || [], 1);
       followTrackerRef.current = tracker;
-      trackedVerseRef.current = 1;
+      followTeleprompterRef.current = {
+        verse: 0,
+        progress: 0,
+        lastDocY: null,
+        lastSpeechTs: 0,
+        lastSttEventTs: 0,
+        isSpeakingNow: false,
+        speechEndTs: 0,
+        liveVelPxSec: followTeleprompterRef.current.liveVelPxSec || 22,
+        smoothVelPxSec: 0,
+        charsPerSec: followTeleprompterRef.current.charsPerSec || 6.4,
+        confirmedGlobalChar: 0,
+        visualGlobalChar: 0,
+        lastEmittedVerse: 0,
+        lastEmittedCharEnd: 0,
+      };
+      trackedVerseRef.current = 0;
       setReadingSync(tracker.getSnapshot());
-      setFollowHeardText('');
     }
   }, [bookId, chapter]);
 
@@ -462,34 +478,65 @@ export default function App() {
 
       const tp = followTeleprompterRef.current;
 
-      // Zero-lag speaking-pace predictive bold lead:
-      // Compensates for Web Speech API's ~350-500ms decode lag by gliding bold up to +1 word
-      // while actively speaking (freezes immediately after 650ms of STT silence, never flickers!).
+      // Real-time 60fps Syllable-by-Syllable Karaoke Bold Glide:
+      // - Gated by SpeechRecognition's native onspeechstart (~40ms) / onspeechend (~150ms) events
+      //   so bold advances RIGHT WITH your mouth across Android STT's 1~1.5s packet gaps and
+      //   stops immediately when you pause reading!
+      // - Closed-loop STT calibration continuously syncs speaking speed (charsPerSec) and compensates
+      //   for ~0.50s decode latency with zero backward flicker and a strict forward safety ceiling.
       const activeTracker = followTrackerRef.current;
-      if (
-        activeTracker &&
-        activeTracker.lockedOn &&
-        tp.lastSpeechTs > 0 &&
-        tp.lastSttEventTs > 0 &&
-        now - tp.lastSttEventTs <= 650
-      ) {
-        const dtSinceAdvance = Math.min(0.42, Math.max(0, (now - tp.lastSpeechTs) / 1000));
-        const leadChars = (0.36 + dtSinceAdvance) * (tp.charsPerSec || 7.2);
-        const projected = activeTracker.getProjectedSnapshot(leadChars, 1);
-        if (
-          projected.confirmedVerse > 0 &&
-          projected.confirmedWordIdx > tp.displayedWordIdx
-        ) {
-          tp.displayedWordIdx = projected.confirmedWordIdx;
-          tp.verse = projected.confirmedVerse;
-          tp.progress = projected.progressInVerse;
-          trackedVerseRef.current = projected.confirmedVerse;
-          setReadingSync({
-            anchorVerse: projected.anchorVerse,
-            confirmedVerse: projected.confirmedVerse,
-            confirmedCharEnd: projected.confirmedCharEnd,
-            confidence: projected.confidence,
-          });
+      if (activeTracker && activeTracker.lockedOn && activeTracker.totalChapterChars > 0) {
+        const cps = Math.max(3.8, Math.min(12.5, tp.charsPerSec || 6.4));
+        const sttSilenceMs = tp.lastSttEventTs ? now - tp.lastSttEventTs : 9999;
+        const pauseDetected =
+          !tp.isSpeakingNow && tp.speechEndTs > 0 && now - tp.speechEndTs > 220;
+        const speakingActive =
+          !pauseDetected && (tp.isSpeakingNow || sttSilenceMs < 1600);
+
+        const targetMouthChar = Math.min(
+          activeTracker.totalChapterChars,
+          tp.confirmedGlobalChar + 0.5 * cps
+        );
+        const maxSafeAhead = Math.min(
+          activeTracker.totalChapterChars,
+          tp.confirmedGlobalChar + Math.max(11, Math.min(20, 2.2 * cps))
+        );
+
+        let glideCps = 0;
+        if ((speakingActive || (tp.lastSpeechTs > 0 && now - tp.lastSpeechTs < 1200)) && tp.visualGlobalChar < targetMouthChar) {
+          // Catch up smoothly to lag-compensated mouth position (~120ms convergence)
+          const behind = targetMouthChar - tp.visualGlobalChar;
+          glideCps = Math.min(28, cps * 1.45 + behind * 4.5);
+        } else if (speakingActive && tp.visualGlobalChar < maxSafeAhead) {
+          // Smoothly glide syllable-by-syllable between STT packets at live speaking pace
+          const remain = maxSafeAhead - tp.visualGlobalChar;
+          const easeOut = remain < 4 ? Math.max(0.15, remain / 4) : 1;
+          glideCps = cps * 0.94 * easeOut;
+        }
+
+        if (glideCps > 0) {
+          tp.visualGlobalChar = Math.min(
+            maxSafeAhead,
+            tp.visualGlobalChar + glideCps * dtSec
+          );
+          const snap = activeTracker.snapshotAtGlobalChar(Math.round(tp.visualGlobalChar));
+          if (
+            snap.confirmedVerse > 0 &&
+            (snap.confirmedVerse !== tp.lastEmittedVerse ||
+              snap.confirmedCharEnd !== tp.lastEmittedCharEnd)
+          ) {
+            tp.lastEmittedVerse = snap.confirmedVerse;
+            tp.lastEmittedCharEnd = snap.confirmedCharEnd;
+            tp.verse = snap.confirmedVerse;
+            tp.progress = snap.progressInVerse;
+            trackedVerseRef.current = snap.confirmedVerse;
+            setReadingSync({
+              anchorVerse: snap.anchorVerse,
+              confirmedVerse: snap.confirmedVerse,
+              confirmedCharEnd: snap.confirmedCharEnd,
+              confidence: snap.confidence,
+            });
+          }
         }
       }
 
@@ -506,7 +553,7 @@ export default function App() {
           const stickyEl =
             document.querySelector('.recording-sticky-bar') ||
             document.querySelector('.top-bar');
-          const safeTopY = (stickyEl ? stickyEl.getBoundingClientRect().bottom : 112) + 14;
+          const safeTopY = (stickyEl ? stickyEl.getBoundingClientRect().bottom : 62) + 14;
           const focalY = Math.max(safeTopY + 48, Math.round(vh * 0.34));
           const clampedProg = Math.max(0, Math.min(1, tp.progress));
           const intraOffset = clampedProg * Math.max(0, rect.height - 28);
@@ -614,16 +661,19 @@ export default function App() {
       lastDocY: null,
       lastSpeechTs: 0,
       lastSttEventTs: 0,
+      isSpeakingNow: false,
+      speechEndTs: 0,
       liveVelPxSec: 22,
       smoothVelPxSec: 0,
-      charsPerSec: 7.2,
-      lastWordIdx: -1,
-      displayedWordIdx: -1,
+      charsPerSec: 6.4,
+      confirmedGlobalChar: 0,
+      visualGlobalChar: 0,
+      lastEmittedVerse: 0,
+      lastEmittedCharEnd: 0,
     };
     trackedVerseRef.current = 0;
     setReadingSync(tracker.getSnapshot());
     setFollowReading(true);
-    setFollowHeardText('');
 
     function launchFollowSession() {
       if (!followActiveRef.current) return;
@@ -636,6 +686,23 @@ export default function App() {
 
         let lastConsumedFinalIdx = -1;
 
+        // Instant (~40ms) voice onset & (~150ms) pause gating from the SAME SpeechRecognition mic!
+        rec.onspeechstart = () => {
+          if (!followActiveRef.current) return;
+          const now = performance.now();
+          const tp = followTeleprompterRef.current;
+          tp.isSpeakingNow = true;
+          tp.speechEndTs = 0;
+          tp.lastSttEventTs = now;
+        };
+
+        rec.onspeechend = () => {
+          if (!followActiveRef.current) return;
+          const tp = followTeleprompterRef.current;
+          tp.isSpeakingNow = false;
+          tp.speechEndTs = performance.now();
+        };
+
         rec.onresult = (ev) => {
           if (!followActiveRef.current) return;
           const activeTracker = followTrackerRef.current;
@@ -644,6 +711,8 @@ export default function App() {
           const now = performance.now();
           const tp = followTeleprompterRef.current;
           tp.lastSttEventTs = now;
+          tp.isSpeakingNow = true;
+          tp.speechEndTs = 0;
 
           let newFinalText = '';
           let interimText = '';
@@ -659,70 +728,70 @@ export default function App() {
             }
           }
 
-          const preview = (interimText.trim() || newFinalText.trim()).slice(-30);
-          if (preview) setFollowHeardText(preview);
-
           const res = activeTracker.processSpeechUpdate({
             newFinalText: newFinalText.trim(),
             interimText: interimText.trim(),
           });
 
           if (res.changed && res.confirmedVerse > 0) {
-            // Measure live Korean reading pace (chars/sec) for lag compensation
-            if (!res.relocated && tp.lastSpeechTs > 0 && tp.lastWordIdx >= 0 && res.confirmedWordIdx > tp.lastWordIdx) {
+            const nextGlobalChar = activeTracker.getGlobalCharOffset(
+              res.confirmedVerse,
+              res.confirmedCharEnd
+            );
+
+            // Auto-calibrate live speaking pace (chars/sec) from real STT progression
+            if (!res.relocated && tp.lastSpeechTs > 0 && nextGlobalChar > tp.confirmedGlobalChar) {
               const dt = (now - tp.lastSpeechTs) / 1000;
               if (dt >= 0.08 && dt <= 3.5) {
-                let spokenChars = 0;
-                for (let w = tp.lastWordIdx + 1; w <= res.confirmedWordIdx && w < activeTracker.tokens.length; w += 1) {
-                  spokenChars += (activeTracker.tokens[w].text || '').length + 1;
-                }
-                if (spokenChars > 0) {
-                  const instCps = Math.max(4.5, Math.min(13.0, spokenChars / dt));
-                  tp.charsPerSec = (tp.charsPerSec || 7.2) * 0.65 + instCps * 0.35;
-                }
+                const instCps = Math.max(
+                  3.8,
+                  Math.min(12.5, (nextGlobalChar - tp.confirmedGlobalChar) / dt)
+                );
+                tp.charsPerSec = (tp.charsPerSec || 6.4) * 0.65 + instCps * 0.35;
               }
             }
-            tp.lastWordIdx = res.confirmedWordIdx;
 
-            // Apply ~360ms decode-lag compensation immediately (strictly capped at +1 word, monotonic)
-            const leadSnap = res.relocated
-              ? res
-              : activeTracker.getProjectedSnapshot(0.36 * (tp.charsPerSec || 7.2), 1);
-            const displaySnap =
-              !res.relocated && tp.displayedWordIdx > leadSnap.confirmedWordIdx
-                ? null
-                : leadSnap;
+            tp.confirmedGlobalChar = nextGlobalChar;
+            const mouthTarget = Math.min(
+              activeTracker.totalChapterChars,
+              nextGlobalChar + 0.5 * (tp.charsPerSec || 6.4)
+            );
 
-            if (displaySnap) {
-              tp.displayedWordIdx = displaySnap.confirmedWordIdx;
-              trackedVerseRef.current = displaySnap.confirmedVerse;
-              setReadingSync({
-                anchorVerse: displaySnap.anchorVerse,
-                confirmedVerse: displaySnap.confirmedVerse,
-                confirmedCharEnd: displaySnap.confirmedCharEnd,
-                confidence: displaySnap.confidence,
-              });
-            }
-
-            const el = document.getElementById(`verse-${res.confirmedVerse}`);
             if (res.relocated) {
-              // Locked onto a middle/distant verse: only jump-scroll if off-screen; if visible, just flow continuously!
+              // Immediately jump bold cursor to where the user's mouth is right now!
+              tp.visualGlobalChar = mouthTarget;
+              const snap = activeTracker.snapshotAtGlobalChar(Math.round(mouthTarget));
+              tp.lastEmittedVerse = snap.confirmedVerse;
+              tp.lastEmittedCharEnd = snap.confirmedCharEnd;
               tp.lastDocY = null;
-              tp.verse = res.confirmedVerse;
-              tp.progress = res.progressInVerse;
+              tp.verse = snap.confirmedVerse;
+              tp.progress = snap.progressInVerse;
               tp.lastSpeechTs = now;
+              trackedVerseRef.current = snap.confirmedVerse;
+              setReadingSync({
+                anchorVerse: snap.anchorVerse,
+                confirmedVerse: snap.confirmedVerse,
+                confirmedCharEnd: snap.confirmedCharEnd,
+                confidence: snap.confidence,
+              });
+              const el = document.getElementById(`verse-${snap.confirmedVerse}`);
               if (el) {
                 const r = el.getBoundingClientRect();
                 const vh = window.innerHeight || 780;
                 if (r.top < 110 || r.bottom > vh - 50) {
                   tp.smoothVelPxSec = 0;
-                  scrollToReadingVerseOnce(res.confirmedVerse);
+                  scrollToReadingVerseOnce(snap.confirmedVerse);
                 }
               }
               return;
             }
 
-            // Measure live reading velocity in document px/sec to drive continuous teleprompter sync!
+            // Keep visual cursor smoothly monotonic (never snap backward!)
+            if (tp.visualGlobalChar < nextGlobalChar) {
+              tp.visualGlobalChar = nextGlobalChar;
+            }
+
+            const el = document.getElementById(`verse-${res.confirmedVerse}`);
             if (el) {
               const rect = el.getBoundingClientRect();
               const intra = Math.max(0, Math.min(1, res.progressInVerse)) * Math.max(0, rect.height - 28);
@@ -737,8 +806,6 @@ export default function App() {
               }
               tp.lastDocY = docY;
             }
-            tp.verse = displaySnap ? displaySnap.confirmedVerse : res.confirmedVerse;
-            tp.progress = displaySnap ? displaySnap.progressInVerse : res.progressInVerse;
             tp.lastSpeechTs = now;
           }
         };
@@ -753,6 +820,7 @@ export default function App() {
 
         rec.onend = () => {
           if (!followActiveRef.current) return;
+          followTeleprompterRef.current.isSpeakingNow = false;
           // Preserve exact last confirmed reading position across ultra-fast 10ms STT restarts
           followTrackerRef.current?.onRecognitionRestart();
           if (followRestartTimerRef.current) clearTimeout(followRestartTimerRef.current);
@@ -773,7 +841,7 @@ export default function App() {
     }
 
     launchFollowSession();
-    showToast('실시간 따라읽기 시작! (앞음절 즉시 굵게 · 지연 보정 활성)');
+    showToast('실시간 따라읽기 시작! (읽는 절을 바로 탭하면 0.04초 만에 글자 단위로 따라갑니다)');
   }, [recState, cancelCameraScroll, stopFollowReading, scrollToReadingVerseOnce, showToast]);
 
   // 1-tap instant reading anchor reposition while recording or follow-reading
@@ -788,17 +856,24 @@ export default function App() {
         pauseRemainSec: 0,
         hasSpoken: false,
       };
+      const startGlobal = followTrackerRef.current
+        ? followTrackerRef.current.getGlobalCharOffset(vNum, 0)
+        : 0;
       followTeleprompterRef.current = {
         verse: vNum,
         progress: 0,
         lastDocY: null,
         lastSpeechTs: 0,
         lastSttEventTs: 0,
+        isSpeakingNow: false,
+        speechEndTs: 0,
         liveVelPxSec: followTeleprompterRef.current.liveVelPxSec || 22,
         smoothVelPxSec: 0,
-        charsPerSec: followTeleprompterRef.current.charsPerSec || 7.2,
-        lastWordIdx: -1,
-        displayedWordIdx: -1,
+        charsPerSec: followTeleprompterRef.current.charsPerSec || 6.4,
+        confirmedGlobalChar: startGlobal,
+        visualGlobalChar: startGlobal,
+        lastEmittedVerse: 0,
+        lastEmittedCharEnd: 0,
       };
       trackedVerseRef.current = vNum;
       if (followTrackerRef.current) {
@@ -2145,22 +2220,6 @@ export default function App() {
             onTogglePause={handleTogglePauseRecording}
             onStop={handleStopRecording}
             onCancel={handleCancelRecording}
-          />
-        )}
-
-        {/* Live Korean Speech-to-Text Follow-Reading Bar (runs when not recording) */}
-        {recState === 'idle' && followReading && activeTab === 'read' && (
-          <FollowReadingBar
-            bookId={bookId}
-            chapter={chapter}
-            trackedVerse={readingSync.confirmedVerse || readingSync.anchorVerse || 0}
-            heardText={followHeardText}
-            onNextVerse={() => {
-              const total = currentVersesRef.current?.length || 1;
-              const nextV = Math.min(total, (trackedVerseRef.current || 1) + 1);
-              handleSelectReadingVerse(nextV);
-            }}
-            onStop={stopFollowReading}
           />
         )}
 

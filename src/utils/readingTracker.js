@@ -460,6 +460,15 @@ export class ChapterReadingTracker {
   constructor(verses, startVerse = 1) {
     this.verses = Array.isArray(verses) ? verses : [];
     this.tokens = tokenizeChapterVerses(this.verses);
+    // Cumulative chapter-wide character offsets (with 2-char breath pause between verses)
+    this.verseCharStarts = [];
+    let acc = 0;
+    for (let i = 0; i < this.verses.length; i += 1) {
+      this.verseCharStarts.push(acc);
+      acc += String(this.verses[i] || '').length + 2;
+    }
+    this.totalChapterChars = Math.max(0, acc - 2);
+
     const totalV = Math.max(1, this.verses.length);
     this.anchorVerse = Math.max(1, Math.min(totalV, startVerse || 1));
     this.anchorWordIdx = this.findFirstWordOfVerse(this.anchorVerse);
@@ -469,6 +478,47 @@ export class ChapterReadingTracker {
     this.pendingCandidateIdx = -1;
     this.finalJamoTail = [];
     this.lastConfidence = 0;
+  }
+
+  getGlobalCharOffset(verseNum, charEnd = 0) {
+    if (this.verses.length === 0) return 0;
+    const vIdx = Math.max(0, Math.min(this.verses.length - 1, (verseNum || 1) - 1));
+    const vLen = String(this.verses[vIdx] || '').length;
+    const clampedChar = Math.max(0, Math.min(vLen, Math.floor(charEnd || 0)));
+    return (this.verseCharStarts[vIdx] || 0) + clampedChar;
+  }
+
+  snapshotAtGlobalChar(globalChar) {
+    if (this.verses.length === 0) {
+      return {
+        anchorVerse: this.anchorVerse,
+        confirmedVerse: 0,
+        confirmedCharEnd: 0,
+        confirmedWordIdx: this.confirmedWordIdx,
+        confidence: this.lastConfidence,
+        progressInVerse: 0,
+      };
+    }
+    const clamped = Math.max(0, Math.min(this.totalChapterChars, Math.floor(globalChar || 0)));
+    let vIdx = 0;
+    for (let i = 0; i < this.verseCharStarts.length; i += 1) {
+      if (clamped >= this.verseCharStarts[i]) {
+        vIdx = i;
+      } else {
+        break;
+      }
+    }
+    const vText = String(this.verses[vIdx] || '');
+    const vStart = this.verseCharStarts[vIdx] || 0;
+    const localChar = Math.max(0, Math.min(vText.length, clamped - vStart));
+    return {
+      anchorVerse: this.anchorVerse,
+      confirmedVerse: vIdx + 1,
+      confirmedCharEnd: localChar,
+      confirmedWordIdx: this.confirmedWordIdx,
+      confidence: this.lastConfidence,
+      progressInVerse: vText.length > 0 ? Math.min(1, localChar / vText.length) : 0,
+    };
   }
 
   findFirstWordOfVerse(verseNum) {
@@ -520,7 +570,7 @@ export class ChapterReadingTracker {
 
     const interimJamo = interimText ? toPhoneticJamo(interimText) : [];
     const combined = [...this.finalJamoTail, ...interimJamo];
-    const minNeeded = this.lockedOn ? 2 : 6;
+    const minNeeded = this.lockedOn ? 2 : 5;
     if (combined.length < minNeeded && interimJamo.length < minNeeded) {
       return { changed: false, relocated: false, ...this.getSnapshot() };
     }
@@ -538,13 +588,13 @@ export class ChapterReadingTracker {
 
     // Phase 1: Zero-bias full-chapter initial lock-on (before first confirmed word)
     // - Allows starting from ANY verse in the chapter (1절, 5절, 15절, 30절)
-    // - Locks immediately on a distinctive single word (e.g. "태초에", "궁창을", margin >= 0.24)
+    // - Locks immediately on a distinctive single word (e.g. "태초에", "궁창을", margin >= 0.22)
     //   while still waiting 1 more word on ambiguous words like "하나님이" (margin ~ 0)!
     if (!this.lockedOn) {
       const lockHyp =
-        combined.length >= 6
+        combined.length >= 5
           ? combined.slice(-28)
-          : interimJamo.length >= 6
+          : interimJamo.length >= 5
             ? interimJamo.slice(-28)
             : null;
       if (!lockHyp) {
@@ -555,15 +605,15 @@ export class ChapterReadingTracker {
       const isDistinctiveShort =
         uniqueHit &&
         uniqueHit.wordIdx >= 0 &&
-        uniqueHit.matchedJamoLen >= 6 &&
-        uniqueHit.confidence >= 0.86 &&
-        uniqueHit.margin >= 0.24;
+        uniqueHit.matchedJamoLen >= 5 &&
+        uniqueHit.confidence >= 0.84 &&
+        uniqueHit.margin >= 0.22;
       const isSolidPhrase =
         uniqueHit &&
         uniqueHit.wordIdx >= 0 &&
-        uniqueHit.matchedJamoLen >= 10 &&
-        uniqueHit.confidence >= 0.76 &&
-        uniqueHit.margin >= 0.1;
+        uniqueHit.matchedJamoLen >= 8 &&
+        uniqueHit.confidence >= 0.74 &&
+        uniqueHit.margin >= 0.09;
 
       if (!isDistinctiveShort && !isSolidPhrase) {
         return { changed: false, relocated: false, ...this.getSnapshot() };
