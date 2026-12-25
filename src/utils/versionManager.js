@@ -3,7 +3,7 @@
    version path, verifies target version availability before navigating, and switches cleanly
    while preserving all shared localStorage & IndexedDB user data across the same origin. */
 
-export const CURRENT_LATEST_VERSION = 'v31';
+export const CURRENT_LATEST_VERSION = 'v32';
 
 export const FALLBACK_VERSIONS = [
   {
@@ -12,8 +12,17 @@ export const FALLBACK_VERSIONS = [
     versionTag: CURRENT_LATEST_VERSION,
     commit: 'HEAD',
     date: '',
-    summary: '듣기 시간 확대(14초 기본·20초 선택) + 모델 재다운로드 방지(SW 캐시 보존) + 초고속 Gemini 3.5 Flash-Lite 오디오 분석·자동 폴백',
+    summary: '상단 고정바 따라읽기·녹음·S펜 아이콘 추가 + 초저지연 Bold(온디바이스 스트리밍 STT·앞음절 즉시 매칭·속도 지연 보정)',
     path: './',
+  },
+  {
+    id: 'v31',
+    label: 'v31',
+    versionTag: 'v31',
+    commit: '16be4dd',
+    date: '',
+    summary: '듣기 시간 확대(14초 기본·20초 선택) + 모델 재다운로드 방지(SW 캐시 보존) + 초고속 Gemini 3.5 Flash-Lite 오디오 분석·자동 폴백',
+    path: './versions/v31/',
   },
   {
     id: 'v30',

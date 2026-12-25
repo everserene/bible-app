@@ -190,7 +190,7 @@ export function tokenizeChapterVerses(verses) {
  */
 function alignJamoTailToWindow(hyp, windowTokens, expectedStartWordIdx, skipPenaltyPerWord = 0.28) {
   const M = hyp.length;
-  if (M < 4 || windowTokens.length === 0) return null;
+  if (M < 2 || windowTokens.length === 0) return null;
 
   // Flatten window tokens into one continuous phonetic Jamo stream (space-invariant!)
   const ref = [];
@@ -217,7 +217,7 @@ function alignJamoTailToWindow(hyp, windowTokens, expectedStartWordIdx, skipPena
   }
 
   const N = ref.length;
-  if (N < 4) return null;
+  if (N < 2) return null;
 
   // Semi-global DP:
   // dp[i][j] = min edit cost aligning hyp[0..i-1] to a substring of ref ending at ref[j-1].
@@ -291,8 +291,8 @@ function alignJamoTailToWindow(hyp, windowTokens, expectedStartWordIdx, skipPena
   const normDenom = Math.max(M, matchedRefLen);
   const confidence = Math.max(0, 1 - pureEditCost / normDenom);
 
-  // Map bestJ back to the highest COMPLETED word (require >= 58% of final word's Jamo matched
-  // so long Korean verbs confirm promptly as soon as spoken without bolding unread words ahead)
+  // Map bestJ back to the active word as soon as >= 32% of its Jamo (first 1~2 syllables) is matched,
+  // eliminating the full-word lag on long Korean verbs like "창조하시니라" / "말씀하시니라"!
   const endWordIdx = refWordIdx[bestJ - 1];
   const endWordFullPos = wordEndJamoPos.get(endWordIdx) || bestJ;
   const endWordLen = wordJamoLen.get(endWordIdx) || 1;
@@ -301,7 +301,7 @@ function alignJamoTailToWindow(hyp, windowTokens, expectedStartWordIdx, skipPena
   const endWordCoverage = matchedInEndWord / endWordLen;
 
   let resolvedWordIdx = endWordIdx;
-  if (endWordCoverage < 0.58) {
+  if (endWordCoverage < 0.32) {
     resolvedWordIdx = endWordIdx - 1;
   }
 
@@ -432,7 +432,7 @@ function findUniqueVerseMatchInChapter(hyp, allTokens) {
   const endWordLen = wordJamoLen.get(endWordIdx) || 1;
   const endWordStartPos = endWordFullPos - endWordLen;
   const endWordCoverage = (best1.bestJ - endWordStartPos) / endWordLen;
-  const resolvedWordIdx = endWordCoverage < 0.58 ? endWordIdx - 1 : endWordIdx;
+  const resolvedWordIdx = endWordCoverage < 0.32 ? endWordIdx - 1 : endWordIdx;
   const startWordIdx = best1.startJ < N ? refWordIdx[best1.startJ] : resolvedWordIdx;
 
   const margin = best1.confidence - (best2 ? best2.confidence : 0);
@@ -452,9 +452,9 @@ function findUniqueVerseMatchInChapter(hyp, allTokens) {
  * - Zero-bias full-chapter initial lock-on with top-2 verse disambiguation:
  *   starts accurately from ANY verse in the chapter (beginning, middle, or end) and
  *   never falsely locks onto verse 1 on generic words like "하나님이" or "이르시되".
- * - Fast monotonic forward progression (~150ms interim response) once locked on.
+ * - Fast monotonic forward progression with first-syllable word confirmation.
  * - Safe mid-session relocation if the reader intentionally jumps to a different verse
- *   and speaks a distinctive phrase (>= 14 Jamo, high confidence & clear uniqueness margin).
+ *   and speaks a distinctive phrase (>= 15 Jamo, high confidence & clear uniqueness margin).
  */
 export class ChapterReadingTracker {
   constructor(verses, startVerse = 1) {
@@ -520,15 +520,16 @@ export class ChapterReadingTracker {
 
     const interimJamo = interimText ? toPhoneticJamo(interimText) : [];
     const combined = [...this.finalJamoTail, ...interimJamo];
-    if (combined.length < 4 && interimJamo.length < 4) {
+    const minNeeded = this.lockedOn ? 2 : 6;
+    if (combined.length < minNeeded && interimJamo.length < minNeeded) {
       return { changed: false, relocated: false, ...this.getSnapshot() };
     }
 
     const tails = [];
-    if (interimJamo.length >= 4) {
+    if (interimJamo.length >= 2) {
       tails.push(interimJamo.slice(-26));
     }
-    if (combined.length >= 4) {
+    if (combined.length >= 2) {
       tails.push(combined.slice(-18));
     }
     if (combined.length >= 20) {
@@ -588,15 +589,19 @@ export class ChapterReadingTracker {
     if (windowTokens.length > 0) {
       for (let i = 0; i < tails.length; i += 1) {
         const hyp = tails[i];
-        if (hyp.length < 4) continue;
+        if (hyp.length < 2) continue;
         const aligned = alignJamoTailToWindow(hyp, windowTokens, expectedNextIdx);
         if (!aligned) continue;
         if (aligned.wordIdx <= this.confirmedWordIdx) continue;
 
         const skipWords = aligned.wordIdx - this.confirmedWordIdx;
-        let minConf = 0.62;
+        let minConf = 0.6;
         let minJamo = 4;
-        if (skipWords >= 4 && skipWords <= 7) {
+        if (skipWords === 1 && aligned.matchedJamoLen >= 2 && aligned.matchedJamoLen < 4) {
+          // Allow single-syllable next adjacent word (e.g. "빛", "땅", "물") to bold immediately
+          minConf = 0.72;
+          minJamo = 2;
+        } else if (skipWords >= 4 && skipWords <= 7) {
           minConf = 0.72;
           minJamo = 9;
         } else if (skipWords >= 8 && skipWords <= 15) {
@@ -625,7 +630,7 @@ export class ChapterReadingTracker {
 
       if (isFinalUpdate) {
         shouldCommit = true;
-      } else if (bestAlign.confidence >= 0.64 && skipWords <= 4) {
+      } else if (bestAlign.confidence >= 0.6 && skipWords <= 4) {
         // Zero-wait immediate commit on first interim tick for sequential words
         shouldCommit = true;
       } else if (bestAlign.confidence >= 0.76 && skipWords <= 12) {
@@ -696,6 +701,50 @@ export class ChapterReadingTracker {
       };
     }
     const tok = this.tokens[Math.min(this.confirmedWordIdx, this.tokens.length - 1)];
+    const vText = this.verses[tok.verse - 1] || '';
+    return {
+      anchorVerse: this.anchorVerse,
+      confirmedVerse: tok.verse,
+      confirmedCharEnd: tok.charEnd,
+      confirmedWordIdx: tok.wordIdx,
+      confidence: this.lastConfidence,
+      progressInVerse: vText.length > 0 ? Math.min(1, tok.charEnd / vText.length) : 0,
+    };
+  }
+
+  /**
+   * Compensate for streaming SpeechRecognition decode latency (~350-500ms) while actively reading.
+   * Advances visual highlight smoothly up to `maxLeadWords` (strictly capped to prevent runaway
+   * highlighting when the user pauses) and returns the same snapshot shape.
+   */
+  getProjectedSnapshot(leadChars = 0, maxLeadWords = 1) {
+    if (
+      !this.lockedOn ||
+      this.confirmedWordIdx < this.anchorWordIdx ||
+      this.confirmedWordIdx < 0 ||
+      leadChars <= 0 ||
+      maxLeadWords <= 0
+    ) {
+      return this.getSnapshot();
+    }
+
+    let idx = this.confirmedWordIdx;
+    let remaining = leadChars;
+    let steps = 0;
+
+    while (steps < maxLeadWords && idx + 1 < this.tokens.length) {
+      const nextTok = this.tokens[idx + 1];
+      const wordCost = Math.max(2, (nextTok.text || '').length * 0.55);
+      if (remaining >= wordCost) {
+        idx += 1;
+        remaining -= wordCost;
+        steps += 1;
+      } else {
+        break;
+      }
+    }
+
+    const tok = this.tokens[Math.min(idx, this.tokens.length - 1)];
     const vText = this.verses[tok.verse - 1] || '';
     return {
       anchorVerse: this.anchorVerse,

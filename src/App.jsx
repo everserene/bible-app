@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AudioLines,
   BookOpen,
   Bookmark,
   CheckSquare,
@@ -9,6 +10,7 @@ import {
   Mic,
   Moon,
   Music,
+  PenTool,
   Search,
   SlidersHorizontal,
   Sparkles,
@@ -148,6 +150,7 @@ export default function App() {
   // Real-time Korean Speech-to-Text Follow-Reading mode (runs when NOT recording -> zero Android mic conflict!)
   const [followReading, setFollowReading] = useState(false);
   const [followHeardText, setFollowHeardText] = useState('');
+  const [inkToolbarOpen, setInkToolbarOpen] = useState(false);
 
   const mediaRecorderRef = useRef(null);
   const mediaStreamRef = useRef(null);
@@ -177,8 +180,12 @@ export default function App() {
     progress: 0,
     lastDocY: null,
     lastSpeechTs: 0,
-    liveVelPxSec: 20,
+    lastSttEventTs: 0,
+    liveVelPxSec: 22,
     smoothVelPxSec: 0,
+    charsPerSec: 7.2,
+    lastWordIdx: -1,
+    displayedWordIdx: -1,
   });
   const followRecRef = useRef(null);
   const followActiveRef = useRef(false);
@@ -454,6 +461,38 @@ export default function App() {
       lastTs = now;
 
       const tp = followTeleprompterRef.current;
+
+      // Zero-lag speaking-pace predictive bold lead:
+      // Compensates for Web Speech API's ~350-500ms decode lag by gliding bold up to +1 word
+      // while actively speaking (freezes immediately after 650ms of STT silence, never flickers!).
+      const activeTracker = followTrackerRef.current;
+      if (
+        activeTracker &&
+        activeTracker.lockedOn &&
+        tp.lastSpeechTs > 0 &&
+        tp.lastSttEventTs > 0 &&
+        now - tp.lastSttEventTs <= 650
+      ) {
+        const dtSinceAdvance = Math.min(0.42, Math.max(0, (now - tp.lastSpeechTs) / 1000));
+        const leadChars = (0.36 + dtSinceAdvance) * (tp.charsPerSec || 7.2);
+        const projected = activeTracker.getProjectedSnapshot(leadChars, 1);
+        if (
+          projected.confirmedVerse > 0 &&
+          projected.confirmedWordIdx > tp.displayedWordIdx
+        ) {
+          tp.displayedWordIdx = projected.confirmedWordIdx;
+          tp.verse = projected.confirmedVerse;
+          tp.progress = projected.progressInVerse;
+          trackedVerseRef.current = projected.confirmedVerse;
+          setReadingSync({
+            anchorVerse: projected.anchorVerse,
+            confirmedVerse: projected.confirmedVerse,
+            confirmedCharEnd: projected.confirmedCharEnd,
+            confidence: projected.confidence,
+          });
+        }
+      }
+
       if (
         tp.verse > 0 &&
         !userTouchingScrollRef.current &&
@@ -574,13 +613,30 @@ export default function App() {
       progress: 0,
       lastDocY: null,
       lastSpeechTs: 0,
+      lastSttEventTs: 0,
       liveVelPxSec: 22,
       smoothVelPxSec: 0,
+      charsPerSec: 7.2,
+      lastWordIdx: -1,
+      displayedWordIdx: -1,
     };
     trackedVerseRef.current = 0;
     setReadingSync(tracker.getSnapshot());
     setFollowReading(true);
     setFollowHeardText('');
+
+    // Build contextual biasing vocabulary from current chapter (for Chrome 139+ SpeechRecognitionPhrase)
+    const chapterBiasWords = [];
+    const seenBias = new Set();
+    for (let i = 0; i < tracker.tokens.length && chapterBiasWords.length < 40; i += 1) {
+      const cleanWord = String(tracker.tokens[i].text || '').replace(/[^\p{L}\p{N}]/gu, '');
+      if (cleanWord.length >= 3 && !seenBias.has(cleanWord)) {
+        seenBias.add(cleanWord);
+        chapterBiasWords.push(cleanWord);
+      }
+    }
+
+    let useLocalSpeech = false;
 
     function launchFollowSession() {
       if (!followActiveRef.current) return;
@@ -591,12 +647,38 @@ export default function App() {
         rec.interimResults = true;
         rec.maxAlternatives = 1;
 
+        if (useLocalSpeech && 'processLocally' in rec) {
+          try {
+            rec.processLocally = true;
+          } catch {
+            // Ignore unsupported assignment
+          }
+        }
+        if (
+          typeof window !== 'undefined' &&
+          typeof window.SpeechRecognitionPhrase === 'function' &&
+          'phrases' in rec &&
+          chapterBiasWords.length > 0
+        ) {
+          try {
+            rec.phrases = chapterBiasWords.map(
+              (phrase) => new window.SpeechRecognitionPhrase(phrase, 4.0)
+            );
+          } catch {
+            // Optional contextual biasing
+          }
+        }
+
         let lastConsumedFinalIdx = -1;
 
         rec.onresult = (ev) => {
           if (!followActiveRef.current) return;
           const activeTracker = followTrackerRef.current;
           if (!activeTracker) return;
+
+          const now = performance.now();
+          const tp = followTeleprompterRef.current;
+          tp.lastSttEventTs = now;
 
           let newFinalText = '';
           let interimText = '';
@@ -621,16 +703,42 @@ export default function App() {
           });
 
           if (res.changed && res.confirmedVerse > 0) {
-            const now = performance.now();
-            trackedVerseRef.current = res.confirmedVerse;
-            setReadingSync({
-              anchorVerse: res.anchorVerse,
-              confirmedVerse: res.confirmedVerse,
-              confirmedCharEnd: res.confirmedCharEnd,
-              confidence: res.confidence,
-            });
+            // Measure live Korean reading pace (chars/sec) for lag compensation
+            if (!res.relocated && tp.lastSpeechTs > 0 && tp.lastWordIdx >= 0 && res.confirmedWordIdx > tp.lastWordIdx) {
+              const dt = (now - tp.lastSpeechTs) / 1000;
+              if (dt >= 0.08 && dt <= 3.5) {
+                let spokenChars = 0;
+                for (let w = tp.lastWordIdx + 1; w <= res.confirmedWordIdx && w < activeTracker.tokens.length; w += 1) {
+                  spokenChars += (activeTracker.tokens[w].text || '').length + 1;
+                }
+                if (spokenChars > 0) {
+                  const instCps = Math.max(4.5, Math.min(13.0, spokenChars / dt));
+                  tp.charsPerSec = (tp.charsPerSec || 7.2) * 0.65 + instCps * 0.35;
+                }
+              }
+            }
+            tp.lastWordIdx = res.confirmedWordIdx;
 
-            const tp = followTeleprompterRef.current;
+            // Apply ~360ms decode-lag compensation immediately (strictly capped at +1 word, monotonic)
+            const leadSnap = res.relocated
+              ? res
+              : activeTracker.getProjectedSnapshot(0.36 * (tp.charsPerSec || 7.2), 1);
+            const displaySnap =
+              !res.relocated && tp.displayedWordIdx > leadSnap.confirmedWordIdx
+                ? null
+                : leadSnap;
+
+            if (displaySnap) {
+              tp.displayedWordIdx = displaySnap.confirmedWordIdx;
+              trackedVerseRef.current = displaySnap.confirmedVerse;
+              setReadingSync({
+                anchorVerse: displaySnap.anchorVerse,
+                confirmedVerse: displaySnap.confirmedVerse,
+                confirmedCharEnd: displaySnap.confirmedCharEnd,
+                confidence: displaySnap.confidence,
+              });
+            }
+
             const el = document.getElementById(`verse-${res.confirmedVerse}`);
             if (res.relocated) {
               // Locked onto a middle/distant verse: only jump-scroll if off-screen; if visible, just flow continuously!
@@ -664,14 +772,19 @@ export default function App() {
               }
               tp.lastDocY = docY;
             }
-            tp.verse = res.confirmedVerse;
-            tp.progress = res.progressInVerse;
+            tp.verse = displaySnap ? displaySnap.confirmedVerse : res.confirmedVerse;
+            tp.progress = displaySnap ? displaySnap.progressInVerse : res.progressInVerse;
             tp.lastSpeechTs = now;
           }
         };
 
         rec.onerror = (ev) => {
           if (!followActiveRef.current) return;
+          if (useLocalSpeech && (ev?.error === 'language-not-supported' || ev?.error === 'service-not-allowed' || ev?.error === 'network')) {
+            // Gracefully fall back from local on-device pack to standard streaming STT
+            useLocalSpeech = false;
+            return;
+          }
           if (ev?.error === 'not-allowed' || ev?.error === 'service-not-allowed') {
             stopFollowReading();
             showToast('마이크 권한이 거부되어 따라읽기를 시작할 수 없습니다.');
@@ -680,27 +793,50 @@ export default function App() {
 
         rec.onend = () => {
           if (!followActiveRef.current) return;
-          // Preserve exact last confirmed reading position across rapid STT restarts
+          // Preserve exact last confirmed reading position across ultra-fast 10ms STT restarts
           followTrackerRef.current?.onRecognitionRestart();
           if (followRestartTimerRef.current) clearTimeout(followRestartTimerRef.current);
           followRestartTimerRef.current = setTimeout(() => {
             if (followActiveRef.current) launchFollowSession();
-          }, 50);
+          }, 10);
         };
 
         followRecRef.current = rec;
         rec.start();
       } catch {
+        if (useLocalSpeech) {
+          useLocalSpeech = false;
+        }
         if (followActiveRef.current) {
           followRestartTimerRef.current = setTimeout(() => {
             if (followActiveRef.current) launchFollowSession();
-          }, 200);
+          }, 120);
         }
       }
     }
 
-    launchFollowSession();
-    showToast('실시간 따라읽기 시작! 장의 어느 절(중간 포함)부터 읽어도 바로 찾아 따라갑니다.');
+    // Prefer Chrome 139+ native on-device streaming speech pack (uses OS NPU/DSP with 0 cloud/VPN lag!)
+    if (typeof SpeechRec.available === 'function') {
+      SpeechRec.available({ langs: ['ko-KR'], processLocally: true })
+        .then((avail) => {
+          if (!followActiveRef.current) return;
+          useLocalSpeech = avail === 'available';
+          launchFollowSession();
+          showToast(
+            useLocalSpeech
+              ? '온디바이스 초고속 따라읽기 시작! (기기 음성엔진 · 지연 보정 활성)'
+              : '실시간 따라읽기 시작! (앞음절 즉시 굵게 · 지연 보정 활성)'
+          );
+        })
+        .catch(() => {
+          if (!followActiveRef.current) return;
+          launchFollowSession();
+          showToast('실시간 따라읽기 시작! (앞음절 즉시 굵게 · 지연 보정 활성)');
+        });
+    } else {
+      launchFollowSession();
+      showToast('실시간 따라읽기 시작! (앞음절 즉시 굵게 · 지연 보정 활성)');
+    }
   }, [recState, cancelCameraScroll, stopFollowReading, scrollToReadingVerseOnce, showToast]);
 
   // 1-tap instant reading anchor reposition while recording or follow-reading
@@ -720,8 +856,12 @@ export default function App() {
         progress: 0,
         lastDocY: null,
         lastSpeechTs: 0,
+        lastSttEventTs: 0,
         liveVelPxSec: followTeleprompterRef.current.liveVelPxSec || 22,
         smoothVelPxSec: 0,
+        charsPerSec: followTeleprompterRef.current.charsPerSec || 7.2,
+        lastWordIdx: -1,
+        displayedWordIdx: -1,
       };
       trackedVerseRef.current = vNum;
       if (followTrackerRef.current) {
@@ -1908,6 +2048,58 @@ export default function App() {
           </div>
 
           <div className="top-bar-right">
+            {activeTab === 'read' && (
+              <>
+                <button
+                  id="topbar-follow-btn"
+                  type="button"
+                  className={`icon-btn ${followReading ? 'active' : ''}`}
+                  aria-label={followReading ? '실시간 따라읽기 종료' : '실시간 따라읽기 시작'}
+                  title={followReading ? '실시간 따라읽기 종료' : '실시간 따라읽기'}
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    handleToggleFollowReading();
+                  }}
+                >
+                  <AudioLines size={17} />
+                </button>
+
+                <button
+                  id="topbar-record-btn"
+                  type="button"
+                  className={`icon-btn ${recState !== 'idle' ? 'recording' : ''}`}
+                  aria-label={recState !== 'idle' ? '녹음 정지 및 저장' : '성경 읽기 녹음 시작'}
+                  title={recState !== 'idle' ? '녹음 정지·저장' : '성경 읽기 녹음'}
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    if (recState !== 'idle') {
+                      handleStopRecording();
+                    } else {
+                      handleStartRecording();
+                    }
+                  }}
+                >
+                  <span className="topbar-rec-dot" aria-hidden="true" />
+                </button>
+
+                <button
+                  id="topbar-spen-btn"
+                  type="button"
+                  className={`icon-btn ${inkToolbarOpen ? 'active' : ''}`}
+                  aria-label={inkToolbarOpen ? 'S펜 필기 도구 닫기' : 'S펜 필기 도구 열기'}
+                  title={inkToolbarOpen ? 'S펜 필기 닫기' : 'S펜 · 손필기'}
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    setInkToolbarOpen((open) => !open);
+                  }}
+                >
+                  <PenTool size={16} />
+                </button>
+
+                <span className="topbar-divider" aria-hidden="true" />
+              </>
+            )}
+
             <button
               id="quick-voice-btn"
               type="button"
@@ -2078,6 +2270,8 @@ export default function App() {
                   onOpenConnectModal={openConnectModal}
                   isRecording={recState !== 'idle'}
                   isFollowReading={followReading}
+                  inkToolbarOpen={inkToolbarOpen}
+                  onSetInkToolbarOpen={setInkToolbarOpen}
                   readingSync={
                     recState !== 'idle' || followReading
                       ? readingSync

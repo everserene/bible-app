@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bookmark,
   CheckCircle2,
@@ -77,6 +77,8 @@ export default function ReaderView({
   isRecording,
   isFollowReading = false,
   readingSync = null,
+  inkToolbarOpen: controlledInkOpen,
+  onSetInkToolbarOpen,
   onStartRecording,
   onToggleFollowReading,
   onSelectReadingVerse,
@@ -91,15 +93,35 @@ export default function ReaderView({
   const [lastHighlightColor, setLastHighlightColor] = useState('amber');
   const [lastMarkStyle, setLastMarkStyle] = useState('highlight');
 
-  // Galaxy S-Pen & finger freehand ink layer state
-  const [inkToolbarOpen, setInkToolbarOpen] = useState(false);
-  const [fingerDrawMode, setFingerDrawMode] = useState(false);
+  // Galaxy S-Pen & finger freehand ink layer state (optionally synced with sticky top bar)
+  const [localInkToolbarOpen, setLocalInkToolbarOpen] = useState(false);
+  const isInkControlled = typeof controlledInkOpen === 'boolean' && typeof onSetInkToolbarOpen === 'function';
+  const inkToolbarOpen = isInkControlled ? controlledInkOpen : localInkToolbarOpen;
+  const setInkToolbarOpen = useCallback(
+    (next) => {
+      if (isInkControlled) {
+        const resolved = typeof next === 'function' ? next(controlledInkOpen) : Boolean(next);
+        onSetInkToolbarOpen(resolved);
+      } else {
+        setLocalInkToolbarOpen(next);
+      }
+    },
+    [isInkControlled, controlledInkOpen, onSetInkToolbarOpen]
+  );
+  const [fingerDrawModeRaw, setFingerDrawMode] = useState(false);
+  const fingerDrawMode = inkToolbarOpen && fingerDrawModeRaw;
   const [sPenAuto, setSPenAuto] = useState(true);
   const [inkTool, setInkTool] = useState('pen'); // 'pen' | 'line' | 'highlighter' | 'eraser'
   const [inkColor, setInkColor] = useState('red');
   const [inkWidth, setInkWidth] = useState(3);
   const [sPenDiagOpen, setSPenDiagOpen] = useState(false);
   const [sPenDiagText, setSPenDiagText] = useState('');
+
+  useEffect(() => {
+    if (inkToolbarOpen) {
+      window.getSelection?.()?.removeAllRanges?.();
+    }
+  }, [inkToolbarOpen]);
 
   const prevInkToolRef = useRef('pen');
   const stageRef = useRef(null);
