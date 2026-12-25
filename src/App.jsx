@@ -191,9 +191,12 @@ export default function App() {
   });
   const followRecRef = useRef(null);
   const followActiveRef = useRef(false);
+  const followRecRunningRef = useRef(false);
   const followRestartTimerRef = useRef(null);
   const followTrackerRef = useRef(null);
   const followTrackerChapterRef = useRef('');
+  const followChapterEpochRef = useRef(0);
+  const followLauncherRef = useRef(null);
 
   // Resume active profile's last reading position on startup
   const initialSavedPos = useMemo(() => loadLastPosition(activeProfileId), [activeProfileId]);
@@ -306,12 +309,15 @@ export default function App() {
 
   const stopFollowReading = useCallback(() => {
     followActiveRef.current = false;
+    followRecRunningRef.current = false;
+    followLauncherRef.current = null;
     if (followRestartTimerRef.current) {
       clearTimeout(followRestartTimerRef.current);
       followRestartTimerRef.current = null;
     }
     if (followRecRef.current) {
       try {
+        followRecRef.current.onstart = null;
         followRecRef.current.onend = null;
         followRecRef.current.onerror = null;
         followRecRef.current.onresult = null;
@@ -654,6 +660,23 @@ export default function App() {
 
     function launchFollowSession() {
       if (!followActiveRef.current) return;
+      if (followRestartTimerRef.current) {
+        clearTimeout(followRestartTimerRef.current);
+        followRestartTimerRef.current = null;
+      }
+      // Cleanly detach any old instance before starting a fresh one
+      if (followRecRef.current) {
+        try {
+          followRecRef.current.onstart = null;
+          followRecRef.current.onend = null;
+          followRecRef.current.onerror = null;
+          followRecRef.current.onresult = null;
+          followRecRef.current.stop();
+        } catch {
+          // Ignore already stopped
+        }
+        followRecRef.current = null;
+      }
       try {
         const rec = new SpeechRec();
         rec.lang = 'ko-KR';
@@ -662,6 +685,13 @@ export default function App() {
         rec.maxAlternatives = 1;
 
         let lastConsumedFinalIdx = -1;
+        let minResultIdx = 0;
+        let sessionEpoch = followChapterEpochRef.current;
+
+        rec.onstart = () => {
+          if (!followActiveRef.current) return;
+          followRecRunningRef.current = true;
+        };
 
         // Instant (~40ms) voice onset & (~150ms) pause gating from the SAME SpeechRecognition mic!
         rec.onspeechstart = () => {
@@ -691,9 +721,22 @@ export default function App() {
           tp.isSpeakingNow = true;
           tp.speechEndTs = 0;
 
+          // When the user moves to the next chapter while this STT session stays live,
+          // skip all already-finalized results from the previous chapter without dropping the mic!
+          if (sessionEpoch !== followChapterEpochRef.current) {
+            sessionEpoch = followChapterEpochRef.current;
+            let cut = 0;
+            for (let k = 0; k < ev.results.length; k += 1) {
+              if (ev.results[k].isFinal) cut = k + 1;
+            }
+            minResultIdx = cut;
+            lastConsumedFinalIdx = cut - 1;
+          }
+
           let newFinalText = '';
           let interimText = '';
-          for (let i = Math.max(0, ev.resultIndex); i < ev.results.length; i += 1) {
+          const startIdx = Math.max(minResultIdx, ev.resultIndex);
+          for (let i = startIdx; i < ev.results.length; i += 1) {
             const txt = ev.results[i]?.[0]?.transcript || '';
             if (ev.results[i].isFinal) {
               if (i > lastConsumedFinalIdx) {
@@ -789,6 +832,7 @@ export default function App() {
 
         rec.onerror = (ev) => {
           if (!followActiveRef.current) return;
+          followRecRunningRef.current = false;
           if (ev?.error === 'not-allowed' || ev?.error === 'service-not-allowed') {
             stopFollowReading();
             showToast('마이크 권한이 거부되어 따라읽기를 시작할 수 없습니다.');
@@ -797,26 +841,34 @@ export default function App() {
 
         rec.onend = () => {
           if (!followActiveRef.current) return;
+          followRecRunningRef.current = false;
           followTeleprompterRef.current.isSpeakingNow = false;
-          // Preserve exact last confirmed reading position across ultra-fast 10ms STT restarts
+          // Preserve exact last confirmed reading position across safe 120ms Android STT restarts
           followTrackerRef.current?.onRecognitionRestart();
           if (followRestartTimerRef.current) clearTimeout(followRestartTimerRef.current);
           followRestartTimerRef.current = setTimeout(() => {
-            if (followActiveRef.current) launchFollowSession();
-          }, 10);
+            if (followActiveRef.current && !followRecRunningRef.current) {
+              launchFollowSession();
+            }
+          }, 120);
         };
 
         followRecRef.current = rec;
         rec.start();
+        followRecRunningRef.current = true;
       } catch {
+        followRecRunningRef.current = false;
         if (followActiveRef.current) {
           followRestartTimerRef.current = setTimeout(() => {
-            if (followActiveRef.current) launchFollowSession();
-          }, 120);
+            if (followActiveRef.current && !followRecRunningRef.current) {
+              launchFollowSession();
+            }
+          }, 220);
         }
       }
     }
 
+    followLauncherRef.current = launchFollowSession;
     launchFollowSession();
     showToast('실시간 따라읽기 시작! (읽는 절을 바로 탭하면 0.04초 만에 글자 단위로 따라갑니다)');
   }, [bookId, chapter, recState, cancelCameraScroll, stopFollowReading, scrollToReadingVerseOnce, showToast]);
@@ -854,8 +906,12 @@ export default function App() {
       };
       trackedVerseRef.current = vNum;
       if (followTrackerRef.current) {
+        followChapterEpochRef.current += 1;
         const snap = followTrackerRef.current.setAnchorVerse(vNum);
         setReadingSync(snap);
+        if (followActiveRef.current && !followRecRunningRef.current && followLauncherRef.current) {
+          followLauncherRef.current();
+        }
       } else {
         setReadingSync({
           anchorVerse: vNum,
@@ -1477,15 +1533,15 @@ export default function App() {
     chapter,
   ]);
 
-  useEffect(() => {
-    currentVersesRef.current = currentVerses;
-    if (!followActiveRef.current) return;
-    const nextKey = `${bookId}:${chapter}:${currentVerses.length}`;
+  const resetFollowTrackerForChapter = useCallback((targetBookId, targetChapter, targetVerses) => {
+    const list = Array.isArray(targetVerses) ? targetVerses : [];
+    const nextKey = `${targetBookId}:${targetChapter}:${list.length}`;
     if (followTrackerChapterRef.current === nextKey && followTrackerRef.current) {
       return;
     }
     followTrackerChapterRef.current = nextKey;
-    const tracker = new ChapterReadingTracker(currentVerses || [], 1);
+    followChapterEpochRef.current += 1;
+    const tracker = new ChapterReadingTracker(list, 1);
     followTrackerRef.current = tracker;
     followTeleprompterRef.current = {
       verse: 0,
@@ -1505,15 +1561,13 @@ export default function App() {
     };
     trackedVerseRef.current = 0;
     setReadingSync(tracker.getSnapshot());
-    // Flush any leftover previous-chapter transcript from Android STT (auto-restarts in 10ms)
-    if (followRecRef.current) {
-      try {
-        followRecRef.current.stop();
-      } catch {
-        // Ignore stop error if already restarting
-      }
-    }
-  }, [bookId, chapter, currentVerses]);
+  }, []);
+
+  useEffect(() => {
+    currentVersesRef.current = currentVerses;
+    if (!followActiveRef.current) return;
+    resetFollowTrackerForChapter(bookId, chapter, currentVerses);
+  }, [bookId, chapter, currentVerses, resetFollowTrackerForChapter]);
 
   const secondaryVerses = useMemo(() => {
     if (!settings.parallelMode || !secondaryLocalTranslation) return null;
@@ -1522,6 +1576,22 @@ export default function App() {
 
   const navigateTo = useCallback(
     (nextBookId, nextChapter, nextVerse = 1, shouldPulse = false) => {
+      // While Follow-Reading is ON, transition to the new chapter SYNCHRONOUSLY inside this click gesture:
+      // - Keep live SpeechRecognition running uninterrupted (never call rec.stop() which fails on Samsung Internet!)
+      // - If Android had stopped STT during a pause, revive it right here inside the valid user tap gesture!
+      if (followActiveRef.current) {
+        const nextChapKey = makeChapterKey(nextBookId, nextChapter);
+        const nextVerses =
+          resolvedSourceId === 'api'
+            ? apiChapterCache[nextChapKey] || []
+            : activeLocalTranslation?.books?.[nextBookId]?.chapters?.[nextChapter - 1] || [];
+        currentVersesRef.current = nextVerses;
+        resetFollowTrackerForChapter(nextBookId, nextChapter, nextVerses);
+        if (!followRecRunningRef.current && followLauncherRef.current) {
+          followLauncherRef.current();
+        }
+      }
+
       setBookId(nextBookId);
       setChapter(nextChapter);
       setFocusVerse(nextVerse);
@@ -1551,7 +1621,13 @@ export default function App() {
         return next;
       });
     },
-    [activeProfileId]
+    [
+      activeProfileId,
+      resolvedSourceId,
+      apiChapterCache,
+      activeLocalTranslation,
+      resetFollowTrackerForChapter,
+    ]
   );
 
   const handleVisibleVerseChange = useCallback(
