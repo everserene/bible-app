@@ -193,6 +193,7 @@ export default function App() {
   const followActiveRef = useRef(false);
   const followRestartTimerRef = useRef(null);
   const followTrackerRef = useRef(null);
+  const followTrackerChapterRef = useRef('');
 
   // Resume active profile's last reading position on startup
   const initialSavedPos = useMemo(() => loadLastPosition(activeProfileId), [activeProfileId]);
@@ -321,6 +322,7 @@ export default function App() {
       followRecRef.current = null;
     }
     followTrackerRef.current = null;
+    followTrackerChapterRef.current = '';
     setFollowReading(false);
     if (recState === 'idle') {
       trackedVerseRef.current = 0;
@@ -350,32 +352,6 @@ export default function App() {
       stopFollowReading();
     }
   }, [activeTab, stopFollowReading]);
-
-  // Reset follow-reading tracker cleanly when switching chapters
-  useEffect(() => {
-    if (followActiveRef.current) {
-      const tracker = new ChapterReadingTracker(currentVersesRef.current || [], 1);
-      followTrackerRef.current = tracker;
-      followTeleprompterRef.current = {
-        verse: 0,
-        progress: 0,
-        lastDocY: null,
-        lastSpeechTs: 0,
-        lastSttEventTs: 0,
-        isSpeakingNow: false,
-        speechEndTs: 0,
-        liveVelPxSec: followTeleprompterRef.current.liveVelPxSec || 22,
-        smoothVelPxSec: 0,
-        charsPerSec: followTeleprompterRef.current.charsPerSec || 6.4,
-        confirmedGlobalChar: 0,
-        visualGlobalChar: 0,
-        lastEmittedVerse: 0,
-        lastEmittedCharEnd: 0,
-      };
-      trackedVerseRef.current = 0;
-      setReadingSync(tracker.getSnapshot());
-    }
-  }, [bookId, chapter]);
 
   const cancelCameraScroll = useCallback(() => {
     cameraTargetYRef.current = null;
@@ -654,6 +630,7 @@ export default function App() {
     const versesList = currentVersesRef.current || [];
     const tracker = new ChapterReadingTracker(versesList, 1);
     followTrackerRef.current = tracker;
+    followTrackerChapterRef.current = `${bookId}:${chapter}:${versesList.length}`;
     followActiveRef.current = true;
     followTeleprompterRef.current = {
       verse: 0,
@@ -842,7 +819,7 @@ export default function App() {
 
     launchFollowSession();
     showToast('실시간 따라읽기 시작! (읽는 절을 바로 탭하면 0.04초 만에 글자 단위로 따라갑니다)');
-  }, [recState, cancelCameraScroll, stopFollowReading, scrollToReadingVerseOnce, showToast]);
+  }, [bookId, chapter, recState, cancelCameraScroll, stopFollowReading, scrollToReadingVerseOnce, showToast]);
 
   // 1-tap instant reading anchor reposition while recording or follow-reading
   const handleSelectReadingVerse = useCallback(
@@ -1502,7 +1479,41 @@ export default function App() {
 
   useEffect(() => {
     currentVersesRef.current = currentVerses;
-  }, [currentVerses]);
+    if (!followActiveRef.current) return;
+    const nextKey = `${bookId}:${chapter}:${currentVerses.length}`;
+    if (followTrackerChapterRef.current === nextKey && followTrackerRef.current) {
+      return;
+    }
+    followTrackerChapterRef.current = nextKey;
+    const tracker = new ChapterReadingTracker(currentVerses || [], 1);
+    followTrackerRef.current = tracker;
+    followTeleprompterRef.current = {
+      verse: 0,
+      progress: 0,
+      lastDocY: null,
+      lastSpeechTs: 0,
+      lastSttEventTs: 0,
+      isSpeakingNow: false,
+      speechEndTs: 0,
+      liveVelPxSec: followTeleprompterRef.current.liveVelPxSec || 22,
+      smoothVelPxSec: 0,
+      charsPerSec: followTeleprompterRef.current.charsPerSec || 6.4,
+      confirmedGlobalChar: 0,
+      visualGlobalChar: 0,
+      lastEmittedVerse: 0,
+      lastEmittedCharEnd: 0,
+    };
+    trackedVerseRef.current = 0;
+    setReadingSync(tracker.getSnapshot());
+    // Flush any leftover previous-chapter transcript from Android STT (auto-restarts in 10ms)
+    if (followRecRef.current) {
+      try {
+        followRecRef.current.stop();
+      } catch {
+        // Ignore stop error if already restarting
+      }
+    }
+  }, [bookId, chapter, currentVerses]);
 
   const secondaryVerses = useMemo(() => {
     if (!settings.parallelMode || !secondaryLocalTranslation) return null;

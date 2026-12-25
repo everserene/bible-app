@@ -1,7 +1,13 @@
 {
-  "latestVersion": "v34",
-  "latestSummary": "글자 단위 60fps 실시간 카라오케 Bold 동기화(onspeechstart 즉시 추적·일시정지 시 즉시 멈춤) + 상단 인식 바 숨김",
+  "latestVersion": "v35",
+  "latestSummary": "다음 장·다른 장 이동 시 실시간 따라읽기 자동 연속 동작 수정(새 장 본문 즉시 동기화 + STT 버퍼 자동 초기화)",
   "archived": [
+    {
+      "id": "v34",
+      "commit": "7a067fb",
+      "label": "v34",
+      "summary": "글자 단위 60fps 실시간 카라오케 Bold 동기화(onspeechstart 즉시 추적·일시정지 시 즉시 멈춤) + 상단 인식 바 숨김"
+    },
     {
       "id": "v33",
       "commit": "51d85c3",

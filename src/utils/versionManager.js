@@ -3,7 +3,7 @@
    version path, verifies target version availability before navigating, and switches cleanly
    while preserving all shared localStorage & IndexedDB user data across the same origin. */
 
-export const CURRENT_LATEST_VERSION = 'v34';
+export const CURRENT_LATEST_VERSION = 'v35';
 
 export const FALLBACK_VERSIONS = [
   {
@@ -12,8 +12,17 @@ export const FALLBACK_VERSIONS = [
     versionTag: CURRENT_LATEST_VERSION,
     commit: 'HEAD',
     date: '',
-    summary: '글자 단위 60fps 실시간 카라오케 Bold 동기화(onspeechstart 즉시 추적·일시정지 시 즉시 멈춤) + 상단 인식 바 숨김',
+    summary: '다음 장·다른 장 이동 시 실시간 따라읽기 자동 연속 동작 수정(새 장 본문 즉시 동기화 + STT 버퍼 자동 초기화)',
     path: './',
+  },
+  {
+    id: 'v34',
+    label: 'v34',
+    versionTag: 'v34',
+    commit: '7a067fb',
+    date: '',
+    summary: '글자 단위 60fps 실시간 카라오케 Bold 동기화(onspeechstart 즉시 추적·일시정지 시 즉시 멈춤) + 상단 인식 바 숨김',
+    path: './versions/v34/',
   },
   {
     id: 'v33',
