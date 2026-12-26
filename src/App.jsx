@@ -5,6 +5,7 @@ import {
   Bookmark,
   CheckSquare,
   ChevronDown,
+  FileMusic,
   FileUp,
   Languages,
   Mic,
@@ -75,6 +76,7 @@ import LibraryView from './components/LibraryView';
 import ReadingPlanView from './components/ReadingPlanView';
 import TodayAndCardView from './components/TodayAndCardView';
 import PraiseView from './components/PraiseView';
+import HymnLibraryView from './components/HymnLibraryView';
 import ImportModal from './components/ImportModal';
 import VerseStudyModal from './components/VerseStudyModal';
 import VoiceJumpModal from './components/VoiceJumpModal';
@@ -1948,7 +1950,8 @@ export default function App() {
     followReading ||
     recState !== 'idle' ||
     meditationActive ||
-    ((activeTab === 'read' || activeTab === 'praise') && settings.keepScreenAwake !== false);
+    ((activeTab === 'read' || activeTab === 'praise' || activeTab === 'hymns') &&
+      settings.keepScreenAwake !== false);
 
   useEffect(() => {
     if (!shouldKeepScreenAwake) return undefined;
@@ -2413,6 +2416,7 @@ export default function App() {
   const navItems = [
     { id: 'read', label: '성경 읽기', shortLabel: '성경', icon: BookOpen },
     { id: 'search', label: '말씀 검색', shortLabel: '검색', icon: Search },
+    { id: 'hymns', label: '찬송가 악보', shortLabel: '찬송가', icon: FileMusic },
     { id: 'praise', label: '찬양 · 악보', shortLabel: '찬양', icon: Music },
     { id: 'library', label: '내 보관함', shortLabel: '보관함', icon: Bookmark, badge: archiveCount || null },
     { id: 'plan', label: '성경 통독표', shortLabel: '통독표', icon: CheckSquare, badge: totalReadCount ? `${totalReadPct}%` : null },
@@ -2935,6 +2939,14 @@ export default function App() {
                   currentBookId={bookId}
                   onJumpToVerse={(b, c, v) => navigateTo(b, c, v, true)}
                   onOpenConnectModal={openConnectModal}
+                />
+              )}
+
+              {activeTab === 'hymns' && (
+                <HymnLibraryView
+                  key={activeProfileId}
+                  activeProfileId={activeProfileId}
+                  onNotify={showToast}
                 />
               )}
 

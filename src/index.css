@@ -1962,7 +1962,7 @@ body.spen-mode-no-select *,
 
   .mobile-bottom-nav {
     display: grid;
-    grid-template-columns: repeat(6, 1fr);
+    grid-template-columns: repeat(7, 1fr);
     position: fixed;
     left: 0;
     right: 0;
@@ -1970,7 +1970,7 @@ body.spen-mode-no-select *,
     z-index: 40;
     background-color: var(--bg-surface);
     border-top: 1px solid var(--border);
-    padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px));
+    padding: 6px 3px calc(6px + env(safe-area-inset-bottom, 0px));
   }
 
   .mobile-nav-btn {
@@ -1978,12 +1978,13 @@ body.spen-mode-no-select *,
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 3px;
-    padding: 5px 2px;
-    border-radius: 10px;
-    font-size: 11px;
+    gap: 2px;
+    padding: 5px 1px;
+    border-radius: 9px;
+    font-size: 10.5px;
     font-weight: 500;
     color: var(--text-muted);
+    white-space: nowrap;
   }
 
   .mobile-nav-btn.active {
@@ -3289,4 +3290,501 @@ body.spen-mode-no-select *,
   color: var(--text-primary);
   margin: 0 0 6px;
 }
+
+/* ---------- Public-Domain Hymn Sheet Music Library (Verovio MusicXML + Offline MIDI) ---------- */
+.hymn-root {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-bottom: 92px;
+}
+
+.hymn-list-header {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.hymn-page-title {
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  margin: 0 0 4px;
+  color: var(--text-primary);
+}
+
+.hymn-page-sub {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  margin: 0;
+  line-height: 1.45;
+}
+
+.hymn-search-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 13px;
+  border-radius: 13px;
+  border: 1.5px solid var(--border-strong);
+  background-color: var(--bg-surface);
+}
+
+.hymn-search-box input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 14px;
+  outline: none;
+}
+
+.hymn-filter-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hymn-audit-box {
+  padding: 13px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-surface);
+}
+
+.hymn-audit-excluded {
+  padding: 9px 11px;
+  border-radius: 10px;
+  background-color: var(--bg-page);
+  border: 1px dashed var(--border-strong);
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.hymn-list-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hymn-list-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 13px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background-color: var(--bg-surface);
+  cursor: pointer;
+  transition: border-color 0.16s ease, transform 0.12s ease;
+}
+
+.hymn-list-card:hover {
+  border-color: var(--accent);
+}
+
+.hymn-card-num {
+  min-width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  background-color: var(--accent-soft);
+  color: var(--accent);
+  font-size: 15px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.hymn-card-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.hymn-card-title-ko {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.35;
+}
+
+.hymn-card-title-en {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hymn-card-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.hymn-empty-state {
+  text-align: center;
+  padding: 40px 18px;
+  border-radius: 16px;
+  border: 1px dashed var(--border-strong);
+  color: var(--text-muted);
+  font-size: 13.5px;
+}
+
+/* Hymn Detail View */
+.hymn-detail-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hymn-detail-header {
+  padding: 14px 16px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background-color: var(--bg-surface);
+}
+
+.hymn-detail-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.hymn-num-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background-color: var(--accent);
+  color: var(--accent-contrast);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.hymn-meta-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-page);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.hymn-pd-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background-color: var(--accent-soft);
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.hymn-detail-title {
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--text-primary);
+  margin: 0 0 3px;
+  line-height: 1.3;
+}
+
+.hymn-detail-en {
+  font-size: 13.5px;
+  color: var(--text-muted);
+  margin: 0;
+}
+
+/* Offline MIDI Player */
+.hymn-player-card {
+  padding: 13px 15px;
+  border-radius: 16px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hymn-player-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hymn-play-circle {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.hymn-player-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hymn-measure-badge {
+  padding: 3px 8px;
+  border-radius: 8px;
+  background-color: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.hymn-time-text {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.hymn-seek-slider {
+  width: 100%;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.hymn-mixer-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.hymn-slider-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.hymn-slider-label span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.hymn-slider-label input {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+/* Score Viewer Controls & Verovio Sheet Paper */
+.hymn-score-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background-color: var(--bg-surface);
+}
+
+.hymn-toolbar-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.hymn-score-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.hymn-score-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 48px 16px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background-color: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  text-align: center;
+}
+
+.hymn-pages-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* Crisp warm sheet-music paper with pure black ink for maximum legibility across light/sepia/dark themes */
+.hymn-sheet-paper {
+  position: relative;
+  background-color: #fffdf7;
+  color: #111111;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  padding: 12px 10px 14px;
+  overflow-x: auto;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+}
+
+.hymn-sheet-page-tag {
+  font-size: 11px;
+  font-weight: 700;
+  color: #6b6255;
+  text-align: right;
+  margin-bottom: 4px;
+  padding-right: 4px;
+}
+
+.verovio-score-svg svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.verovio-score-svg text {
+  font-family: 'Noto Sans KR', 'Apple SD Gothic Neo', sans-serif !important;
+}
+
+.hymn-page-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+/* Lyrics & Metadata Cards */
+.hymn-info-card {
+  padding: 15px 16px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background-color: var(--bg-surface);
+}
+
+.hymn-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.hymn-card-head h3 {
+  font-size: 15.5px;
+  font-weight: 700;
+  margin: 0;
+  color: var(--text-primary);
+}
+
+.hymn-lyrics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+}
+
+.hymn-lyrics-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hymn-lyrics-col-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.hymn-stanza {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+}
+
+.hymn-meta-dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+.hymn-meta-dl > div {
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  padding-bottom: 7px;
+  border-bottom: 1px solid var(--border);
+}
+
+.hymn-meta-dl > div:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.hymn-meta-dl dt {
+  color: var(--text-muted);
+  font-weight: 700;
+}
+
+.hymn-meta-dl dd {
+  margin: 0;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.hymn-engine-credit {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-strong);
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+@media (max-width: 520px) {
+  .hymn-mixer-grid {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .hymn-meta-dl > div {
+    grid-template-columns: 78px 1fr;
+    font-size: 12.5px;
+  }
+}
+
 

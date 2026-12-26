@@ -40,6 +40,7 @@ import {
   saveUserBgmFile,
 } from '../utils/meditationBgmStore';
 import {
+  buildOfflineGuidanceAndPrayer,
   deleteMeditationJournalEntry,
   extractPassageVerses,
   formatPassageRef,
@@ -137,16 +138,23 @@ export default function TodayMeditationFlow({
   const [qtSyncLoading, setQtSyncLoading] = useState(false);
   const [qtSyncError, setQtSyncError] = useState('');
 
-  // Step 1: Finger-drag highlighter state
+  // Step 1: Finger-drag highlighter + universal 2-finger scroll state
   const [hlColor, setHlColor] = useState('amber');
   const [eraserMode, setEraserMode] = useState(false);
   const [paintedChars, setPaintedChars] = useState({}); // { "verse:charIdx": colorId }
+  const paintedCharsRef = useRef({});
   const dragActiveRef = useRef(false);
   const lastDragPosRef = useRef(null); // { verse, idx }
+  const twoFingerActiveRef = useRef(false);
+  const twoFingerCooldownUntilRef = useRef(0);
+  const strokePreSnapshotRef = useRef(null);
+  const strokeStartTsRef = useRef(0);
 
   // Step 2: Interpretation
   const [interpLoading, setInterpLoading] = useState(false);
   const [interpretation, setInterpretation] = useState(null);
+  const interpReqIdRef = useRef(0);
+  const interpAbortRef = useRef(null);
 
   // Step 3: Voice / text confession
   const [confession, setConfession] = useState('');
@@ -159,6 +167,8 @@ export default function TodayMeditationFlow({
   // Step 4 & 5: Guidance & Prayer
   const [guideLoading, setGuideLoading] = useState(false);
   const [guidance, setGuidance] = useState(null);
+  const guideReqIdRef = useRef(0);
+  const guideAbortRef = useRef(null);
   const [savedEntryId, setSavedEntryId] = useState('');
   const [copiedPrayer, setCopiedPrayer] = useState(false);
 
@@ -274,9 +284,115 @@ export default function TodayMeditationFlow({
     }
   }, []);
 
+  useEffect(() => {
+    paintedCharsRef.current = paintedChars;
+  }, [paintedChars]);
+
+  // Universal 2-finger smooth scrolling from ANYWHERE in Today's Meditation
+  // (works even directly on top of the touch-action:none highlighter surface, buttons, and cards!)
+  useEffect(() => {
+    let prevMidY = 0;
+    let prevTs = 0;
+    let velPxPerMs = 0;
+    let inertiaRaf = 0;
+
+    const stopInertia = () => {
+      if (inertiaRaf) {
+        cancelAnimationFrame(inertiaRaf);
+        inertiaRaf = 0;
+      }
+    };
+
+    const startInertia = (initialVel) => {
+      stopInertia();
+      let v = Math.max(-2.6, Math.min(2.6, initialVel));
+      if (Math.abs(v) < 0.08) return;
+      let lastT = performance.now();
+      const stepFrame = (now) => {
+        const dt = Math.min(34, Math.max(4, now - lastT));
+        lastT = now;
+        window.scrollBy({ top: v * dt, left: 0, behavior: 'auto' });
+        v *= Math.pow(0.92, dt / 16.67);
+        if (Math.abs(v) >= 0.04) {
+          inertiaRaf = requestAnimationFrame(stepFrame);
+        } else {
+          inertiaRaf = 0;
+        }
+      };
+      inertiaRaf = requestAnimationFrame(stepFrame);
+    };
+
+    const onTouchStart = (e) => {
+      if (e.touches.length >= 2) {
+        stopInertia();
+        twoFingerActiveRef.current = true;
+        // Cancel any just-started 1-finger highlight stroke and roll back accidental dot!
+        if (dragActiveRef.current) {
+          dragActiveRef.current = false;
+          lastDragPosRef.current = null;
+          if (
+            strokePreSnapshotRef.current &&
+            performance.now() - strokeStartTsRef.current <= 180
+          ) {
+            setPaintedChars(strokePreSnapshotRef.current);
+          }
+          strokePreSnapshotRef.current = null;
+        }
+        prevMidY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+        prevTs = performance.now();
+        velPxPerMs = 0;
+      }
+    };
+
+    const onTouchMove = (e) => {
+      if (e.touches.length >= 2) {
+        e.preventDefault(); // Prevent pinch-zoom so 2-finger gesture always scrolls cleanly
+        twoFingerActiveRef.current = true;
+        dragActiveRef.current = false;
+        const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+        const now = performance.now();
+        if (prevTs > 0) {
+          const dy = prevMidY - midY;
+          if (Math.abs(dy) >= 0.3) {
+            window.scrollBy({ top: dy, left: 0, behavior: 'auto' });
+          }
+          const dt = Math.max(4, now - prevTs);
+          const instVel = dy / dt;
+          velPxPerMs = velPxPerMs * 0.55 + instVel * 0.45;
+        }
+        prevMidY = midY;
+        prevTs = now;
+      }
+    };
+
+    const onTouchEnd = (e) => {
+      if (twoFingerActiveRef.current && e.touches.length < 2) {
+        twoFingerActiveRef.current = false;
+        twoFingerCooldownUntilRef.current = performance.now() + 260;
+        prevTs = 0;
+        startInertia(velPxPerMs);
+        velPxPerMs = 0;
+      }
+    };
+
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('touchmove', onTouchMove, { passive: false });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
+    window.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    return () => {
+      stopInertia();
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, []);
+
   useEffect(
     () => () => {
       stopVoiceConfession();
+      interpAbortRef.current?.abort();
+      guideAbortRef.current?.abort();
       audioRef.current?.dispose();
       audioRef.current = null;
     },
@@ -622,23 +738,51 @@ export default function TodayMeditationFlow({
 
   const handleScripturePointerDown = (e) => {
     if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
+    if (
+      twoFingerActiveRef.current ||
+      e.isPrimary === false ||
+      performance.now() < twoFingerCooldownUntilRef.current
+    ) {
+      return;
+    }
+    strokePreSnapshotRef.current = paintedCharsRef.current;
+    strokeStartTsRef.current = performance.now();
     dragActiveRef.current = true;
     lastDragPosRef.current = null;
     paintAtPoint(e.clientX, e.clientY);
   };
 
   const handleScripturePointerMove = (e) => {
-    if (!dragActiveRef.current) return;
+    if (!dragActiveRef.current || twoFingerActiveRef.current || e.isPrimary === false) return;
     paintAtPoint(e.clientX, e.clientY);
   };
 
   const handleScripturePointerUp = () => {
     dragActiveRef.current = false;
     lastDragPosRef.current = null;
+    strokePreSnapshotRef.current = null;
   };
+
+  const buildLocalInterpFallback = useCallback(
+    () => ({
+      source: 'offline',
+      context: passage.context,
+      godsWill: passage.godsWill,
+      highlightInsight: highlightedText
+        ? `손가락으로 마음에 새긴 “${highlightedText.slice(0, 70)}${highlightedText.length > 70 ? '…' : ''}” 구절은 오늘 주님께서 특별히 당신의 마음을 어루만지며 건네시는 약속입니다.`
+        : '',
+      questions: passage.questions,
+    }),
+    [passage, highlightedText]
+  );
 
   // Step 1 -> Step 2: Generate interpretation revealing God's will
   const handleProceedToInterpretation = async () => {
+    interpAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    interpAbortRef.current = ctrl;
+    const reqId = ++interpReqIdRef.current;
+
     setStep(2);
     setInterpLoading(true);
     try {
@@ -648,11 +792,27 @@ export default function TodayMeditationFlow({
         passage,
         passageText,
         highlightedText,
+        signal: ctrl.signal,
       });
-      setInterpretation(result);
+      if (interpReqIdRef.current === reqId) {
+        setInterpretation(result);
+      }
+    } catch {
+      if (interpReqIdRef.current === reqId) {
+        setInterpretation(buildLocalInterpFallback());
+      }
     } finally {
-      setInterpLoading(false);
+      if (interpReqIdRef.current === reqId) {
+        setInterpLoading(false);
+      }
     }
+  };
+
+  const handleSkipInterpretationLoading = () => {
+    interpAbortRef.current?.abort();
+    interpReqIdRef.current += 1;
+    setInterpretation(buildLocalInterpFallback());
+    setInterpLoading(false);
   };
 
   // Step 3: Voice confession (online SpeechRecognition with offline Whisper fallback!)
@@ -761,6 +921,12 @@ export default function TodayMeditationFlow({
   // Step 3 -> Step 4: Generate personalized life-application guide + application prayer
   const handleProceedToGuidance = async () => {
     stopVoiceConfession();
+    guideAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    guideAbortRef.current = ctrl;
+    const reqId = ++guideReqIdRef.current;
+
+    const cleanConfession = confession.trim();
     setStep(4);
     setGuideLoading(true);
     try {
@@ -771,12 +937,40 @@ export default function TodayMeditationFlow({
         passageText,
         highlightedText,
         questions: interpretation?.questions || passage.questions,
-        confession: confession.trim(),
+        confession: cleanConfession,
+        signal: ctrl.signal,
       });
-      setGuidance(result);
+      if (guideReqIdRef.current === reqId) {
+        setGuidance(result);
+      }
+    } catch {
+      if (guideReqIdRef.current === reqId) {
+        setGuidance(
+          buildOfflineGuidanceAndPrayer({
+            passage,
+            highlightedText,
+            confession: cleanConfession,
+          })
+        );
+      }
     } finally {
-      setGuideLoading(false);
+      if (guideReqIdRef.current === reqId) {
+        setGuideLoading(false);
+      }
     }
+  };
+
+  const handleSkipGuidanceLoading = () => {
+    guideAbortRef.current?.abort();
+    guideReqIdRef.current += 1;
+    setGuidance(
+      buildOfflineGuidanceAndPrayer({
+        passage,
+        highlightedText,
+        confession: confession.trim(),
+      })
+    );
+    setGuideLoading(false);
   };
 
   const handleSaveToJournal = () => {
@@ -1403,7 +1597,7 @@ export default function TodayMeditationFlow({
           <p className="meditation-hint">
             <Highlighter size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} />
             <span>
-              손가락(또는 S펜)으로 말씀을 천천히 드래그하며 읽어 보세요. 손끝을 따라 형광펜처럼 부드럽게 칠해집니다.
+              한 손가락(또는 S펜)으로 드래그하면 형광펜처럼 칠해지고, 두 손가락으로 움직이면 화면 어디서든 스크롤됩니다.
             </span>
           </p>
 
@@ -1529,6 +1723,14 @@ export default function TodayMeditationFlow({
             <div className="med-loading-box">
               <Loader2 size={24} className="spin" style={{ color: 'var(--accent)' }} />
               <span>말씀 속에 담긴 하나님의 뜻을 깊이 정리하고 있습니다...</span>
+              <button
+                type="button"
+                className="btn-ghost"
+                style={{ fontSize: 12.5, marginTop: 4 }}
+                onClick={handleSkipInterpretationLoading}
+              >
+                바로 기본 해석 보기
+              </button>
             </div>
           ) : (
             <div className="med-content-stack">
@@ -1684,7 +1886,20 @@ export default function TodayMeditationFlow({
           {guideLoading ? (
             <div className="med-loading-box">
               <Loader2 size={24} className="spin" style={{ color: 'var(--accent)' }} />
-              <span>나누어 주신 고백과 말씀을 바탕으로 삶의 적용 가이드를 준비하고 있습니다...</span>
+              <span>
+                {confession.trim()
+                  ? '나누어 주신 고백과 말씀을 바탕으로 삶의 적용 가이드를 준비하고 있습니다...'
+                  : '오늘의 묵상 말씀을 바탕으로 삶의 적용 가이드를 준비하고 있습니다...'}
+              </span>
+              <button
+                id="med-skip-guide-loading-btn"
+                type="button"
+                className="btn-ghost"
+                style={{ fontSize: 12.5, marginTop: 4 }}
+                onClick={handleSkipGuidanceLoading}
+              >
+                바로 기본 가이드 보기
+              </button>
             </div>
           ) : (
             <div className="med-content-stack">

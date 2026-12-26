@@ -234,7 +234,8 @@ function swPrecacheManifestPlugin() {
               rel === 'sw.js' ||
               rel === 'versions.json' ||
               rel.endsWith('.map') ||
-              rel.endsWith('.wasm')
+              rel.endsWith('.wasm') ||
+              /verovio-module/i.test(rel)
             ) {
               continue;
             }

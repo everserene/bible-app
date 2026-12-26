@@ -462,52 +462,79 @@ export function buildOfflineGuidanceAndPrayer({ passage, highlightedText, confes
   };
 }
 
-// Fast resilient Gemini JSON helper (gemini-3.5-flash-lite MINIMAL first, with automatic fallback)
-async function callGeminiMeditationJson({ apiKey, model, prompt, timeoutMs = 14000 }) {
+// Fast resilient Gemini JSON helper with strict wall-clock deadline covering BOTH fetch() AND res.json()
+async function callGeminiMeditationJson({
+  apiKey,
+  model,
+  prompt,
+  perAttemptMs = 6000,
+  totalBudgetMs = 9500,
+  signal = null,
+}) {
   const cleanKey = String(apiKey || '').replace(/\s+/g, '');
   if (!cleanKey) throw new Error('NO_API_KEY');
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     throw new Error('OFFLINE');
   }
+  if (signal?.aborted) {
+    throw new Error('ABORTED');
+  }
 
-  const preferred = model && !/^gemini-2\./i.test(model) ? model : 'gemini-3.5-flash-lite';
+  const preferred = String(model || '').trim() || 'gemini-3.5-flash-lite';
   const candidates = [
-    ...new Set([preferred, 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash']),
-  ];
+    ...new Set([preferred, 'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite', 'gemini-2.5-flash']),
+  ].slice(0, 3);
 
+  const deadline = Date.now() + totalBudgetMs;
   let lastErr = null;
+
   for (const m of candidates) {
+    if (signal?.aborted) throw new Error('ABORTED');
+    const remainMs = deadline - Date.now();
+    if (remainMs <= 800) break;
+
+    const attemptTimeout = Math.min(perAttemptMs, remainMs);
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    const onExternalAbort = () => ctrl.abort();
+    if (signal) signal.addEventListener('abort', onExternalAbort, { once: true });
+
+    let timer = null;
     try {
-      const thinkingLevel = /3\.8/.test(m) ? 'LOW' : 'MINIMAL';
+      const timeoutPromise = new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          ctrl.abort();
+          reject(new Error('TIMEOUT'));
+        }, attemptTimeout);
+      });
+
       const payload = {
         contents: [{ role: 'user', parts: [{ text: prompt }] }],
         generationConfig: {
           temperature: 0.65,
           maxOutputTokens: 1100,
           responseMimeType: 'application/json',
-          thinkingConfig: { thinkingLevel },
         },
       };
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(cleanKey)}`;
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        signal: ctrl.signal,
-      });
-      clearTimeout(timer);
 
-      if (!res.ok) {
-        if (res.status === 404 || res.status === 429 || res.status >= 500) {
-          lastErr = new Error(`HTTP ${res.status}`);
-          continue;
-        }
-        throw new Error(`HTTP ${res.status}`);
-      }
+      const data = await Promise.race([
+        (async () => {
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+            signal: ctrl.signal,
+          });
+          if (!res.ok) {
+            const err = new Error(`HTTP ${res.status}`);
+            err.httpStatus = res.status;
+            throw err;
+          }
+          return res.json();
+        })(),
+        timeoutPromise,
+      ]);
 
-      const data = await res.json();
       const raw = data?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('').trim();
       if (!raw) {
         lastErr = new Error('Empty response');
@@ -517,8 +544,14 @@ async function callGeminiMeditationJson({ apiKey, model, prompt, timeoutMs = 140
       const parsed = JSON.parse(cleaned);
       return { data: parsed, usedModel: m };
     } catch (err) {
-      clearTimeout(timer);
       lastErr = err;
+      if (signal?.aborted) throw new Error('ABORTED');
+      if (err?.httpStatus === 401 || err?.httpStatus === 403) {
+        break;
+      }
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onExternalAbort);
     }
   }
   throw lastErr || new Error('Gemini request failed');
@@ -534,6 +567,7 @@ export async function generateMeditationInterpretation({
   passage,
   passageText,
   highlightedText,
+  signal = null,
 }) {
   const ref = formatPassageRef(passage);
   const fallback = {
@@ -568,7 +602,7 @@ export async function generateMeditationInterpretation({
     .join('\n');
 
   try {
-    const { data, usedModel } = await callGeminiMeditationJson({ apiKey, model, prompt });
+    const { data, usedModel } = await callGeminiMeditationJson({ apiKey, model, prompt, signal });
     return {
       source: `gemini:${usedModel}`,
       context: data?.context || fallback.context,
@@ -596,6 +630,7 @@ export async function generateMeditationGuidanceAndPrayer({
   highlightedText,
   questions,
   confession,
+  signal = null,
 }) {
   const fallback = buildOfflineGuidanceAndPrayer({ passage, highlightedText, confession });
   if (!apiKey || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
@@ -611,25 +646,25 @@ export async function generateMeditationGuidanceAndPrayer({
     questions?.length ? `묵상 질문:\n- ${questions.join('\n- ')}` : '',
     confession
       ? `사용자가 음성/글로 나눈 삶의 고백과 상황:\n"${confession}"`
-      : '사용자가 별도 고백을 적지 않고 조용히 묵상했습니다.',
+      : '사용자가 별도 고백을 적지 않고 조용히 말씀만 묵상했습니다. 오늘 본문 말씀 중심으로 따뜻하고 구체적인 삶 적용 가이드와 기도문을 작성해 주세요.',
     '',
-    '위 말씀과 사용자의 삶의 고백을 진심으로 연결하여, 아래 JSON 형식으로만 답해 주세요:',
+    '위 말씀과 사용자의 상황을 진심으로 연결하여, 아래 JSON 형식으로만 답해 주세요:',
     '{',
-    '  "empathy": "사용자의 고백에 따뜻하게 공감하고 오늘 말씀과 연결해 주는 2~3문장",',
+    '  "empathy": "오늘 말씀이 사용자의 하루에 건네는 따뜻한 위로와 격려 2~3문장",',
     '  "actionSteps": [',
     '    "오늘 일상(가정·일터·관계·마음)에서 바로 실천할 수 있는 구체적이고 작은 적용 1",',
     '    "적용 2",',
     '    "적용 3"',
     '  ],',
     '  "anchorSentence": "오늘 하루 마음에 품고 다닐 한 문장 고백",',
-    '  "prayer": "오늘의 묵상 말씀과 사용자의 고백, 그리고 오늘 생활 속에서 말씀을 실제로 살아내려는 다짐이 자연스럽게 녹아든 진심 어린 한국어 기도문 (4~6문장, 예수님의 이름으로 기도합니다. 아멘. 으로 마무리)"',
+    '  "prayer": "오늘의 묵상 말씀과 생활 속에서 말씀을 실제로 살아내려는 다짐이 자연스럽게 녹아든 진심 어린 한국어 기도문 (4~6문장, 예수님의 이름으로 기도합니다. 아멘. 으로 마무리)"',
     '}',
   ]
     .filter(Boolean)
     .join('\n');
 
   try {
-    const { data, usedModel } = await callGeminiMeditationJson({ apiKey, model, prompt });
+    const { data, usedModel } = await callGeminiMeditationJson({ apiKey, model, prompt, signal });
     return {
       source: `gemini:${usedModel}`,
       empathy: data?.empathy || fallback.empathy,

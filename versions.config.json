@@ -1,7 +1,13 @@
 {
-  "latestVersion": "v44",
-  "latestSummary": "이어서 읽기 다음 장 음성 자동 위치 추적·무점프 전환(한글/영문·절 경계 인식 수정) + 사랑의교회 QT 바로가기·본문 지정·GitHub QT 일정표 + Pixabay 무료 음악·IndexedDB MP3 영구 오프라인 보관함",
+  "latestVersion": "v45",
+  "latestSummary": "저작권 검증 퍼블릭 도메인 찬송가 악보 라이브러리(Verovio MusicXML 조판·확대/축소·오프라인 MIDI 멜로디/반주 재생·검색/즐겨찾기/최근 기록) + 묵상 4단계 멈춤 수정·두 손가락 어디서든 스크롤",
   "archived": [
+    {
+      "id": "v44",
+      "commit": "7ad0bfc",
+      "label": "v44",
+      "summary": "이어서 읽기 다음 장 음성 자동 위치 추적·무점프 전환(한글/영문·절 경계 인식 수정) + 사랑의교회 QT 바로가기·본문 지정·GitHub QT 일정표 + Pixabay 무료 음악·IndexedDB MP3 영구 오프라인 보관함"
+    },
     {
       "id": "v43",
       "commit": "134b84f",

@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'bible-nkrv-shell-';
-const CACHE_NAME = 'bible-nkrv-shell-v44';
+const CACHE_NAME = 'bible-nkrv-shell-v45';
 const FONT_CACHE_NAME = 'bible-nkrv-fonts-v1';
 
 const CORE_SHELL = [
@@ -137,8 +137,11 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Static app shell & Vite hashed JS/CSS/worker chunks: cache-first for instant offline execution
-  // Large .wasm binaries go into a persistent cache so they are never re-downloaded across app updates
-  const targetCacheName = url.pathname.endsWith('.wasm') ? 'bible-nkrv-wasm-v1' : CACHE_NAME;
+  // Large .wasm binaries & Verovio engraving WASM bundle go into a persistent cache so they are never re-downloaded across app updates
+  const targetCacheName =
+    url.pathname.endsWith('.wasm') || /verovio-module/i.test(url.pathname)
+      ? 'bible-nkrv-wasm-v1'
+      : CACHE_NAME;
   event.respondWith(
     caches.open(targetCacheName).then((cache) =>
       cache.match(request).then((cached) => {
