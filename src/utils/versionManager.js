@@ -3,7 +3,7 @@
    version path, verifies target version availability before navigating, and switches cleanly
    while preserving all shared localStorage & IndexedDB user data across the same origin. */
 
-export const CURRENT_LATEST_VERSION = 'v36';
+export const CURRENT_LATEST_VERSION = 'v37';
 
 export const FALLBACK_VERSIONS = [
   {
@@ -12,8 +12,17 @@ export const FALLBACK_VERSIONS = [
     versionTag: CURRENT_LATEST_VERSION,
     commit: 'HEAD',
     date: '',
-    summary: '다음 장 이동 시 마이크 끊김 없이 실시간 따라읽기 연속 유지(삼성 인터넷 클릭 제스처 동기 전환 + 에포크 버퍼 분리)',
+    summary: '안 읽은 단어·절 선행 Bold 완전 차단(확정된 위치까지만 60fps 부드러운 글자 스윕 + 42% 어절 확정·3자모 보호)',
     path: './',
+  },
+  {
+    id: 'v36',
+    label: 'v36',
+    versionTag: 'v36',
+    commit: '208ae43',
+    date: '',
+    summary: '다음 장 이동 시 마이크 끊김 없이 실시간 따라읽기 연속 유지(삼성 인터넷 클릭 제스처 동기 전환 + 에포크 버퍼 분리)',
+    path: './versions/v36/',
   },
   {
     id: 'v35',

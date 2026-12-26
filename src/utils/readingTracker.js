@@ -291,8 +291,8 @@ function alignJamoTailToWindow(hyp, windowTokens, expectedStartWordIdx, skipPena
   const normDenom = Math.max(M, matchedRefLen);
   const confidence = Math.max(0, 1 - pureEditCost / normDenom);
 
-  // Map bestJ back to the active word as soon as >= 32% of its Jamo (first 1~2 syllables) is matched,
-  // eliminating the full-word lag on long Korean verbs like "창조하시니라" / "말씀하시니라"!
+  // Map bestJ back to the active word once >= 42% of its Jamo is matched
+  // (fast enough to feel immediate without prematurely bolding unread words ahead!)
   const endWordIdx = refWordIdx[bestJ - 1];
   const endWordFullPos = wordEndJamoPos.get(endWordIdx) || bestJ;
   const endWordLen = wordJamoLen.get(endWordIdx) || 1;
@@ -301,7 +301,7 @@ function alignJamoTailToWindow(hyp, windowTokens, expectedStartWordIdx, skipPena
   const endWordCoverage = matchedInEndWord / endWordLen;
 
   let resolvedWordIdx = endWordIdx;
-  if (endWordCoverage < 0.32) {
+  if (endWordCoverage < 0.42) {
     resolvedWordIdx = endWordIdx - 1;
   }
 
@@ -432,7 +432,7 @@ function findUniqueVerseMatchInChapter(hyp, allTokens) {
   const endWordLen = wordJamoLen.get(endWordIdx) || 1;
   const endWordStartPos = endWordFullPos - endWordLen;
   const endWordCoverage = (best1.bestJ - endWordStartPos) / endWordLen;
-  const resolvedWordIdx = endWordCoverage < 0.32 ? endWordIdx - 1 : endWordIdx;
+  const resolvedWordIdx = endWordCoverage < 0.42 ? endWordIdx - 1 : endWordIdx;
   const startWordIdx = best1.startJ < N ? refWordIdx[best1.startJ] : resolvedWordIdx;
 
   const margin = best1.confidence - (best2 ? best2.confidence : 0);
@@ -645,12 +645,12 @@ export class ChapterReadingTracker {
         if (aligned.wordIdx <= this.confirmedWordIdx) continue;
 
         const skipWords = aligned.wordIdx - this.confirmedWordIdx;
-        let minConf = 0.6;
+        let minConf = 0.62;
         let minJamo = 4;
-        if (skipWords === 1 && aligned.matchedJamoLen >= 2 && aligned.matchedJamoLen < 4) {
-          // Allow single-syllable next adjacent word (e.g. "빛", "땅", "물") to bold immediately
-          minConf = 0.72;
-          minJamo = 2;
+        if (skipWords === 1 && aligned.matchedJamoLen >= 3 && aligned.matchedJamoLen < 4) {
+          // Allow single-syllable next adjacent word with coda (e.g. "땅", "빛", "물") to confirm cleanly
+          minConf = 0.78;
+          minJamo = 3;
         } else if (skipWords >= 4 && skipWords <= 7) {
           minConf = 0.72;
           minJamo = 9;

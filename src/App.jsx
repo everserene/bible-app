@@ -460,65 +460,43 @@ export default function App() {
 
       const tp = followTeleprompterRef.current;
 
-      // Real-time 60fps Syllable-by-Syllable Karaoke Bold Glide:
-      // - Gated by SpeechRecognition's native onspeechstart (~40ms) / onspeechend (~150ms) events
-      //   so bold advances RIGHT WITH your mouth across Android STT's 1~1.5s packet gaps and
-      //   stops immediately when you pause reading!
-      // - Closed-loop STT calibration continuously syncs speaking speed (charsPerSec) and compensates
-      //   for ~0.50s decode latency with zero backward flicker and a strict forward safety ceiling.
+      // Strict Zero-Premature-Bold 60fps Character Sweep:
+      // - Sweeps visualGlobalChar smoothly character-by-character RIGHT UP TO STT-confirmed position
+      //   (`confirmedGlobalChar`) so unread words or next verses NEVER turn bold before you read them!
+      // - Word confirmation already triggers at 42% of each word (~200-300ms natural offset), so brisk
+      //   character-level sweeping feels immediate without ever overtaking your voice.
       const activeTracker = followTrackerRef.current;
-      if (activeTracker && activeTracker.lockedOn && activeTracker.totalChapterChars > 0) {
-        const cps = Math.max(3.8, Math.min(12.5, tp.charsPerSec || 6.4));
-        const sttSilenceMs = tp.lastSttEventTs ? now - tp.lastSttEventTs : 9999;
-        const pauseDetected =
-          !tp.isSpeakingNow && tp.speechEndTs > 0 && now - tp.speechEndTs > 220;
-        const speakingActive =
-          !pauseDetected && (tp.isSpeakingNow || sttSilenceMs < 1600);
-
-        const targetMouthChar = Math.min(
-          activeTracker.totalChapterChars,
-          tp.confirmedGlobalChar + 0.5 * cps
+      if (
+        activeTracker &&
+        activeTracker.lockedOn &&
+        activeTracker.totalChapterChars > 0 &&
+        tp.confirmedGlobalChar > 0 &&
+        tp.visualGlobalChar < tp.confirmedGlobalChar
+      ) {
+        const cps = Math.max(4.5, Math.min(13.0, tp.charsPerSec || 6.4));
+        const behind = tp.confirmedGlobalChar - tp.visualGlobalChar;
+        const sweepCps = Math.min(42, cps * 2.2 + behind * 8.5);
+        tp.visualGlobalChar = Math.min(
+          tp.confirmedGlobalChar,
+          tp.visualGlobalChar + sweepCps * dtSec
         );
-        const maxSafeAhead = Math.min(
-          activeTracker.totalChapterChars,
-          tp.confirmedGlobalChar + Math.max(11, Math.min(20, 2.2 * cps))
-        );
-
-        let glideCps = 0;
-        if ((speakingActive || (tp.lastSpeechTs > 0 && now - tp.lastSpeechTs < 1200)) && tp.visualGlobalChar < targetMouthChar) {
-          // Catch up smoothly to lag-compensated mouth position (~120ms convergence)
-          const behind = targetMouthChar - tp.visualGlobalChar;
-          glideCps = Math.min(28, cps * 1.45 + behind * 4.5);
-        } else if (speakingActive && tp.visualGlobalChar < maxSafeAhead) {
-          // Smoothly glide syllable-by-syllable between STT packets at live speaking pace
-          const remain = maxSafeAhead - tp.visualGlobalChar;
-          const easeOut = remain < 4 ? Math.max(0.15, remain / 4) : 1;
-          glideCps = cps * 0.94 * easeOut;
-        }
-
-        if (glideCps > 0) {
-          tp.visualGlobalChar = Math.min(
-            maxSafeAhead,
-            tp.visualGlobalChar + glideCps * dtSec
-          );
-          const snap = activeTracker.snapshotAtGlobalChar(Math.round(tp.visualGlobalChar));
-          if (
-            snap.confirmedVerse > 0 &&
-            (snap.confirmedVerse !== tp.lastEmittedVerse ||
-              snap.confirmedCharEnd !== tp.lastEmittedCharEnd)
-          ) {
-            tp.lastEmittedVerse = snap.confirmedVerse;
-            tp.lastEmittedCharEnd = snap.confirmedCharEnd;
-            tp.verse = snap.confirmedVerse;
-            tp.progress = snap.progressInVerse;
-            trackedVerseRef.current = snap.confirmedVerse;
-            setReadingSync({
-              anchorVerse: snap.anchorVerse,
-              confirmedVerse: snap.confirmedVerse,
-              confirmedCharEnd: snap.confirmedCharEnd,
-              confidence: snap.confidence,
-            });
-          }
+        const snap = activeTracker.snapshotAtGlobalChar(Math.round(tp.visualGlobalChar));
+        if (
+          snap.confirmedVerse > 0 &&
+          (snap.confirmedVerse !== tp.lastEmittedVerse ||
+            snap.confirmedCharEnd !== tp.lastEmittedCharEnd)
+        ) {
+          tp.lastEmittedVerse = snap.confirmedVerse;
+          tp.lastEmittedCharEnd = snap.confirmedCharEnd;
+          tp.verse = snap.confirmedVerse;
+          tp.progress = snap.progressInVerse;
+          trackedVerseRef.current = snap.confirmedVerse;
+          setReadingSync({
+            anchorVerse: snap.anchorVerse,
+            confirmedVerse: snap.confirmedVerse,
+            confirmedCharEnd: snap.confirmedCharEnd,
+            confidence: snap.confidence,
+          });
         }
       }
 
@@ -772,15 +750,11 @@ export default function App() {
             }
 
             tp.confirmedGlobalChar = nextGlobalChar;
-            const mouthTarget = Math.min(
-              activeTracker.totalChapterChars,
-              nextGlobalChar + 0.5 * (tp.charsPerSec || 6.4)
-            );
 
             if (res.relocated) {
-              // Immediately jump bold cursor to where the user's mouth is right now!
-              tp.visualGlobalChar = mouthTarget;
-              const snap = activeTracker.snapshotAtGlobalChar(Math.round(mouthTarget));
+              // Snap strictly to the confirmed word (never ahead into unread characters!)
+              tp.visualGlobalChar = nextGlobalChar;
+              const snap = activeTracker.snapshotAtGlobalChar(nextGlobalChar);
               tp.lastEmittedVerse = snap.confirmedVerse;
               tp.lastEmittedCharEnd = snap.confirmedCharEnd;
               tp.lastDocY = null;
@@ -806,11 +780,7 @@ export default function App() {
               return;
             }
 
-            // Keep visual cursor smoothly monotonic (never snap backward!)
-            if (tp.visualGlobalChar < nextGlobalChar) {
-              tp.visualGlobalChar = nextGlobalChar;
-            }
-
+            // Let 60fps loop sweep smoothly from current visualGlobalChar up to confirmedGlobalChar
             const el = document.getElementById(`verse-${res.confirmedVerse}`);
             if (el) {
               const rect = el.getBoundingClientRect();
