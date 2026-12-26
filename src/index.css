@@ -3847,4 +3847,126 @@ body.spen-mode-no-select *,
   }
 }
 
+/* High-Quality Recorded Hymn Audio Player, Arrangement Tabs, A-B Loop & Live Measure Highlight */
+.hymn-arrangement-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hymn-arr-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-page);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.hymn-arr-chip:hover {
+  border-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.hymn-arr-chip.active {
+  border-color: var(--accent);
+  background-color: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.hymn-hq-spec-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.hymn-hq-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 700;
+  font-size: 11px;
+}
+
+.hymn-ab-loop-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background-color: var(--bg-page);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.hymn-ab-loop-bar.active {
+  border-color: var(--accent);
+  background-color: color-mix(in srgb, var(--accent-soft) 65%, var(--bg-page));
+}
+
+.hymn-ab-select {
+  padding: 4px 7px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.hymn-mixer-grid.audio-hq {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* Interactive Verovio SVG Measure Sync Highlight + Click-to-Seek */
+.verovio-score-svg g.measure {
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.verovio-score-svg g.measure.hymn-measure-active {
+  filter: drop-shadow(0 0 2px rgba(196, 122, 44, 0.45));
+}
+
+.verovio-score-svg g.measure.hymn-measure-active path,
+.verovio-score-svg g.measure.hymn-measure-active use {
+  fill: #a85614 !important;
+  stroke: #a85614 !important;
+}
+
+.verovio-score-svg rect.hymn-measure-hl-bg {
+  fill: rgba(235, 168, 52, 0.22);
+  stroke: rgba(196, 122, 44, 0.72);
+  stroke-width: 18;
+  rx: 28;
+  ry: 28;
+  pointer-events: none;
+}
+
+.verovio-score-svg rect.hymn-measure-ab-bg {
+  fill: rgba(74, 142, 194, 0.1);
+  stroke: rgba(74, 142, 194, 0.45);
+  stroke-width: 12;
+  stroke-dasharray: 40 24;
+  pointer-events: none;
+}
+
+
 

@@ -6,6 +6,8 @@ import {
   Clock,
   Download,
   FileMusic,
+  FileUp,
+  Headphones,
   Heart,
   Info,
   Layers,
@@ -14,14 +16,23 @@ import {
   Pause,
   Play,
   Repeat,
+  Repeat1,
   RotateCcw,
   Search,
   ShieldCheck,
   SlidersHorizontal,
+  Trash2,
   Volume2,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { getHymnAudioTracks } from '../hymns/hymnAudioManifest';
+import { HymnAudioPlayer } from '../hymns/hymnAudioPlayer';
+import {
+  deleteCustomHymnRecording,
+  listCustomHymnRecordings,
+  saveCustomHymnRecording,
+} from '../hymns/hymnAudioStore';
 import {
   EXCLUDED_COPYRIGHT_AUDIT,
   searchVerifiedHymns,
@@ -46,7 +57,7 @@ function formatClock(sec) {
 export default function HymnLibraryView({ activeProfileId = 'default', onNotify }) {
   // List state
   const [query, setQuery] = useState('');
-  const [listFilter, setListFilter] = useState('all'); // 'all' | 'favorites' | 'recent'
+  const [listFilter, setListFilter] = useState('all'); // 'all' | 'favorites' | 'recent' | 'hq'
   const [favoriteIds, setFavoriteIds] = useState(() => loadFavoriteHymnIds(activeProfileId));
   const [recentIds, setRecentIds] = useState(() => loadRecentHymnIds(activeProfileId));
   const [auditOpen, setAuditOpen] = useState(false);
@@ -58,6 +69,30 @@ export default function HymnLibraryView({ activeProfileId = 'default', onNotify 
     [selectedHymnId]
   );
   const selectedHymn = selectedIndex >= 0 ? VERIFIED_HYMNS[selectedIndex] : null;
+
+  const prevHymn = selectedIndex > 0 ? VERIFIED_HYMNS[selectedIndex - 1] : null;
+  const nextHymn =
+    selectedIndex >= 0 && selectedIndex < VERIFIED_HYMNS.length - 1
+      ? VERIFIED_HYMNS[selectedIndex + 1]
+      : null;
+
+  // High-quality performance audio tracks (bundled mastered MP3s + user's own IndexedDB recordings)
+  const [customRecordings, setCustomRecordings] = useState([]);
+  const [selectedTrackId, setSelectedTrackId] = useState('');
+  const customRecordingInputRef = useRef(null);
+
+  const bundledTracks = useMemo(
+    () => (selectedHymn ? getHymnAudioTracks(selectedHymn.hymn_id) : []),
+    [selectedHymn]
+  );
+  const allAudioTracks = useMemo(
+    () => [...bundledTracks, ...customRecordings],
+    [bundledTracks, customRecordings]
+  );
+  const activeAudioTrack = useMemo(() => {
+    if (allAudioTracks.length === 0) return null;
+    return allAudioTracks.find((t) => t.track_id === selectedTrackId) || allAudioTracks[0];
+  }, [allAudioTracks, selectedTrackId]);
 
   // Sheet viewer state
   const [scoreViewMode, setScoreViewMode] = useState('all'); // 'all' | 'page'
@@ -77,14 +112,33 @@ export default function HymnLibraryView({ activeProfileId = 'default', onNotify 
   const renderRequestKey = selectedHymn
     ? `${selectedHymn.hymn_id}:${lyricMode}:${containerWidth}:${zoom}`
     : '';
-  const svgPages = renderResult.key === renderRequestKey ? renderResult.pages : [];
+  const svgPages = useMemo(
+    () => (renderResult.key === renderRequestKey ? renderResult.pages : []),
+    [renderResult, renderRequestKey]
+  );
   const verovioVersion = renderResult.version;
   const renderError = renderResult.key === renderRequestKey ? renderResult.error : '';
   const renderLoading = Boolean(selectedHymn && renderResult.key !== renderRequestKey);
 
-  // MIDI Player state
-  const playerRef = useRef(null);
-  const [playState, setPlayState] = useState({
+  // Primary High-Quality Audio Player (HTML5 <audio> + MediaSession API)
+  const audioPlayerRef = useRef(null);
+  const [hqState, setHqState] = useState({
+    isPlaying: false,
+    isLoading: false,
+    currentSec: 0,
+    totalSec: 0,
+    progress: 0,
+    currentMeasure: 1,
+    totalMeasures: 16,
+    loop: false,
+    abLoop: { enabled: false, startMeasure: 1, endMeasure: 4, startSec: 0, endSec: 0 },
+    playbackRate: 1.0,
+    volume: 0.9,
+  });
+
+  // Optional fallback MIDI preview player ONLY for hymns that don't yet have recorded MP3 tracks
+  const midiPlayerRef = useRef(null);
+  const [midiState, setMidiState] = useState({
     isPlaying: false,
     currentSec: 0,
     totalSec: 0,
@@ -96,23 +150,78 @@ export default function HymnLibraryView({ activeProfileId = 'default', onNotify 
     accompVolume: 0.65,
   });
 
-  // Initialize & dispose offline Web Audio MIDI player
-  useEffect(() => {
-    const player = new HymnMidiPlayer({
-      onState: (nextState) => setPlayState(nextState),
-    });
-    playerRef.current = player;
-    return () => {
-      player.dispose();
-      playerRef.current = null;
-    };
-  }, []);
+  // Navigation refs for MediaSession lock-screen next/prev buttons
+  const navHandlersRef = useRef({ prev: null, next: null });
 
-  // Load selected hymn into MIDI player whenever hymn changes
+  const handleOpenHymn = useCallback(
+    (hymnId) => {
+      audioPlayerRef.current?.stop();
+      midiPlayerRef.current?.stop();
+      setSelectedHymnId(hymnId);
+      setSelectedTrackId('');
+      setCustomRecordings([]);
+      setCurrentPage(1);
+      setRecentIds(recordRecentHymnId(activeProfileId, hymnId));
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [activeProfileId]
+  );
+
   useEffect(() => {
-    if (!playerRef.current) return;
-    playerRef.current.loadHymn(selectedHymn || null);
+    navHandlersRef.current = {
+      prev: prevHymn ? () => handleOpenHymn(prevHymn.hymn_id) : null,
+      next: nextHymn ? () => handleOpenHymn(nextHymn.hymn_id) : null,
+    };
+  }, [prevHymn, nextHymn, handleOpenHymn]);
+
+  // Initialize & dispose primary HQ AudioPlayer + secondary MIDI fallback player
+  useEffect(() => {
+    const hq = new HymnAudioPlayer({
+      onState: (next) => setHqState(next),
+      onError: (msg) => onNotify?.(msg),
+      onPrevTrack: () => navHandlersRef.current.prev?.(),
+      onNextTrack: () => navHandlersRef.current.next?.(),
+    });
+    const midi = new HymnMidiPlayer({
+      onState: (next) => setMidiState(next),
+    });
+    audioPlayerRef.current = hq;
+    midiPlayerRef.current = midi;
+    return () => {
+      hq.dispose();
+      midi.dispose();
+      audioPlayerRef.current = null;
+      midiPlayerRef.current = null;
+    };
+  }, [onNotify]);
+
+  // Load user's custom studio recordings from dedicated hymn IndexedDB when hymn changes
+  useEffect(() => {
+    if (!selectedHymn) return undefined;
+    let cancelled = false;
+    listCustomHymnRecordings(selectedHymn.hymn_id).then((rows) => {
+      if (!cancelled) setCustomRecordings(rows);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [selectedHymn]);
+
+  // Load active high-quality audio track into HymnAudioPlayer (or MIDI fallback when no recorded track exists)
+  useEffect(() => {
+    if (!selectedHymn) {
+      audioPlayerRef.current?.loadTrack(null, null);
+      midiPlayerRef.current?.loadHymn(null);
+      return;
+    }
+    if (activeAudioTrack) {
+      midiPlayerRef.current?.stop();
+      audioPlayerRef.current?.loadTrack(selectedHymn, activeAudioTrack, false);
+    } else {
+      audioPlayerRef.current?.loadTrack(null, null);
+      midiPlayerRef.current?.loadHymn(selectedHymn);
+    }
+  }, [selectedHymn, activeAudioTrack]);
 
   // Measure live container width & auto-reflow on resize / screen rotation
   useEffect(() => {
@@ -185,16 +294,119 @@ export default function HymnLibraryView({ activeProfileId = 'default', onNotify 
     };
   }, [selectedHymn, renderRequestKey, lyricMode, containerWidth, zoom]);
 
-  const handleOpenHymn = useCallback(
-    (hymnId) => {
-      playerRef.current?.stop();
-      setSelectedHymnId(hymnId);
-      setCurrentPage(1);
-      setRecentIds(recordRecentHymnId(activeProfileId, hymnId));
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    },
-    [activeProfileId]
-  );
+  const activeMeasure = activeAudioTrack ? hqState.currentMeasure : midiState.currentMeasure;
+  const isAnyPlaying = activeAudioTrack ? hqState.isPlaying : midiState.isPlaying;
+
+  // Real-time Verovio SVG Measure Sync Highlight + A-B Loop Range Highlight + Click-to-Seek!
+  useEffect(() => {
+    const stageEl = scoreStageRef.current;
+    if (!stageEl || svgPages.length === 0) return undefined;
+
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const pageEls = stageEl.querySelectorAll('.hymn-sheet-paper');
+    let globalMeasureNum = scoreViewMode === 'page' ? 0 : 0;
+
+    // Count measures per page to map global measure numbers accurately in single-page view too
+    const pageMeasureOffsets = [];
+    if (scoreViewMode === 'page' && currentPage > 1) {
+      let countBefore = 0;
+      for (let i = 0; i < currentPage - 1 && i < svgPages.length; i += 1) {
+        const matches = svgPages[i].match(/class="measure"/g);
+        countBefore += matches ? matches.length : 0;
+      }
+      globalMeasureNum = countBefore;
+    }
+
+    const clickCleanups = [];
+    let activeElToFollow = null;
+
+    pageEls.forEach((paperEl, pIdx) => {
+      const measures = paperEl.querySelectorAll('g.measure');
+      pageMeasureOffsets[pIdx] = globalMeasureNum + 1;
+
+      measures.forEach((mEl) => {
+        globalMeasureNum += 1;
+        const mNum = globalMeasureNum;
+        mEl.setAttribute('data-measure-num', String(mNum));
+
+        // Remove any previous highlight rects inside this measure
+        mEl.querySelectorAll('rect.hymn-measure-hl-bg, rect.hymn-measure-ab-bg').forEach((r) => r.remove());
+
+        const isCurrent = mNum === activeMeasure && (isAnyPlaying || hqState.currentSec > 0.05 || midiState.currentSec > 0.05);
+        const inAbRange =
+          Boolean(activeAudioTrack && hqState.abLoop.enabled) &&
+          mNum >= hqState.abLoop.startMeasure &&
+          mNum <= hqState.abLoop.endMeasure;
+
+        mEl.classList.toggle('hymn-measure-active', isCurrent);
+
+        if (isCurrent || inAbRange) {
+          try {
+            const bbox = mEl.getBBox();
+            if (bbox && bbox.width > 0 && bbox.height > 0) {
+              if (inAbRange && !isCurrent) {
+                const abRect = document.createElementNS(svgNS, 'rect');
+                abRect.setAttribute('class', 'hymn-measure-ab-bg');
+                abRect.setAttribute('x', String(bbox.x - 40));
+                abRect.setAttribute('y', String(bbox.y - 40));
+                abRect.setAttribute('width', String(bbox.width + 80));
+                abRect.setAttribute('height', String(bbox.height + 80));
+                mEl.insertBefore(abRect, mEl.firstChild);
+              }
+              if (isCurrent) {
+                const hlRect = document.createElementNS(svgNS, 'rect');
+                hlRect.setAttribute('class', 'hymn-measure-hl-bg');
+                hlRect.setAttribute('x', String(bbox.x - 45));
+                hlRect.setAttribute('y', String(bbox.y - 45));
+                hlRect.setAttribute('width', String(bbox.width + 90));
+                hlRect.setAttribute('height', String(bbox.height + 90));
+                mEl.insertBefore(hlRect, mEl.firstChild);
+                activeElToFollow = mEl;
+              }
+            }
+          } catch {
+            // Ignore SVG getBBox when hidden
+          }
+        }
+
+        const onMeasureClick = () => {
+          if (activeAudioTrack) {
+            audioPlayerRef.current?.seekToMeasure(mNum, true);
+          } else {
+            onNotify?.(`마디 ${mNum} (고음질 음원이 연결된 곡에서 마디 탭 이동을 지원합니다)`);
+          }
+        };
+        mEl.addEventListener('click', onMeasureClick);
+        clickCleanups.push(() => mEl.removeEventListener('click', onMeasureClick));
+      });
+    });
+
+    // Gently keep active measure visible while playing
+    if (isAnyPlaying && activeElToFollow) {
+      const rect = activeElToFollow.getBoundingClientRect();
+      const vh = window.innerHeight || 780;
+      if (rect.top < 86 || rect.bottom > vh - 86) {
+        activeElToFollow.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
+
+    return () => {
+      clickCleanups.forEach((fn) => fn());
+    };
+  }, [
+    svgPages,
+    scoreViewMode,
+    currentPage,
+    activeMeasure,
+    isAnyPlaying,
+    activeAudioTrack,
+    hqState.currentSec,
+    hqState.abLoop.enabled,
+    hqState.abLoop.startMeasure,
+    hqState.abLoop.endMeasure,
+    midiState.currentSec,
+    onNotify,
+  ]);
 
   const handleToggleFavorite = useCallback(
     (hymnId, e) => {
@@ -207,20 +419,45 @@ export default function HymnLibraryView({ activeProfileId = 'default', onNotify 
     [activeProfileId, onNotify]
   );
 
-  const handleDownloadMidi = () => {
-    if (!selectedHymn) return;
+  const handleAddCustomRecording = async (ev) => {
+    const file = ev.target.files?.[0];
+    ev.target.value = '';
+    if (!file || !selectedHymn) return;
     try {
-      const bin = selectedHymn.getMidiBinary();
-      const blob = new Blob([bin], { type: 'audio/midi' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `hymn_${selectedHymn.hymn_number}_${selectedHymn.hymn_id}.mid`;
-      a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1500);
-      onNotify?.('표준 MIDI(.mid) 파일을 저장했습니다.');
+      const saved = await saveCustomHymnRecording({
+        hymnId: selectedHymn.hymn_id,
+        file,
+      });
+      const updated = await listCustomHymnRecordings(selectedHymn.hymn_id);
+      setCustomRecordings(updated);
+      setSelectedTrackId(saved.track_id);
+      onNotify?.(`"${saved.label_ko}" 고음질 연주 음원을 기기에 영구 저장했습니다 (오프라인 재생 지원).`);
     } catch {
-      onNotify?.('MIDI 파일 내보내기에 실패했습니다.');
+      onNotify?.('찬송가 음원 파일 저장에 실패했습니다.');
+    }
+  };
+
+  const handleDeleteCustomRecording = async (trackId, e) => {
+    e?.stopPropagation?.();
+    if (!selectedHymn) return;
+    await deleteCustomHymnRecording(trackId);
+    const updated = await listCustomHymnRecordings(selectedHymn.hymn_id);
+    setCustomRecordings(updated);
+    if (selectedTrackId === trackId) {
+      setSelectedTrackId('');
+    }
+    onNotify?.('등록한 녹음 음원을 삭제했습니다.');
+  };
+
+  const handleCacheTrackOffline = async () => {
+    if (!activeAudioTrack?.url) return;
+    try {
+      const res = await fetch(activeAudioTrack.url);
+      if (res.ok) {
+        onNotify?.(`"${activeAudioTrack.label_ko}" 고음질 음원이 오프라인 캐시에 저장되었습니다.`);
+      }
+    } catch {
+      onNotify?.('오프라인 상태이거나 음원 캐시에 실패했습니다.');
     }
   };
 
@@ -242,8 +479,16 @@ export default function HymnLibraryView({ activeProfileId = 'default', onNotify 
   };
 
   // Filtered list for Hymn Library home
+  const hqHymnCount = useMemo(
+    () => VERIFIED_HYMNS.filter((h) => getHymnAudioTracks(h.hymn_id).length > 0).length,
+    []
+  );
+
   const filteredHymns = useMemo(() => {
     const base = searchVerifiedHymns(query);
+    if (listFilter === 'hq') {
+      return base.filter((h) => getHymnAudioTracks(h.hymn_id).length > 0);
+    }
     if (listFilter === 'favorites') {
       const favSet = new Set(favoriteIds);
       return base.filter((h) => favSet.has(h.hymn_id));
@@ -255,14 +500,8 @@ export default function HymnLibraryView({ activeProfileId = 'default', onNotify 
     return base;
   }, [query, listFilter, favoriteIds, recentIds]);
 
-  const prevHymn = selectedIndex > 0 ? VERIFIED_HYMNS[selectedIndex - 1] : null;
-  const nextHymn =
-    selectedIndex >= 0 && selectedIndex < VERIFIED_HYMNS.length - 1
-      ? VERIFIED_HYMNS[selectedIndex + 1]
-      : null;
-
   // =========================================================================
-  // HYMN DETAIL VIEW (Engraved Verovio Score + Offline MIDI Player + Lyrics + Metadata)
+  // HYMN DETAIL VIEW (HQ Recorded Performance Audio + Synced Verovio Score + Lyrics + Separate Copyrights)
   // =========================================================================
   if (selectedHymn) {
     const isFav = favoriteIds.includes(selectedHymn.hymn_id);
@@ -271,6 +510,10 @@ export default function HymnLibraryView({ activeProfileId = 'default', onNotify 
       scoreViewMode === 'page'
         ? [{ pageNum: currentPage, svg: svgPages[currentPage - 1] || '' }]
         : svgPages.map((svg, i) => ({ pageNum: i + 1, svg }));
+    const measureList = Array.from(
+      { length: Math.max(1, hqState.totalMeasures || selectedHymn.score?.measures?.length || 1) },
+      (_, i) => i + 1
+    );
 
     return (
       <div className="reader-container hymn-root">
@@ -282,7 +525,8 @@ export default function HymnLibraryView({ activeProfileId = 'default', onNotify 
             className="btn-secondary"
             style={{ padding: '7px 12px', fontSize: 13 }}
             onClick={() => {
-              playerRef.current?.stop();
+              audioPlayerRef.current?.stop();
+              midiPlayerRef.current?.stop();
               setSelectedHymnId('');
             }}
           >
@@ -338,109 +582,306 @@ export default function HymnLibraryView({ activeProfileId = 'default', onNotify 
           <p className="hymn-detail-en">{selectedHymn.title_en}</p>
         </header>
 
-        {/* Offline MIDI Melody & Accompaniment Player */}
-        <section className="hymn-player-card" aria-label="찬송가 MIDI 재생기">
-          <div className="hymn-player-top">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <button
-                id="hymn-midi-play-btn"
-                type="button"
-                className="btn-primary hymn-play-circle"
-                aria-label={playState.isPlaying ? '일시정지' : '재생'}
-                onClick={() => {
-                  if (playState.isPlaying) {
-                    playerRef.current?.pause();
-                  } else {
-                    playerRef.current?.play();
+        {/* PRIMARY: High-Quality Real-Instrument Recorded Hymn Audio Player */}
+        <section className="hymn-player-card" aria-label="고음질 찬송가 연주 음원 재생기">
+          {/* Arrangement Version Switcher + User Studio Recording Upload */}
+          <div className="hymn-arrangement-bar">
+            {allAudioTracks.map((tr) => {
+              const selected = activeAudioTrack?.track_id === tr.track_id;
+              return (
+                <button
+                  key={tr.track_id}
+                  id={`hymn-arr-${tr.arrangement_id}`}
+                  type="button"
+                  className={`hymn-arr-chip ${selected ? 'active' : ''}`}
+                  onClick={() => setSelectedTrackId(tr.track_id)}
+                >
+                  <Headphones size={12} />
+                  <span>{tr.short_label || tr.label_ko}</span>
+                  {tr.is_custom && (
+                    <span
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`${tr.label_ko} 삭제`}
+                      style={{ display: 'inline-flex', marginLeft: 2 }}
+                      onClick={(e) => handleDeleteCustomRecording(tr.track_id, e)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') handleDeleteCustomRecording(tr.track_id, e);
+                      }}
+                    >
+                      <Trash2 size={11} />
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+            <button
+              id="hymn-add-recording-btn"
+              type="button"
+              className="hymn-arr-chip"
+              onClick={() => customRecordingInputRef.current?.click()}
+            >
+              <FileUp size={12} /> + 내 녹음 MP3/AAC
+            </button>
+            <input
+              ref={customRecordingInputRef}
+              type="file"
+              accept="audio/mpeg,audio/mp4,audio/aac,audio/x-m4a,.mp3,.m4a,.aac"
+              style={{ display: 'none' }}
+              onChange={handleAddCustomRecording}
+            />
+          </div>
+
+          {activeAudioTrack ? (
+            <>
+              {/* CD-Quality Audio Spec & Background MediaSession Indicator */}
+              <div className="hymn-hq-spec-row">
+                <span className="hymn-hq-badge">
+                  <Headphones size={11} />
+                  {activeAudioTrack.label_ko} · {(activeAudioTrack.sample_rate_hz / 1000).toFixed(1)}kHz{' '}
+                  {activeAudioTrack.bit_depth}-bit {activeAudioTrack.format}
+                  {activeAudioTrack.bitrate_kbps ? ` ${activeAudioTrack.bitrate_kbps}kbps` : ''}
+                </span>
+                {activeAudioTrack.url && (
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    style={{ fontSize: 11.5, padding: '2px 7px' }}
+                    onClick={handleCacheTrackOffline}
+                  >
+                    <Download size={11} /> 오프라인 저장
+                  </button>
+                )}
+              </div>
+
+              {/* Transport Controls */}
+              <div className="hymn-player-top">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <button
+                    id="hymn-hq-play-btn"
+                    type="button"
+                    className="btn-primary hymn-play-circle"
+                    aria-label={hqState.isPlaying ? '일시정지' : '재생'}
+                    onClick={() => {
+                      if (hqState.isPlaying) {
+                        audioPlayerRef.current?.pause();
+                      } else {
+                        audioPlayerRef.current?.play();
+                      }
+                    }}
+                  >
+                    {hqState.isLoading ? (
+                      <Loader2 size={18} className="spin" />
+                    ) : hqState.isPlaying ? (
+                      <Pause size={18} />
+                    ) : (
+                      <Play size={18} />
+                    )}
+                  </button>
+                  <button
+                    id="hymn-hq-restart-btn"
+                    type="button"
+                    className="icon-btn"
+                    title="처음부터 재생"
+                    aria-label="처음부터 재생"
+                    onClick={() => audioPlayerRef.current?.restart()}
+                  >
+                    <RotateCcw size={16} />
+                  </button>
+                  <button
+                    id="hymn-hq-loop-btn"
+                    type="button"
+                    className={`icon-btn ${hqState.loop ? 'active' : ''}`}
+                    title="전곡 반복 재생"
+                    aria-label="전곡 반복 재생"
+                    onClick={() => audioPlayerRef.current?.setLoop(!hqState.loop)}
+                  >
+                    <Repeat size={16} />
+                  </button>
+                  <button
+                    id="hymn-hq-ab-btn"
+                    type="button"
+                    className={`icon-btn ${hqState.abLoop.enabled ? 'active' : ''}`}
+                    title="구간 반복 (A-B)"
+                    aria-label="구간 반복 (A-B)"
+                    onClick={() =>
+                      audioPlayerRef.current?.setAbLoop({ enabled: !hqState.abLoop.enabled })
+                    }
+                  >
+                    <Repeat1 size={16} />
+                  </button>
+                </div>
+
+                <div className="hymn-player-status">
+                  <span className="hymn-measure-badge">
+                    마디 {hqState.currentMeasure} / {hqState.totalMeasures}
+                  </span>
+                  <span className="hymn-time-text">
+                    {formatClock(hqState.currentSec)} / {formatClock(hqState.totalSec)}
+                  </span>
+                </div>
+              </div>
+
+              {/* Seek Slider */}
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.002}
+                value={hqState.progress}
+                onChange={(e) => audioPlayerRef.current?.seekRatio(Number(e.target.value))}
+                aria-label="음원 재생 위치 이동"
+                className="hymn-seek-slider"
+              />
+
+              {/* A-B Segment Loop Control Bar */}
+              <div className={`hymn-ab-loop-bar ${hqState.abLoop.enabled ? 'active' : ''}`}>
+                <strong style={{ fontSize: 12 }}>구간 반복 (A–B)</strong>
+                <select
+                  className="hymn-ab-select"
+                  aria-label="구간 반복 시작 마디 A"
+                  value={hqState.abLoop.startMeasure}
+                  onChange={(e) =>
+                    audioPlayerRef.current?.setAbLoop({
+                      startMeasure: Number(e.target.value),
+                      enabled: true,
+                    })
                   }
-                }}
-              >
-                {playState.isPlaying ? <Pause size={18} /> : <Play size={18} />}
-              </button>
-              <button
-                id="hymn-midi-restart-btn"
-                type="button"
-                className="icon-btn"
-                title="처음부터 재생"
-                aria-label="처음부터 재생"
-                onClick={() => playerRef.current?.restart()}
-              >
-                <RotateCcw size={16} />
-              </button>
-              <button
-                id="hymn-midi-loop-btn"
-                type="button"
-                className={`icon-btn ${playState.loop ? 'active' : ''}`}
-                title="반복 재생"
-                aria-label="반복 재생"
-                onClick={() => playerRef.current?.setLoop(!playState.loop)}
-              >
-                <Repeat size={16} />
-              </button>
-            </div>
+                >
+                  {measureList.map((m) => (
+                    <option key={m} value={m}>
+                      A: {m}마디
+                    </option>
+                  ))}
+                </select>
+                <span>~</span>
+                <select
+                  className="hymn-ab-select"
+                  aria-label="구간 반복 끝 마디 B"
+                  value={hqState.abLoop.endMeasure}
+                  onChange={(e) =>
+                    audioPlayerRef.current?.setAbLoop({
+                      endMeasure: Number(e.target.value),
+                      enabled: true,
+                    })
+                  }
+                >
+                  {measureList
+                    .filter((m) => m >= hqState.abLoop.startMeasure)
+                    .map((m) => (
+                      <option key={m} value={m}>
+                        B: {m}마디
+                      </option>
+                    ))}
+                </select>
+                <button
+                  type="button"
+                  className={`pill-btn ${hqState.abLoop.enabled ? 'active' : ''}`}
+                  style={{ padding: '3px 9px', fontSize: 11.5, marginLeft: 'auto' }}
+                  onClick={() =>
+                    audioPlayerRef.current?.setAbLoop({ enabled: !hqState.abLoop.enabled })
+                  }
+                >
+                  {hqState.abLoop.enabled ? '구간 반복 켜짐' : '구간 반복 끄기'}
+                </button>
+              </div>
 
-            <div className="hymn-player-status">
-              <span className="hymn-measure-badge">마디 {playState.currentMeasure}</span>
-              <span className="hymn-time-text">
-                {formatClock(playState.currentSec)} / {formatClock(playState.totalSec)}
-              </span>
-            </div>
-          </div>
+              {/* Speed & Volume Sliders */}
+              <div className="hymn-mixer-grid audio-hq">
+                <label className="hymn-slider-label">
+                  <span>
+                    <SlidersHorizontal size={12} /> 속도 {hqState.playbackRate.toFixed(2)}x (음정 유지)
+                  </span>
+                  <input
+                    type="range"
+                    min={0.75}
+                    max={1.25}
+                    step={0.05}
+                    value={hqState.playbackRate}
+                    onChange={(e) => audioPlayerRef.current?.setPlaybackRate(Number(e.target.value))}
+                  />
+                </label>
 
-          <input
-            type="range"
-            min={0}
-            max={1}
-            step={0.005}
-            value={playState.progress}
-            onChange={(e) => playerRef.current?.seekRatio(Number(e.target.value))}
-            aria-label="재생 위치"
-            className="hymn-seek-slider"
-          />
+                <label className="hymn-slider-label">
+                  <span>
+                    <Volume2 size={12} /> 음량 {Math.round(hqState.volume * 100)}%
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={hqState.volume}
+                    onChange={(e) => audioPlayerRef.current?.setVolume(Number(e.target.value))}
+                  />
+                </label>
+              </div>
 
-          <div className="hymn-mixer-grid">
-            <label className="hymn-slider-label">
-              <span>
-                <SlidersHorizontal size={12} /> 속도 {playState.tempoRate.toFixed(1)}x
-              </span>
-              <input
-                type="range"
-                min={0.6}
-                max={1.4}
-                step={0.1}
-                value={playState.tempoRate}
-                onChange={(e) => playerRef.current?.setTempoRate(Number(e.target.value))}
-              />
-            </label>
-
-            <label className="hymn-slider-label">
-              <span>
-                <Music size={12} /> 멜로디 {Math.round(playState.melodyVolume * 100)}%
-              </span>
+              <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.45 }}>
+                악보의 원하는 마디를 탭하면 해당 마디부터 바로 재생됩니다. · 화면 꺼짐 시 잠금화면(MediaSession) 제어 지원
+              </div>
+            </>
+          ) : (
+            /* Secondary Fallback Preview for hymns not yet in the 5-hymn recorded audio pilot */
+            <>
+              <div className="hymn-hq-spec-row">
+                <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                  고음질 녹음 음원 준비 예정 곡입니다. 위 <strong>[+ 내 녹음 MP3/AAC]</strong>로 직접 음원을 연결하거나 보조 미리듣기를 이용하실 수 있습니다.
+                </span>
+              </div>
+              <div className="hymn-player-top">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <button
+                    id="hymn-midi-play-btn"
+                    type="button"
+                    className="btn-primary hymn-play-circle"
+                    aria-label={midiState.isPlaying ? '일시정지' : '보조 미리듣기 재생'}
+                    onClick={() => {
+                      if (midiState.isPlaying) {
+                        midiPlayerRef.current?.pause();
+                      } else {
+                        midiPlayerRef.current?.play();
+                      }
+                    }}
+                  >
+                    {midiState.isPlaying ? <Pause size={18} /> : <Play size={18} />}
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    aria-label="처음부터 재생"
+                    onClick={() => midiPlayerRef.current?.restart()}
+                  >
+                    <RotateCcw size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`icon-btn ${midiState.loop ? 'active' : ''}`}
+                    aria-label="반복 재생"
+                    onClick={() => midiPlayerRef.current?.setLoop(!midiState.loop)}
+                  >
+                    <Repeat size={16} />
+                  </button>
+                </div>
+                <div className="hymn-player-status">
+                  <span className="hymn-measure-badge">마디 {midiState.currentMeasure}</span>
+                  <span className="hymn-time-text">
+                    {formatClock(midiState.currentSec)} / {formatClock(midiState.totalSec)}
+                  </span>
+                </div>
+              </div>
               <input
                 type="range"
                 min={0}
                 max={1}
-                step={0.05}
-                value={playState.melodyVolume}
-                onChange={(e) => playerRef.current?.setMelodyVolume(Number(e.target.value))}
+                step={0.005}
+                value={midiState.progress}
+                onChange={(e) => midiPlayerRef.current?.seekRatio(Number(e.target.value))}
+                aria-label="보조 미리듣기 위치"
+                className="hymn-seek-slider"
               />
-            </label>
-
-            <label className="hymn-slider-label">
-              <span>
-                <Volume2 size={12} /> 반주 {Math.round(playState.accompVolume * 100)}%
-              </span>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={playState.accompVolume}
-                onChange={(e) => playerRef.current?.setAccompVolume(Number(e.target.value))}
-              />
-            </label>
-          </div>
+            </>
+          )}
         </section>
 
         {/* Sheet Music Viewer Controls */}
@@ -515,7 +956,7 @@ export default function HymnLibraryView({ activeProfileId = 'default', onNotify 
           </div>
         </section>
 
-        {/* Verovio Engraved Sheet Music Surface */}
+        {/* Verovio Engraved Sheet Music Surface (with live measure highlight & tap-to-seek) */}
         <section ref={scoreStageRef} id="hymn-score-stage" className="hymn-score-stage">
           {renderLoading ? (
             <div className="hymn-score-loading">
@@ -614,28 +1055,54 @@ export default function HymnLibraryView({ activeProfileId = 'default', onNotify 
           </div>
         </section>
 
-        {/* Hymn Metadata & Copyright Provenance Card */}
+        {/* SEPARATE COPYRIGHT CARD 1: Audio Recording Provenance & Quality Spec (Policy #10) */}
+        {activeAudioTrack && (
+          <section className="hymn-info-card">
+            <div className="hymn-card-head">
+              <h3>연주 음원 정보 및 음원 저작권 출처</h3>
+              <span className="hymn-pd-pill">카테고리: 찬송가 연주 (묵상 BGM과 분리)</span>
+            </div>
+            <dl className="hymn-meta-dl">
+              <div>
+                <dt>선택 편곡</dt>
+                <dd>{activeAudioTrack.label_ko}</dd>
+              </div>
+              <div>
+                <dt>악기 구성</dt>
+                <dd>{activeAudioTrack.instruments}</dd>
+              </div>
+              <div>
+                <dt>음질 규격</dt>
+                <dd>
+                  {(activeAudioTrack.sample_rate_hz / 1000).toFixed(1)}kHz · {activeAudioTrack.bit_depth}-bit CD급 마스터링 · {activeAudioTrack.format}
+                  {activeAudioTrack.bitrate_kbps ? ` (${activeAudioTrack.bitrate_kbps}kbps 스테레오)` : ''}
+                  {activeAudioTrack.size_bytes ? ` · ${(activeAudioTrack.size_bytes / 1024).toFixed(0)}KB` : ''}
+                </dd>
+              </div>
+              <div>
+                <dt>음원 라이선스</dt>
+                <dd style={{ color: 'var(--accent)', fontWeight: 700 }}>{activeAudioTrack.audio_license}</dd>
+              </div>
+              <div>
+                <dt>음원 출처</dt>
+                <dd>{activeAudioTrack.audio_copyright_source}</dd>
+              </div>
+            </dl>
+          </section>
+        )}
+
+        {/* SEPARATE COPYRIGHT CARD 2: Sheet Music & Lyrics Provenance (Policy #10) */}
         <section className="hymn-info-card">
           <div className="hymn-card-head">
-            <h3>곡 정보 및 저작권 출처</h3>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button
-                type="button"
-                className="btn-ghost"
-                style={{ fontSize: 12, padding: '4px 8px', border: '1px solid var(--border)' }}
-                onClick={handleDownloadMusicXml}
-              >
-                <FileMusic size={13} /> MusicXML
-              </button>
-              <button
-                type="button"
-                className="btn-ghost"
-                style={{ fontSize: 12, padding: '4px 8px', border: '1px solid var(--border)' }}
-                onClick={handleDownloadMidi}
-              >
-                <Download size={13} /> MIDI
-              </button>
-            </div>
+            <h3>악보·가사 정보 및 저작권 출처</h3>
+            <button
+              type="button"
+              className="btn-ghost"
+              style={{ fontSize: 12, padding: '4px 8px', border: '1px solid var(--border)' }}
+              onClick={handleDownloadMusicXml}
+            >
+              <FileMusic size={13} /> MusicXML 저장
+            </button>
           </div>
 
           <dl className="hymn-meta-dl">
@@ -662,22 +1129,22 @@ export default function HymnLibraryView({ activeProfileId = 'default', onNotify 
               </dd>
             </div>
             <div>
-              <dt>편곡·악보 정보</dt>
+              <dt>악보 편곡</dt>
               <dd>{selectedHymn.arrangement_information}</dd>
             </div>
             <div>
-              <dt>저작권 상태</dt>
+              <dt>악보 저작권</dt>
               <dd style={{ color: 'var(--accent)', fontWeight: 700 }}>
                 퍼블릭 도메인 검증 완료 (오프라인 내장)
               </dd>
             </div>
             <div>
-              <dt>저작권 출처</dt>
+              <dt>악보 출처</dt>
               <dd>{selectedHymn.copyright_source}</dd>
             </div>
           </dl>
           <div className="hymn-engine-credit">
-            악보 렌더링 엔진: Verovio {verovioVersion || '6.5.0'} (LGPL-3.0) · 외부 서버 없이 기기 내부에서 MusicXML을 실시간 조판합니다.
+            악보 렌더링 엔진: Verovio {verovioVersion || '6.5.0'} (LGPL-3.0) · 음원 재생: HTML5 Audio + MediaSession API (화면 꺼짐 제어 지원)
           </div>
         </section>
 
@@ -723,11 +1190,11 @@ export default function HymnLibraryView({ activeProfileId = 'default', onNotify 
           <div>
             <h1 className="hymn-page-title">찬송가 악보 라이브러리</h1>
             <p className="hymn-page-sub">
-              저작권 검증 완료 퍼블릭 도메인 전통 찬송가 · MusicXML 자체 조판 · 오프라인 MIDI 재생
+              44.1kHz 고음질 피아노·스트링 연주 음원 + Verovio MusicXML 악보 마디 연동 (오프라인)
             </p>
           </div>
           <span className="hymn-pd-pill">
-            <ShieldCheck size={13} /> {VERIFIED_HYMNS.length}곡 내장
+            <Headphones size={13} /> 고음질 {hqHymnCount}곡
           </span>
         </div>
 
@@ -743,7 +1210,7 @@ export default function HymnLibraryView({ activeProfileId = 'default', onNotify 
           />
         </div>
 
-        {/* Filter Chips: All / Favorites / Recent */}
+        {/* Filter Chips: All / HQ Audio / Favorites / Recent */}
         <div className="hymn-filter-row">
           <button
             type="button"
@@ -751,6 +1218,13 @@ export default function HymnLibraryView({ activeProfileId = 'default', onNotify 
             onClick={() => setListFilter('all')}
           >
             <Music size={13} /> 전체 ({VERIFIED_HYMNS.length})
+          </button>
+          <button
+            type="button"
+            className={`pill-btn ${listFilter === 'hq' ? 'active' : ''}`}
+            onClick={() => setListFilter('hq')}
+          >
+            <Headphones size={13} /> 고음질 연주 ({hqHymnCount})
           </button>
           <button
             type="button"
@@ -772,7 +1246,7 @@ export default function HymnLibraryView({ activeProfileId = 'default', onNotify 
             style={{ marginLeft: 'auto' }}
             onClick={() => setAuditOpen((v) => !v)}
           >
-            <Info size={13} /> 저작권 검증 안내
+            <Info size={13} /> 저작권 안내
           </button>
         </div>
 
@@ -780,10 +1254,10 @@ export default function HymnLibraryView({ activeProfileId = 'default', onNotify 
           <div className="hymn-audit-box">
             <div style={{ fontWeight: 700, marginBottom: 6, display: 'flex', alignItems: 'center', gap: 6 }}>
               <ShieldCheck size={15} style={{ color: 'var(--accent)' }} />
-              저작권 검증 및 제외 곡 투명 공개
+              악보·음원 저작권 분리 검증 및 제외 곡 안내
             </div>
             <p style={{ fontSize: 12.5, lineHeight: 1.55, color: 'var(--text-secondary)', marginBottom: 8 }}>
-              본 라이브러리는 작곡·작사·번역·편곡 저작권이 모두 독립적으로 확인된 퍼블릭 도메인 원곡과 자체 CC0 번역·4성부 MusicXML 악보만 포함합니다. 현대 찬송가집 이미지나 저작권 보호 번역본은 일체 사용하지 않습니다.
+              악보 데이터(퍼블릭 도메인 원곡 + CC0 자체 직역·4성부 MusicXML)와 연주 음원(44.1kHz/16-bit/192kbps 마스터링 MP3 · FluidR3_GM MIT 실제 악기 샘플 기반 자체 제작)의 저작권과 출처를 곡별로 각각 관리합니다. 찬송가 연주 음원은 묵상 배경음악과 별도 카테고리로 분리 저장됩니다.
             </p>
             {EXCLUDED_COPYRIGHT_AUDIT.map((ex) => (
               <div key={ex.title_en} className="hymn-audit-excluded">
@@ -810,6 +1284,7 @@ export default function HymnLibraryView({ activeProfileId = 'default', onNotify 
         <div className="hymn-list-grid">
           {filteredHymns.map((hymn) => {
             const isFav = favoriteIds.includes(hymn.hymn_id);
+            const tracks = getHymnAudioTracks(hymn.hymn_id);
             return (
               <div
                 key={hymn.hymn_id}
@@ -833,8 +1308,14 @@ export default function HymnLibraryView({ activeProfileId = 'default', onNotify 
                     <span>{hymn.key_signature}장조</span>
                     <span>·</span>
                     <span>{hymn.time_signature}</span>
-                    <span>·</span>
-                    <span>{hymn.tune_name}</span>
+                    {tracks.length > 0 && (
+                      <>
+                        <span>·</span>
+                        <span className="hymn-hq-badge" style={{ padding: '1px 6px', fontSize: 10.5 }}>
+                          <Headphones size={10} /> 44.1kHz MP3 ({tracks.length}편곡)
+                        </span>
+                      </>
+                    )}
                   </div>
                 </div>
                 <button

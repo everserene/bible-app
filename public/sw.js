@@ -1,6 +1,7 @@
 const CACHE_PREFIX = 'bible-nkrv-shell-';
-const CACHE_NAME = 'bible-nkrv-shell-v46';
+const CACHE_NAME = 'bible-nkrv-shell-v47';
 const FONT_CACHE_NAME = 'bible-nkrv-fonts-v1';
+const HYMN_AUDIO_CACHE_NAME = 'bible-nkrv-hymn-audio-v1';
 
 const CORE_SHELL = [
   './',
@@ -131,6 +132,53 @@ self.addEventListener('fetch', (event) => {
             { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
           );
         }
+      })
+    );
+    return;
+  }
+
+  // High-quality hymn performance audio (/audio/hymns/*.mp3|m4a):
+  // Cache full 200 OK binary in persistent HYMN_AUDIO_CACHE_NAME and slice 206 Partial Content
+  // locally so offline seeking & A-B looping work smoothly on Samsung Internet & Chrome Android!
+  if (url.pathname.includes('/audio/hymns/')) {
+    event.respondWith(
+      caches.open(HYMN_AUDIO_CACHE_NAME).then(async (audioCache) => {
+        const cleanUrl = `${url.origin}${url.pathname}`;
+        let fullRes = await audioCache.match(cleanUrl);
+        if (!fullRes) {
+          const fetched = await fetch(cleanUrl, { credentials: 'same-origin' });
+          if (fetched && fetched.ok && fetched.status === 200) {
+            await audioCache.put(cleanUrl, fetched.clone()).catch(() => {});
+            fullRes = fetched;
+          } else {
+            return fetched;
+          }
+        }
+
+        const rangeHeader = request.headers.get('range');
+        if (!rangeHeader) {
+          return fullRes;
+        }
+
+        const buf = await fullRes.arrayBuffer();
+        const total = buf.byteLength;
+        const m = rangeHeader.match(/bytes=(\d+)-(\d*)/i);
+        const start = m ? Math.min(total - 1, Number.parseInt(m[1], 10) || 0) : 0;
+        const end =
+          m && m[2] ? Math.min(total - 1, Number.parseInt(m[2], 10)) : total - 1;
+        const chunk = buf.slice(start, end + 1);
+        const contentType = fullRes.headers.get('content-type') || 'audio/mpeg';
+
+        return new Response(chunk, {
+          status: 206,
+          statusText: 'Partial Content',
+          headers: {
+            'Content-Type': contentType,
+            'Content-Length': String(chunk.byteLength),
+            'Content-Range': `bytes ${start}-${end}/${total}`,
+            'Accept-Ranges': 'bytes',
+          },
+        });
       })
     );
     return;
