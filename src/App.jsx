@@ -3,6 +3,7 @@ import {
   AudioLines,
   BookOpen,
   Bookmark,
+  Building2,
   CheckSquare,
   ChevronDown,
   FileMusic,
@@ -68,6 +69,11 @@ import { pickSupportedAudioMime } from './utils/audioRecording';
 import { ChapterReadingTracker, snapCompletedWordEnd } from './utils/readingTracker';
 import { OfflineFollowSttSession } from './utils/offlineFollowStt';
 import { getRunningVersionId, verifyAndLaunchVersion } from './utils/versionManager';
+import {
+  countUrgentProgramDeadlines,
+  loadChurchHubData,
+  resolveProfileChurch,
+} from './utils/churchStore';
 import ReaderView from './components/ReaderView';
 import BookPickerModal from './components/BookPickerModal';
 import SettingsPopover from './components/SettingsPopover';
@@ -77,6 +83,7 @@ import ReadingPlanView from './components/ReadingPlanView';
 import TodayAndCardView from './components/TodayAndCardView';
 import PraiseView from './components/PraiseView';
 import HymnLibraryView from './components/HymnLibraryView';
+import ChurchHubView from './components/ChurchHubView';
 import ImportModal from './components/ImportModal';
 import VerseStudyModal from './components/VerseStudyModal';
 import VoiceJumpModal from './components/VoiceJumpModal';
@@ -87,7 +94,7 @@ import {
 } from './components/RecordingBarAndModal';
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState('read'); // 'read' | 'search' | 'praise' | 'library' | 'plan' | 'today'
+  const [activeTab, setActiveTab] = useState('read'); // 'read' | 'search' | 'hymns' | 'praise' | 'library' | 'plan' | 'today' | 'church'
 
   // Multi-profile state (existing user data migrates cleanly to 'default' profile)
   const [profiles, setProfiles] = useState(() => loadProfiles());
@@ -100,6 +107,11 @@ export default function App() {
     () => profiles.find((p) => p.id === activeProfileId) || profiles[0] || DEFAULT_PROFILE,
     [profiles, activeProfileId]
   );
+  const resolvedChurch = useMemo(() => resolveProfileChurch(profile), [profile]);
+  const [urgentChurchDeadlines, setUrgentChurchDeadlines] = useState(() => {
+    const initialChurch = resolveProfileChurch(profile);
+    return countUrgentProgramDeadlines(loadChurchHubData(activeProfileId, initialChurch.id).programs);
+  });
   const [profileModalOpen, setProfileModalOpen] = useState(false);
 
   // Pair settings with their owning profileId so switching profiles never cross-writes settings
@@ -2423,6 +2435,17 @@ export default function App() {
     { id: 'today', label: '오늘의 묵상 · 카드', shortLabel: '묵상', icon: Sparkles },
   ];
 
+  const sidebarNavItems = [
+    ...navItems,
+    {
+      id: 'church',
+      label: '내 교회',
+      shortLabel: '교회',
+      icon: Building2,
+      badge: urgentChurchDeadlines > 0 ? `임박 ${urgentChurchDeadlines}` : null,
+    },
+  ];
+
   const toggleQuickDark = () => {
     setSettings((prev) => ({
       ...prev,
@@ -2430,29 +2453,39 @@ export default function App() {
     }));
   };
 
-  const applyProfileWorkspace = useCallback((targetId) => {
-    saveActiveProfileId(targetId);
-    setActiveProfileId(targetId);
-    setSettingsState({ profileId: targetId, value: loadSettings(targetId) });
-    setHistory(loadHistory(targetId));
-    setHighlights(loadHighlights(targetId));
-    setBookmarks(loadBookmarks(targetId));
-    setNotes(loadNotes(targetId));
-    setReadChapters(loadReadChapters(targetId));
+  const applyProfileWorkspace = useCallback(
+    (targetId, targetProfileObj = null) => {
+      saveActiveProfileId(targetId);
+      setActiveProfileId(targetId);
+      setSettingsState({ profileId: targetId, value: loadSettings(targetId) });
+      setHistory(loadHistory(targetId));
+      setHighlights(loadHighlights(targetId));
+      setBookmarks(loadBookmarks(targetId));
+      setNotes(loadNotes(targetId));
+      setReadChapters(loadReadChapters(targetId));
 
-    const nextPos = loadLastPosition(targetId);
-    const nextBook = nextPos?.bookId ?? 0;
-    const nextChap = nextPos?.chapter ?? 1;
-    const nextVerse = nextPos?.verse ?? 1;
-    setBookId(nextBook);
-    setChapter(nextChap);
-    setFocusVerse(nextVerse);
-    if (nextPos && (nextBook !== 0 || nextChap !== 1 || nextVerse > 1)) {
-      setResumeBanner(formatVerseRef(nextBook, nextChap, nextVerse));
-    } else {
-      setResumeBanner('');
-    }
-  }, []);
+      const matchedProfile =
+        targetProfileObj || profiles.find((p) => p.id === targetId) || DEFAULT_PROFILE;
+      const nextChurch = resolveProfileChurch(matchedProfile);
+      setUrgentChurchDeadlines(
+        countUrgentProgramDeadlines(loadChurchHubData(targetId, nextChurch.id).programs)
+      );
+
+      const nextPos = loadLastPosition(targetId);
+      const nextBook = nextPos?.bookId ?? 0;
+      const nextChap = nextPos?.chapter ?? 1;
+      const nextVerse = nextPos?.verse ?? 1;
+      setBookId(nextBook);
+      setChapter(nextChap);
+      setFocusVerse(nextVerse);
+      if (nextPos && (nextBook !== 0 || nextChap !== 1 || nextVerse > 1)) {
+        setResumeBanner(formatVerseRef(nextBook, nextChap, nextVerse));
+      } else {
+        setResumeBanner('');
+      }
+    },
+    [profiles]
+  );
 
   const handleLaunchCodeVersion = useCallback(
     async (targetVersionId, updatedProfileData = null) => {
@@ -2498,7 +2531,7 @@ export default function App() {
     async (nextId) => {
       const target = profiles.find((p) => p.id === nextId);
       if (!target || nextId === activeProfileId) return;
-      applyProfileWorkspace(nextId);
+      applyProfileWorkspace(nextId, target);
       const targetVer = target.codeVersion || 'latest';
       const running = getRunningVersionId();
       if (targetVer !== running) {
@@ -2520,7 +2553,7 @@ export default function App() {
       const nextList = [...profiles, record];
       setProfiles(nextList);
       saveProfiles(nextList);
-      applyProfileWorkspace(record.id);
+      applyProfileWorkspace(record.id, record);
       const targetVer = record.codeVersion || 'latest';
       const running = getRunningVersionId();
       if (targetVer !== running) {
@@ -2539,13 +2572,20 @@ export default function App() {
   const handleSaveProfile = useCallback(
     async (updated) => {
       const targetVer = updated.codeVersion || 'latest';
-      const nextList = profiles.map((p) =>
-        p.id === activeProfileId
-          ? { ...p, ...updated, id: activeProfileId, codeVersion: targetVer, updatedAt: Date.now() }
-          : p
-      );
+      const nextProfile = {
+        ...(profiles.find((p) => p.id === activeProfileId) || DEFAULT_PROFILE),
+        ...updated,
+        id: activeProfileId,
+        codeVersion: targetVer,
+        updatedAt: Date.now(),
+      };
+      const nextList = profiles.map((p) => (p.id === activeProfileId ? nextProfile : p));
       setProfiles(nextList);
       saveProfiles(nextList);
+      const nextChurch = resolveProfileChurch(nextProfile);
+      setUrgentChurchDeadlines(
+        countUrgentProgramDeadlines(loadChurchHubData(activeProfileId, nextChurch.id).programs)
+      );
       const running = getRunningVersionId();
       if (targetVer !== running) {
         showToast(`"${updated.name || '프로필'}" 저장 · ${targetVer} 버전으로 전환합니다...`);
@@ -2605,13 +2645,13 @@ export default function App() {
               {profile.name || '내 프로필 설정'}
             </span>
             <span className="sidebar-profile-sub">
-              {profile.church || profile.favoriteVerse || `하루 ${profile.readingGoalPerDay || 3}장 목표`}
+              {resolvedChurch.name || profile.favoriteVerse || `하루 ${profile.readingGoalPerDay || 3}장 목표`}
             </span>
           </div>
         </button>
 
         <nav className="sidebar-nav">
-          {navItems.map((item) => {
+          {sidebarNavItems.map((item) => {
             const Icon = item.icon;
             return (
               <button
@@ -2792,6 +2832,27 @@ export default function App() {
               onClick={() => setSettingsOpen((o) => !o)}
             >
               <SlidersHorizontal size={18} />
+            </button>
+
+            <button
+              id="topbar-church-btn"
+              type="button"
+              className={`icon-btn topbar-church-btn ${activeTab === 'church' ? 'active' : ''}`}
+              aria-label={`내 교회 (${resolvedChurch.name})`}
+              title={
+                urgentChurchDeadlines > 0
+                  ? `${resolvedChurch.name} · 신청 마감 임박 ${urgentChurchDeadlines}건`
+                  : `${resolvedChurch.name} · 설교·소식·프로그램`
+              }
+              onClick={() => {
+                setSettingsOpen(false);
+                setActiveTab((tab) => (tab === 'church' ? 'read' : 'church'));
+              }}
+            >
+              <Building2 size={18} />
+              {urgentChurchDeadlines > 0 && (
+                <span className="topbar-church-dot" aria-hidden="true" />
+              )}
             </button>
 
             <button
@@ -3004,6 +3065,22 @@ export default function App() {
                   onOpenConnectModal={openConnectModal}
                   onNotify={showToast}
                   onMeditationActiveChange={setMeditationActive}
+                />
+              )}
+
+              {activeTab === 'church' && (
+                <ChurchHubView
+                  key={`${activeProfileId}:${resolvedChurch.id}`}
+                  profile={profile}
+                  activeProfileId={activeProfileId}
+                  bibleData={activeLocalTranslation?.books || null}
+                  onJumpToVerse={(b, c, v) => navigateTo(b, c, v, true)}
+                  onOpenProfile={() => {
+                    setSettingsOpen(false);
+                    setProfileModalOpen(true);
+                  }}
+                  onNotify={showToast}
+                  onUrgentCountChange={setUrgentChurchDeadlines}
                 />
               )}
             </>

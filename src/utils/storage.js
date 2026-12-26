@@ -34,7 +34,9 @@ const SCOPED_LOCAL_KEYS = [
 export const DEFAULT_PROFILE = {
   id: DEFAULT_PROFILE_ID,
   name: '',
-  church: '',
+  churchId: 'saenuri-sj',
+  church: '산호세 새누리교회',
+  churchMeta: null,
   motto: '',
   favoriteVerse: '',
   avatarColor: '#a65e38',

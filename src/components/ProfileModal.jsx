@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Building2,
   Camera,
   Check,
   Download,
@@ -11,6 +12,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { CHURCH_PRESETS, DEFAULT_CHURCH_ID } from '../utils/churchStore';
 import { DEFAULT_PROFILE, exportPersonalBackup } from '../utils/storage';
 import {
   CURRENT_LATEST_VERSION,
@@ -182,10 +184,26 @@ export default function ProfileModal({
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    const resolvedChurchId =
+      draft.churchId ||
+      (draft.church && draft.church !== '산호세 새누리교회' ? 'custom' : DEFAULT_CHURCH_ID);
+    const preset = CHURCH_PRESETS.find((c) => c.id === resolvedChurchId);
     const cleaned = {
       ...draft,
       name: draft.name.trim() || (mode === 'create' ? `프로필 ${profiles.length + 1}` : '기본 프로필'),
-      church: draft.church.trim(),
+      churchId: resolvedChurchId,
+      church: (draft.church || '').trim() || preset?.name || '',
+      churchMeta:
+        resolvedChurchId === 'custom'
+          ? {
+              pastor: (draft.churchMeta?.pastor || '').trim(),
+              worshipTimes: (draft.churchMeta?.worshipTimes || '').trim(),
+              homepageUrl: (draft.churchMeta?.homepageUrl || '').trim(),
+              sermonUrl: (draft.churchMeta?.sermonUrl || '').trim(),
+              programsUrl: (draft.churchMeta?.programsUrl || '').trim(),
+              newsUrl: (draft.churchMeta?.newsUrl || '').trim(),
+            }
+          : null,
       motto: draft.motto.trim(),
       favoriteVerse: draft.favoriteVerse.trim(),
       readingGoalPerDay: Math.max(1, Math.min(20, Number(draft.readingGoalPerDay) || 3)),
@@ -503,19 +521,150 @@ export default function ProfileModal({
 
             <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
               <span style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-secondary)' }}>
-                출석 교회 · 소그룹
+                출석 교회 선택
               </span>
-              <input
-                id="profile-church-input"
-                type="text"
+              <select
+                id="profile-church-preset-select"
                 className="text-input"
-                placeholder="예: 새빛교회 청년부"
-                maxLength={32}
-                value={draft.church}
-                onChange={(e) => setDraft((prev) => ({ ...prev, church: e.target.value }))}
-              />
+                value={draft.churchId || (draft.church && draft.church !== '산호세 새누리교회' ? 'custom' : DEFAULT_CHURCH_ID)}
+                onChange={(e) => {
+                  const nextId = e.target.value;
+                  const preset = CHURCH_PRESETS.find((c) => c.id === nextId);
+                  if (preset) {
+                    setDraft((prev) => ({
+                      ...prev,
+                      churchId: preset.id,
+                      church: preset.name,
+                      churchMeta: null,
+                    }));
+                  } else {
+                    setDraft((prev) => ({
+                      ...prev,
+                      churchId: 'custom',
+                      church: prev.church === '산호세 새누리교회' ? '' : prev.church,
+                      churchMeta: prev.churchMeta || {
+                        pastor: '',
+                        worshipTimes: '',
+                        homepageUrl: '',
+                        sermonUrl: '',
+                        programsUrl: '',
+                        newsUrl: '',
+                      },
+                    }));
+                  }
+                }}
+              >
+                {CHURCH_PRESETS.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} (기본)
+                  </option>
+                ))}
+                <option value="custom">직접 입력 (다른 교회)</option>
+              </select>
             </label>
           </div>
+
+          {/* Registered Church Summary or Custom Church URLs */}
+          {(draft.churchId ||
+            (draft.church && draft.church !== '산호세 새누리교회' ? 'custom' : DEFAULT_CHURCH_ID)) ===
+          'custom' ? (
+            <div
+              style={{
+                padding: '10px 12px',
+                borderRadius: 'var(--radius-md)',
+                backgroundColor: 'var(--bg-subtle)',
+                border: '1px solid var(--border)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 7,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: 'var(--accent)' }}>
+                <Building2 size={13} /> 출석 교회 상세 정보 (내 교회 허브 연동)
+              </div>
+              <div className="profile-form-grid-2">
+                <input
+                  id="profile-church-input"
+                  type="text"
+                  className="text-input"
+                  placeholder="교회 이름 (예: 사랑의교회)"
+                  maxLength={36}
+                  value={draft.church}
+                  onChange={(e) => setDraft((prev) => ({ ...prev, church: e.target.value }))}
+                />
+                <input
+                  type="text"
+                  className="text-input"
+                  placeholder="담임목사 · 부서 (선택)"
+                  maxLength={36}
+                  value={draft.churchMeta?.pastor || ''}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      churchMeta: { ...(prev.churchMeta || {}), pastor: e.target.value },
+                    }))
+                  }
+                />
+              </div>
+              <input
+                type="url"
+                className="text-input"
+                placeholder="교회 홈페이지 또는 주보 링크 (https://...)"
+                value={draft.churchMeta?.homepageUrl || ''}
+                onChange={(e) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    churchMeta: { ...(prev.churchMeta || {}), homepageUrl: e.target.value },
+                  }))
+                }
+              />
+              <div className="profile-form-grid-2">
+                <input
+                  type="url"
+                  className="text-input"
+                  placeholder="설교 유튜브·영상 링크 (선택)"
+                  value={draft.churchMeta?.sermonUrl || ''}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      churchMeta: { ...(prev.churchMeta || {}), sermonUrl: e.target.value },
+                    }))
+                  }
+                />
+                <input
+                  type="url"
+                  className="text-input"
+                  placeholder="프로그램 신청 링크 (선택)"
+                  value={draft.churchMeta?.programsUrl || ''}
+                  onChange={(e) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      churchMeta: { ...(prev.churchMeta || {}), programsUrl: e.target.value },
+                    }))
+                  }
+                />
+              </div>
+            </div>
+          ) : (
+            <div
+              style={{
+                padding: '9px 11px',
+                borderRadius: 'var(--radius-md)',
+                backgroundColor: 'var(--accent-soft)',
+                color: 'var(--accent)',
+                fontSize: 12,
+                lineHeight: 1.45,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+              }}
+            >
+              <Building2 size={15} style={{ flexShrink: 0 }} />
+              <span>
+                <strong>산호세 새누리교회 (NCBC)</strong> · Church Center · 설교 채널 · 예배 안내가 상단 <strong>[교회]</strong> 허브에 자동 연결됩니다.
+              </span>
+            </div>
+          )}
 
           <div className="profile-form-grid-goal">
             <label style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
