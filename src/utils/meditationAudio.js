@@ -119,10 +119,31 @@ export const MEDITATION_BGM_TRACKS = [
   },
 ];
 
+export const PIXABAY_MEDITATION_LINKS = [
+  {
+    id: 'px-piano',
+    label: '🎹 Pixabay 피아노 묵상',
+    url: 'https://pixabay.com/music/search/meditation%20piano/',
+  },
+  {
+    id: 'px-worship',
+    label: '🙏 Pixabay 찬양·워십',
+    url: 'https://pixabay.com/music/search/christian%20piano/',
+  },
+  {
+    id: 'px-calm',
+    label: '🌿 Pixabay 평안·자연',
+    url: 'https://pixabay.com/music/search/peaceful%20ambient/',
+  },
+];
+
 export function loadSavedMeditationBgmId() {
   try {
     const saved = window.localStorage.getItem(LAST_BGM_PREF_KEY);
-    if (saved && MEDITATION_BGM_TRACKS.some((t) => t.id === saved)) {
+    if (
+      saved &&
+      (saved.startsWith('userbgm_') || MEDITATION_BGM_TRACKS.some((t) => t.id === saved))
+    ) {
       return saved;
     }
   } catch {
@@ -133,7 +154,7 @@ export function loadSavedMeditationBgmId() {
 
 export function saveMeditationBgmId(trackId) {
   try {
-    if (trackId && trackId !== 'custom') {
+    if (trackId) {
       window.localStorage.setItem(LAST_BGM_PREF_KEY, trackId);
     }
   } catch {
@@ -485,7 +506,21 @@ export class MeditationAudioEngine {
 
     this.isPlaying = true;
 
-    // 1. User's own local audio file
+    // 1. User's persisted Pixabay / local Blob track from IndexedDB
+    if (callbacks.blob) {
+      if (this.customObjectUrl) {
+        try {
+          URL.revokeObjectURL(this.customObjectUrl);
+        } catch {
+          // Ignore
+        }
+      }
+      this.customObjectUrl = URL.createObjectURL(callbacks.blob);
+      this.startHtmlAudioUrl(this.customObjectUrl, callbacks, false);
+      return;
+    }
+
+    // 1b. Legacy transient custom file
     if (this.activeTrack === 'custom' && this.customObjectUrl) {
       this.startHtmlAudioUrl(this.customObjectUrl, callbacks, false);
       return;

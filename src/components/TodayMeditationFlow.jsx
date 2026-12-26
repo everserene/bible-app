@@ -3,10 +3,13 @@ import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
+  Calendar,
   Check,
   Copy,
   Eraser,
+  ExternalLink,
   FileUp,
+  FolderGit2,
   Heart,
   Highlighter,
   History,
@@ -23,12 +26,19 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { BOOKS_META } from '../data/booksMeta';
 import {
   loadSavedMeditationBgmId,
   MEDITATION_BGM_TRACKS,
   MeditationAudioEngine,
+  PIXABAY_MEDITATION_LINKS,
   saveMeditationBgmId,
 } from '../utils/meditationAudio';
+import {
+  deleteUserBgmTrack,
+  listSavedBgmTracks,
+  saveUserBgmFile,
+} from '../utils/meditationBgmStore';
 import {
   deleteMeditationJournalEntry,
   extractPassageVerses,
@@ -39,6 +49,19 @@ import {
   loadMeditationJournal,
   saveMeditationJournalEntry,
 } from '../utils/meditationEngine';
+import {
+  createCustomMeditationPassage,
+  fetchQtScheduleFromGithub,
+  getLocalDateKey,
+  loadCachedQtSchedule,
+  loadQtScheduleConfig,
+  loadTodayCustomPassage,
+  parsePassageRange,
+  parseQtScheduleText,
+  SAMPLE_QT_SCHEDULE_JSON,
+  saveCachedQtSchedule,
+  saveTodayCustomPassage,
+} from '../utils/qtSchedule';
 import { OfflineFollowSttSession } from '../utils/offlineFollowStt';
 
 const HL_COLORS = [
@@ -94,8 +117,25 @@ export default function TodayMeditationFlow({
   const [bgmPlaying, setBgmPlaying] = useState(false);
   const [bgmLoading, setBgmLoading] = useState(false);
   const [previewTrackId, setPreviewTrackId] = useState('');
-  const [customAudioName, setCustomAudioName] = useState('');
+  const [savedUserTracks, setSavedUserTracks] = useState([]);
   const customFileInputRef = useRef(null);
+  const qtScheduleFileRef = useRef(null);
+
+  // 1) Custom passage selector (Sarang Church QT / any Bible range)
+  const [todayDateKey] = useState(() => getLocalDateKey());
+  const [customPassage, setCustomPassage] = useState(() => loadTodayCustomPassage(getLocalDateKey()));
+  const [passagePanelMode, setPassagePanelMode] = useState(''); // '' | 'custom' | 'github'
+  const [quickRangeInput, setQuickRangeInput] = useState('');
+  const [pickerBookId, setPickerBookId] = useState(46); // 고린도후서 default
+  const [pickerChapter, setPickerChapter] = useState(10);
+  const [pickerStartV, setPickerStartV] = useState(12);
+  const [pickerEndV, setPickerEndV] = useState(18);
+
+  // 2) Personal GitHub / Local QT Schedule
+  const [qtSchedule, setQtSchedule] = useState(() => loadCachedQtSchedule());
+  const [qtCfg, setQtCfg] = useState(() => loadQtScheduleConfig());
+  const [qtSyncLoading, setQtSyncLoading] = useState(false);
+  const [qtSyncError, setQtSyncError] = useState('');
 
   // Step 1: Finger-drag highlighter state
   const [hlColor, setHlColor] = useState('amber');
@@ -130,6 +170,17 @@ export default function TodayMeditationFlow({
   // Audio engine instance
   const audioRef = useRef(null);
 
+  // Load persisted Pixabay / local MP3 tracks from IndexedDB
+  useEffect(() => {
+    let cancelled = false;
+    listSavedBgmTracks().then((rows) => {
+      if (!cancelled) setSavedUserTracks(rows);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const [todayLabel] = useState(() =>
     new Intl.DateTimeFormat('ko-KR', {
       year: 'numeric',
@@ -139,7 +190,25 @@ export default function TodayMeditationFlow({
     }).format(new Date())
   );
 
-  const passage = useMemo(() => getTodayMeditationPassage(passageOffset), [passageOffset]);
+  // Priority: 1) User's explicit custom passage for today -> 2) Synced GitHub/Local QT schedule for today -> 3) Built-in daily passage
+  const scheduledTodayPassage = useMemo(() => {
+    const entry = qtSchedule?.entries?.[todayDateKey];
+    if (!entry?.ref) return null;
+    const range = parsePassageRange(entry.ref, bibleData);
+    if (!range) return null;
+    return createCustomMeditationPassage({
+      ...range,
+      title: entry.title || `${entry.ref} 오늘의 QT`,
+      theme: 'QT 일정표',
+      sourceLabel: `일정표 · ${todayDateKey}`,
+    });
+  }, [qtSchedule, todayDateKey, bibleData]);
+
+  const passage = useMemo(() => {
+    if (customPassage) return customPassage;
+    if (scheduledTodayPassage && passageOffset === 0) return scheduledTodayPassage;
+    return getTodayMeditationPassage(passageOffset);
+  }, [customPassage, scheduledTodayPassage, passageOffset]);
   const passageRef = useMemo(() => formatPassageRef(passage), [passage]);
   const verses = useMemo(() => extractPassageVerses(bibleData, passage), [bibleData, passage]);
   const passageText = useMemo(
@@ -222,7 +291,7 @@ export default function TodayMeditationFlow({
   }, []);
 
   const startTrackWithCallbacks = useCallback(
-    (trackId) => {
+    (trackId, explicitBlob = null) => {
       const eng = ensureAudioEngine();
       if (trackId === 'none') {
         eng.fadeOutAndStop();
@@ -231,8 +300,15 @@ export default function TodayMeditationFlow({
         setPreviewTrackId('');
         return;
       }
+      const userRec =
+        explicitBlob
+          ? { blob: explicitBlob }
+          : savedUserTracks.find((t) => t.id === trackId) || null;
+      const effectiveTrackId =
+        trackId.startsWith('userbgm_') && !userRec?.blob ? 'impromptu-1' : trackId;
       setBgmPlaying(true);
-      eng.start(trackId, bgmVolume, {
+      eng.start(effectiveTrackId, bgmVolume, {
+        blob: userRec?.blob || null,
         onLoading: () => setBgmLoading(true),
         onReady: () => setBgmLoading(false),
         onFallback: (msg) => {
@@ -247,7 +323,7 @@ export default function TodayMeditationFlow({
         },
       });
     },
-    [bgmVolume, ensureAudioEngine, onNotify]
+    [bgmVolume, ensureAudioEngine, onNotify, savedUserTracks]
   );
 
   const handleSelectBgmTrack = useCallback(
@@ -290,21 +366,154 @@ export default function TodayMeditationFlow({
   );
 
   const handlePickCustomAudioFile = useCallback(
-    (ev) => {
-      const file = ev.target.files?.[0];
+    async (ev) => {
+      const files = Array.from(ev.target.files || []);
       ev.target.value = '';
-      if (!file) return;
-      const eng = ensureAudioEngine();
-      const meta = eng.setCustomAudioFile(file);
-      if (!meta) return;
-      setCustomAudioName(meta.name);
-      setBgmTrack('custom');
-      setPreviewTrackId('custom');
-      startTrackWithCallbacks('custom');
-      onNotify?.(`내 음악 "${meta.name}"을 배경음악으로 선택했습니다.`);
+      if (files.length === 0) return;
+      try {
+        let lastSaved = null;
+        for (const f of files) {
+          lastSaved = await saveUserBgmFile(f, 'Pixabay / 내 음악');
+        }
+        const updated = await listSavedBgmTracks();
+        setSavedUserTracks(updated);
+        if (lastSaved) {
+          setBgmTrack(lastSaved.id);
+          saveMeditationBgmId(lastSaved.id);
+          setPreviewTrackId(lastSaved.id);
+          startTrackWithCallbacks(lastSaved.id, lastSaved.blob);
+          onNotify?.(
+            files.length > 1
+              ? `${files.length}곡을 기기에 영구 저장했습니다 (오프라인 재생 지원).`
+              : `"${lastSaved.name}"을 기기에 영구 저장하고 선택했습니다 (오프라인 재생 지원).`
+          );
+        }
+      } catch {
+        onNotify?.('오디오 파일 저장에 실패했습니다.');
+      }
     },
-    [ensureAudioEngine, startTrackWithCallbacks, onNotify]
+    [startTrackWithCallbacks, onNotify]
   );
+
+  const handleDeleteUserTrack = useCallback(
+    async (trackId, e) => {
+      e?.stopPropagation?.();
+      await deleteUserBgmTrack(trackId);
+      const updated = await listSavedBgmTracks();
+      setSavedUserTracks(updated);
+      if (bgmTrack === trackId) {
+        audioRef.current?.fadeOutAndStop();
+        setBgmPlaying(false);
+        setPreviewTrackId('');
+        setBgmTrack('impromptu-1');
+        saveMeditationBgmId('impromptu-1');
+      }
+      onNotify?.('저장된 배경음악을 삭제했습니다.');
+    },
+    [bgmTrack, onNotify]
+  );
+
+  const applyCustomPassageObj = useCallback(
+    (nextPassage, notifyMsg) => {
+      stopVoiceConfession();
+      setCustomPassage(nextPassage);
+      saveTodayCustomPassage(nextPassage, todayDateKey);
+      setPaintedChars({});
+      setInterpretation(null);
+      setGuidance(null);
+      setConfession('');
+      setSavedEntryId('');
+      setPassagePanelMode('');
+      if (step > 1) setStep(1);
+      if (notifyMsg) onNotify?.(notifyMsg);
+    },
+    [stopVoiceConfession, todayDateKey, step, onNotify]
+  );
+
+  const handleApplyQuickRange = (e) => {
+    e?.preventDefault?.();
+    const parsed = parsePassageRange(quickRangeInput, bibleData);
+    if (!parsed) {
+      onNotify?.('본문 형식을 인식하지 못했습니다. 예: 고후 10:12-18, 시 23:1-6, 요 3:16');
+      return;
+    }
+    const created = createCustomMeditationPassage({
+      ...parsed,
+      theme: '직접 지정 QT',
+      sourceLabel: '오늘 지정 본문',
+    });
+    applyCustomPassageObj(created, `${formatPassageRef(created)} 본문으로 묵상을 설정했습니다.`);
+  };
+
+  const handleApplyDropdownRange = () => {
+    const chapVerses = bibleData?.[pickerBookId]?.chapters?.[pickerChapter - 1];
+    const maxV = Array.isArray(chapVerses) && chapVerses.length > 0 ? chapVerses.length : 176;
+    const sV = Math.max(1, Math.min(maxV, Number(pickerStartV) || 1));
+    const eV = Math.max(sV, Math.min(maxV, Number(pickerEndV) || sV));
+    const created = createCustomMeditationPassage({
+      bookId: pickerBookId,
+      chapter: pickerChapter,
+      startVerse: sV,
+      endVerse: eV,
+      theme: '직접 지정 QT',
+      sourceLabel: '오늘 지정 본문',
+    });
+    applyCustomPassageObj(created, `${formatPassageRef(created)} 본문으로 묵상을 설정했습니다.`);
+  };
+
+  const handleSyncGithubQtSchedule = async (e) => {
+    e?.preventDefault?.();
+    setQtSyncError('');
+    setQtSyncLoading(true);
+    try {
+      const payload = await fetchQtScheduleFromGithub(qtCfg);
+      setQtSchedule(payload);
+      setCustomPassage(null);
+      saveTodayCustomPassage(null, todayDateKey);
+      setPassageOffset(0);
+      setPassagePanelMode('');
+      const todayHit = payload.entries?.[todayDateKey];
+      onNotify?.(
+        todayHit
+          ? `QT 일정표(${payload.count}일) 연동 완료! 오늘 본문(${todayHit.ref})을 열었습니다.`
+          : `QT 일정표(${payload.count}일)를 불러왔습니다. (${todayDateKey} 항목이 없으면 기본 말씀이 표시됩니다)`
+      );
+    } catch (err) {
+      setQtSyncError(err?.message || 'GitHub 일정표 불러오기에 실패했습니다.');
+    } finally {
+      setQtSyncLoading(false);
+    }
+  };
+
+  const handleImportLocalQtSchedule = async (ev) => {
+    const file = ev.target.files?.[0];
+    ev.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const { entries, count } = parseQtScheduleText(text);
+      if (count === 0) {
+        setQtSyncError('파일에서 유효한 날짜·본문 항목을 찾지 못했습니다.');
+        return;
+      }
+      const payload = {
+        source: file.name,
+        syncedAt: Date.now(),
+        count,
+        entries,
+      };
+      saveCachedQtSchedule(payload);
+      setQtSchedule(payload);
+      setCustomPassage(null);
+      saveTodayCustomPassage(null, todayDateKey);
+      setPassageOffset(0);
+      setQtSyncError('');
+      setPassagePanelMode('');
+      onNotify?.(`"${file.name}"에서 ${count}일치 QT 일정표를 불러왔습니다.`);
+    } catch {
+      setQtSyncError('일정표 파일을 읽지 못했습니다.');
+    }
+  };
 
   const handleToggleBgmPlay = useCallback(() => {
     if (bgmTrack === 'none') {
@@ -354,6 +563,8 @@ export default function TodayMeditationFlow({
 
   const handleSwitchPassage = () => {
     stopVoiceConfession();
+    setCustomPassage(null);
+    saveTodayCustomPassage(null, todayDateKey);
     setPassageOffset((o) => o + 1);
     setPaintedChars({});
     setInterpretation(null);
@@ -639,9 +850,11 @@ export default function TodayMeditationFlow({
               onChange={(e) => handleSelectBgmTrack(e.target.value)}
               aria-label="묵상 배경음악 선택"
             >
-              {customAudioName && (
-                <option value="custom">🎵 내 음악: {customAudioName}</option>
-              )}
+              {savedUserTracks.map((ut) => (
+                <option key={ut.id} value={ut.id}>
+                  🎵 {ut.name}
+                </option>
+              ))}
               {MEDITATION_BGM_TRACKS.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.icon} {t.name}
@@ -697,13 +910,13 @@ export default function TodayMeditationFlow({
         </div>
       )}
 
-      {/* STEP 0: Welcome / BGM Setup & Start */}
+      {/* STEP 0: Welcome / Sarang Church QT & Custom Passage / Pixabay & Free BGM Setup */}
       {step === 0 && (
         <section className="meditation-hero-card">
           <div className="meditation-hero-top">
             <span className="daily-badge">
               <Sparkles size={13} />
-              오늘의 묵상 · {passage.theme}
+              오늘의 묵상 · {passage.sourceLabel || passage.theme}
             </span>
             <span style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{todayLabel}</span>
           </div>
@@ -723,6 +936,250 @@ export default function TodayMeditationFlow({
             </button>
           </div>
 
+          {/* 1) Sarang Church QT shortcut + 1) Custom Passage Range + 2) Personal GitHub QT Schedule */}
+          <div className="med-qt-toolbar">
+            <a
+              id="med-sarang-qt-link"
+              href="https://m.sarang.org/pub/qt/qt.asp"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="med-qt-chip accent"
+            >
+              <ExternalLink size={13} />
+              사랑의교회 QT (날마다 솟는 샘물)
+            </a>
+            <button
+              id="med-custom-range-toggle"
+              type="button"
+              className={`med-qt-chip ${passagePanelMode === 'custom' ? 'active' : ''}`}
+              onClick={() => setPassagePanelMode((m) => (m === 'custom' ? '' : 'custom'))}
+            >
+              <BookOpen size={13} />
+              본문 직접 지정
+            </button>
+            <button
+              id="med-github-qt-toggle"
+              type="button"
+              className={`med-qt-chip ${passagePanelMode === 'github' || qtSchedule ? 'active' : ''}`}
+              onClick={() => setPassagePanelMode((m) => (m === 'github' ? '' : 'github'))}
+            >
+              <Calendar size={13} />
+              {qtSchedule ? `QT 일정표 (${qtSchedule.count}일)` : 'GitHub QT 일정표'}
+            </button>
+          </div>
+
+          {/* Panel 1: Custom Bible Passage Range Picker */}
+          {passagePanelMode === 'custom' && (
+            <div className="med-qt-panel">
+              <form onSubmit={handleApplyQuickRange} className="med-qt-quick-row">
+                <input
+                  id="med-quick-range-input"
+                  type="text"
+                  className="med-qt-input"
+                  value={quickRangeInput}
+                  onChange={(e) => setQuickRangeInput(e.target.value)}
+                  placeholder="예: 고후 10:12-18 · 시 23:1-6 · 요 10:1-5"
+                />
+                <button type="submit" className="btn-primary" style={{ padding: '8px 13px', fontSize: 13 }}>
+                  적용
+                </button>
+              </form>
+
+              <div className="med-qt-dropdown-row">
+                <select
+                  className="med-qt-select"
+                  value={pickerBookId}
+                  onChange={(e) => {
+                    const bId = Number(e.target.value);
+                    setPickerBookId(bId);
+                    setPickerChapter(1);
+                    setPickerStartV(1);
+                    setPickerEndV(8);
+                  }}
+                  aria-label="성경 책 선택"
+                >
+                  {BOOKS_META.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="number"
+                  min={1}
+                  max={BOOKS_META[pickerBookId]?.chapters || 150}
+                  className="med-qt-num"
+                  value={pickerChapter}
+                  onChange={(e) => setPickerChapter(Math.max(1, Number(e.target.value) || 1))}
+                  aria-label="장"
+                />
+                <span className="med-qt-unit">장</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={176}
+                  className="med-qt-num"
+                  value={pickerStartV}
+                  onChange={(e) => setPickerStartV(Math.max(1, Number(e.target.value) || 1))}
+                  aria-label="시작 절"
+                />
+                <span className="med-qt-unit">~</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={176}
+                  className="med-qt-num"
+                  value={pickerEndV}
+                  onChange={(e) => setPickerEndV(Math.max(1, Number(e.target.value) || 1))}
+                  aria-label="끝 절"
+                />
+                <span className="med-qt-unit">절</span>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ padding: '6px 11px', fontSize: 12.5 }}
+                  onClick={handleApplyDropdownRange}
+                >
+                  선택 적용
+                </button>
+              </div>
+              {customPassage && (
+                <div style={{ marginTop: 8, display: 'flex', justifyContent: 'flex-end' }}>
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    style={{ fontSize: 12 }}
+                    onClick={() => {
+                      setCustomPassage(null);
+                      saveTodayCustomPassage(null, todayDateKey);
+                      setPassagePanelMode('');
+                    }}
+                  >
+                    <RotateCcw size={12} /> 기본 추천 말씀으로 돌아가기
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Panel 2: Personal GitHub / Local QT Schedule Sync */}
+          {passagePanelMode === 'github' && (
+            <div className="med-qt-panel">
+              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.5, marginBottom: 10 }}>
+                개인 GitHub 저장소(또는 로컬 JSON/CSV)에 날짜별 본문 구절 목록을 올려두면, 매일 오늘 날짜(<strong>{todayDateKey}</strong>)에 맞춰 자동으로 본문이 열립니다. (오프라인 캐시 지원)
+              </div>
+
+              {qtSchedule && (
+                <div className="med-qt-status-bar">
+                  <span>
+                    ✓ 연결됨: <strong>{qtSchedule.source}</strong> ({qtSchedule.count}일)
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    style={{ fontSize: 11.5, color: 'var(--danger)', padding: '2px 6px' }}
+                    onClick={() => {
+                      saveCachedQtSchedule(null);
+                      setQtSchedule(null);
+                      onNotify?.('QT 일정표 연결을 해제했습니다.');
+                    }}
+                  >
+                    해제
+                  </button>
+                </div>
+              )}
+
+              <form onSubmit={handleSyncGithubQtSchedule} className="med-qt-gh-form">
+                <div className="med-qt-gh-grid">
+                  <input
+                    type="text"
+                    className="med-qt-input"
+                    placeholder="소유자 (예: everserene)"
+                    value={qtCfg.owner}
+                    onChange={(e) => setQtCfg((c) => ({ ...c, owner: e.target.value }))}
+                  />
+                  <input
+                    type="text"
+                    className="med-qt-input"
+                    placeholder="저장소 (예: script)"
+                    value={qtCfg.repo}
+                    onChange={(e) => setQtCfg((c) => ({ ...c, repo: e.target.value }))}
+                  />
+                  <input
+                    type="text"
+                    className="med-qt-input"
+                    placeholder="브랜치 (main)"
+                    value={qtCfg.branch}
+                    onChange={(e) => setQtCfg((c) => ({ ...c, branch: e.target.value }))}
+                  />
+                  <input
+                    type="text"
+                    className="med-qt-input"
+                    placeholder="경로 (qt_schedule.json)"
+                    value={qtCfg.path}
+                    onChange={(e) => setQtCfg((c) => ({ ...c, path: e.target.value }))}
+                  />
+                </div>
+                <input
+                  type="password"
+                  className="med-qt-input"
+                  placeholder="비공개 저장소인 경우 GitHub 토큰 (선택)"
+                  value={qtCfg.token}
+                  onChange={(e) => setQtCfg((c) => ({ ...c, token: e.target.value }))}
+                  style={{ width: '100%', marginTop: 6 }}
+                />
+
+                {qtSyncError && (
+                  <div style={{ fontSize: 12, color: 'var(--danger)', marginTop: 6 }}>
+                    {qtSyncError}
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', marginTop: 9 }}>
+                  <button
+                    type="submit"
+                    className="btn-primary"
+                    disabled={qtSyncLoading}
+                    style={{ fontSize: 12.5, padding: '7px 12px' }}
+                  >
+                    {qtSyncLoading ? <Loader2 size={13} className="spin" /> : <FolderGit2 size={13} />}
+                    GitHub 일정표 불러오기
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    style={{ fontSize: 12.5, padding: '7px 11px' }}
+                    onClick={() => qtScheduleFileRef.current?.click()}
+                  >
+                    <FileUp size={13} /> JSON/CSV 파일
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    style={{ fontSize: 12, padding: '6px 9px' }}
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(SAMPLE_QT_SCHEDULE_JSON);
+                        onNotify?.('qt_schedule.json 예시 형식을 복사했습니다.');
+                      } catch {
+                        onNotify?.('클립보드 복사가 차단되었습니다.');
+                      }
+                    }}
+                  >
+                    <Copy size={12} /> 예시 JSON 복사
+                  </button>
+                  <input
+                    ref={qtScheduleFileRef}
+                    type="file"
+                    accept=".json,.csv,.txt,application/json,text/csv,text/plain"
+                    style={{ display: 'none' }}
+                    onChange={handleImportLocalQtSchedule}
+                  />
+                </div>
+              </form>
+            </div>
+          )}
+
           {verses.length === 0 ? (
             <div className="meditation-empty-box">
               <p style={{ marginBottom: 12 }}>
@@ -738,7 +1195,7 @@ export default function TodayMeditationFlow({
             </div>
           ) : (
             <>
-              {/* Free Real Music BGM selector with 1-tap preview & custom file option */}
+              {/* Pixabay Music + Free Real Music BGM selector with 1-tap preview & permanent IndexedDB library */}
               <div className="meditation-bgm-picker">
                 <div className="meditation-bgm-picker-head">
                   <div className="meditation-section-label" style={{ marginBottom: 0 }}>
@@ -757,45 +1214,83 @@ export default function TodayMeditationFlow({
                     }}
                     onClick={() => customFileInputRef.current?.click()}
                   >
-                    <FileUp size={12} /> 내 기기 음악
+                    <FileUp size={12} /> + Pixabay / 내 MP3 추가
                   </button>
                   <input
                     ref={customFileInputRef}
                     type="file"
                     accept="audio/*"
+                    multiple
                     style={{ display: 'none' }}
                     onChange={handlePickCustomAudioFile}
                   />
                 </div>
 
-                {customAudioName && (
-                  <div
-                    role="button"
-                    tabIndex={0}
-                    className={`med-bgm-card med-bgm-custom-row ${bgmTrack === 'custom' ? 'selected' : ''}`}
-                    onClick={() => handleSelectBgmTrack('custom')}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') handleSelectBgmTrack('custom');
-                    }}
-                  >
-                    <div className="med-bgm-card-top">
-                      <span className="med-bgm-icon">🎵</span>
-                      <span className="med-bgm-name" style={{ flex: 1 }}>
-                        내 음악: {customAudioName}
-                      </span>
-                      <button
-                        type="button"
-                        className={`med-bgm-preview-btn ${previewTrackId === 'custom' && bgmPlaying ? 'playing' : ''}`}
-                        aria-label="내 음악 미리듣기"
-                        onClick={(e) => handlePreviewTrack('custom', e)}
-                      >
-                        {previewTrackId === 'custom' && bgmPlaying ? (
-                          <Pause size={12} />
-                        ) : (
-                          <Play size={12} />
-                        )}
-                      </button>
-                    </div>
+                {/* Pixabay Music Curated Free Download Shortcuts */}
+                <div className="med-pixabay-bar">
+                  <span className="med-pixabay-label">Pixabay 무료 음악:</span>
+                  {PIXABAY_MEDITATION_LINKS.map((px) => (
+                    <a
+                      key={px.id}
+                      href={px.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="med-pixabay-link"
+                    >
+                      {px.label}
+                      <ExternalLink size={10} />
+                    </a>
+                  ))}
+                </div>
+
+                {/* User's Permanently Saved Pixabay / Local MP3s (100% Offline!) */}
+                {savedUserTracks.length > 0 && (
+                  <div className="med-saved-bgm-list">
+                    {savedUserTracks.map((ut) => {
+                      const selected = bgmTrack === ut.id;
+                      const isPreviewing = previewTrackId === ut.id && bgmPlaying;
+                      return (
+                        <div
+                          key={ut.id}
+                          role="button"
+                          tabIndex={0}
+                          className={`med-bgm-card med-bgm-custom-row ${selected ? 'selected' : ''}`}
+                          onClick={() => handleSelectBgmTrack(ut.id)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') handleSelectBgmTrack(ut.id);
+                          }}
+                        >
+                          <div className="med-bgm-card-top" style={{ marginBottom: 0 }}>
+                            <span className="med-bgm-icon">🎵</span>
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              <div className="med-bgm-name" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {ut.name}
+                              </div>
+                              <div className="med-bgm-desc">
+                                기기 저장됨 (오프라인 재생 · {(ut.sizeBytes / 1024 / 1024).toFixed(1)}MB)
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              className={`med-bgm-preview-btn ${isPreviewing ? 'playing' : ''}`}
+                              aria-label={`${ut.name} 미리듣기`}
+                              onClick={(e) => handlePreviewTrack(ut.id, e)}
+                            >
+                              {isPreviewing ? <Pause size={12} /> : <Play size={12} />}
+                            </button>
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              style={{ width: 24, height: 24 }}
+                              aria-label={`${ut.name} 삭제`}
+                              onClick={(e) => handleDeleteUserTrack(ut.id, e)}
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
 
@@ -848,7 +1343,7 @@ export default function TodayMeditationFlow({
                   })}
                 </div>
                 <div className="med-bgm-credit">
-                  무료 연주곡: Kevin MacLeod (incompetech.com) · CC BY 4.0 · 오프라인에서는 내장 예배음으로 자동 전환됩니다.
+                  Pixabay Music에서 받은 MP3를 위 [+ Pixabay / 내 MP3 추가]로 한 번 등록하면 기기에 영구 저장되어 오프라인에서도 바로 재생됩니다. · 기본 연주곡: Kevin MacLeod (incompetech.com, CC BY 4.0)
                 </div>
               </div>
 
