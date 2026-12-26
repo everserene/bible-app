@@ -1048,7 +1048,13 @@ export default function ReaderView({
             </div>
           </div>
 
-          <div className={`verse-list ${fontClass}`} style={readingStyle}>
+          <div
+            className={`verse-list ${fontClass}`}
+            style={{
+              fontSize: `${settings.fontSize}px`,
+              lineHeight: settings.lineHeight,
+            }}
+          >
             {nextChapterVerses.map((text, idx) => {
               const vNum = idx + 1;
               const vKey = makeVerseKey(nextChapterTarget.bookId, nextChapterTarget.chapter, vNum);
