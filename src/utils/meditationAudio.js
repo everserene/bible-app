@@ -11,6 +11,16 @@ const LAST_BGM_PREF_KEY = 'bible_meditation_bgm_track_v1';
 
 export const MEDITATION_BGM_TRACKS = [
   {
+    id: 'amazing-grace-orchestra',
+    type: 'mp3',
+    name: '놀라운 은혜 · 풀 오케스트라 (오프라인 내장)',
+    artist: 'AI Worship Orchestration Studio · 10악기 심포니',
+    duration: '4:18',
+    desc: '피아노·현악 5부·플루트·프렌치호른·팀파니로 편곡한 320kbps 오프라인 오케스트라 묵상 연주',
+    icon: '🎻',
+    url: './audio/hymns/pd-amazing-grace__orchestra.mp3',
+  },
+  {
     id: 'impromptu-1',
     type: 'mp3',
     name: '고요한 피아노 즉흥곡 1',

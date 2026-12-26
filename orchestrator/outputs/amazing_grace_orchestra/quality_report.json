@@ -1,0 +1,275 @@
+{
+  "all_passed": true,
+  "checks": [
+    {
+      "id": "melody_preservation",
+      "label_ko": "원곡 멜로디 및 박자 유지",
+      "passed": true,
+      "details": [
+        {
+          "section": "Verse",
+          "carrier": "grand_piano",
+          "matched_notes": 35,
+          "total_notes": 35,
+          "match_pct": 100.0
+        },
+        {
+          "section": "Development",
+          "carrier": "violin_1",
+          "matched_notes": 35,
+          "total_notes": 35,
+          "match_pct": 100.0
+        },
+        {
+          "section": "Development II",
+          "carrier": "violin_1",
+          "matched_notes": 35,
+          "total_notes": 35,
+          "match_pct": 100.0
+        },
+        {
+          "section": "Climax",
+          "carrier": "violin_1",
+          "matched_notes": 35,
+          "total_notes": 35,
+          "match_pct": 100.0
+        }
+      ]
+    },
+    {
+      "id": "instrument_ranges",
+      "label_ko": "악기별 연주 가능 음역 준수 (100%)",
+      "passed": true,
+      "details": {
+        "violations": [],
+        "ranges": {
+          "grand_piano": {
+            "count": 735,
+            "used_min": 28,
+            "used_max": 74,
+            "allowed_min": 21,
+            "allowed_max": 108
+          },
+          "violin_1": {
+            "count": 129,
+            "used_min": 62,
+            "used_max": 86,
+            "allowed_min": 55,
+            "allowed_max": 96
+          },
+          "violin_2": {
+            "count": 115,
+            "used_min": 59,
+            "used_max": 78,
+            "allowed_min": 55,
+            "allowed_max": 88
+          },
+          "viola": {
+            "count": 85,
+            "used_min": 54,
+            "used_max": 62,
+            "allowed_min": 48,
+            "allowed_max": 81
+          },
+          "cello": {
+            "count": 123,
+            "used_min": 38,
+            "used_max": 52,
+            "allowed_min": 36,
+            "allowed_max": 69
+          },
+          "double_bass": {
+            "count": 69,
+            "used_min": 31,
+            "used_max": 40,
+            "allowed_min": 28,
+            "allowed_max": 55
+          },
+          "flute": {
+            "count": 48,
+            "used_min": 76,
+            "used_max": 88,
+            "allowed_min": 60,
+            "allowed_max": 96
+          },
+          "french_horn": {
+            "count": 68,
+            "used_min": 48,
+            "used_max": 60,
+            "allowed_min": 41,
+            "allowed_max": 77
+          },
+          "trumpet": {
+            "count": 26,
+            "used_min": 62,
+            "used_max": 74,
+            "allowed_min": 52,
+            "allowed_max": 84
+          },
+          "timpani": {
+            "count": 52,
+            "used_min": 43,
+            "used_max": 50,
+            "allowed_min": 38,
+            "allowed_max": 57
+          }
+        }
+      }
+    },
+    {
+      "id": "anti_collision",
+      "label_ko": "악기 간 파트 독립성 및 음역 충돌 방지",
+      "passed": true,
+      "details": {
+        "violin1_violin2_unison_pct": 0.0,
+        "compared_events": 115,
+        "active_instrument_count": 10
+      }
+    },
+    {
+      "id": "note_integrity",
+      "label_ko": "음표 겹침·잘림 없음 검증",
+      "passed": true,
+      "details": {
+        "overlap_count": 0
+      }
+    },
+    {
+      "id": "audio_mastering",
+      "label_ko": "오디오 음질 검증 (44.1kHz/16-bit WAV · 320kbps MP3 · 클리핑 0 · 스테레오)",
+      "passed": true,
+      "details": {
+        "duration_sec": 258.29,
+        "duration_mmss": "4:18",
+        "sample_rate_hz": 44100,
+        "wav_bit_depth": 16,
+        "mp3_bitrate_kbps": 320.0,
+        "peak_dbfs": -1.0,
+        "rms_dbfs": -14.52,
+        "clipped_samples": 0,
+        "stereo_width_ratio": 1.188,
+        "wav_size_mb": 43.45,
+        "mp3_size_mb": 9.86
+      }
+    }
+  ],
+  "sections": [
+    {
+      "name": "Introduction",
+      "dynamic": "p",
+      "start_sec": 0.0,
+      "end_sec": 23.226,
+      "instruments": [
+        "grand_piano",
+        "violin_1",
+        "cello"
+      ]
+    },
+    {
+      "name": "Verse",
+      "dynamic": "mp",
+      "start_sec": 23.226,
+      "end_sec": 69.163,
+      "instruments": [
+        "grand_piano",
+        "cello",
+        "viola"
+      ]
+    },
+    {
+      "name": "Interlude",
+      "dynamic": "mp",
+      "start_sec": 69.163,
+      "end_sec": 80.189,
+      "instruments": [
+        "grand_piano",
+        "violin_1",
+        "viola",
+        "cello",
+        "flute"
+      ]
+    },
+    {
+      "name": "Development",
+      "dynamic": "mf",
+      "start_sec": 80.189,
+      "end_sec": 124.267,
+      "instruments": [
+        "grand_piano",
+        "violin_1",
+        "violin_2",
+        "viola",
+        "cello",
+        "double_bass",
+        "flute"
+      ]
+    },
+    {
+      "name": "Development II",
+      "dynamic": "f",
+      "start_sec": 124.267,
+      "end_sec": 167.124,
+      "instruments": [
+        "grand_piano",
+        "violin_1",
+        "violin_2",
+        "viola",
+        "cello",
+        "double_bass",
+        "flute",
+        "french_horn"
+      ]
+    },
+    {
+      "name": "Orchestral Build",
+      "dynamic": "f",
+      "start_sec": 167.124,
+      "end_sec": 177.514,
+      "instruments": [
+        "grand_piano",
+        "violin_1",
+        "violin_2",
+        "viola",
+        "cello",
+        "double_bass",
+        "flute",
+        "french_horn",
+        "timpani"
+      ]
+    },
+    {
+      "name": "Climax",
+      "dynamic": "ff",
+      "start_sec": 177.514,
+      "end_sec": 220.749,
+      "instruments": [
+        "grand_piano",
+        "violin_1",
+        "violin_2",
+        "viola",
+        "cello",
+        "double_bass",
+        "flute",
+        "french_horn",
+        "trumpet",
+        "timpani"
+      ]
+    },
+    {
+      "name": "Ending",
+      "dynamic": "pp",
+      "start_sec": 220.749,
+      "end_sec": 255.848,
+      "instruments": [
+        "grand_piano",
+        "violin_1",
+        "violin_2",
+        "viola",
+        "cello",
+        "double_bass",
+        "flute",
+        "french_horn"
+      ]
+    }
+  ]
+}

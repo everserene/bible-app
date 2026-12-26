@@ -207,6 +207,347 @@ export const HYMN_AUDIO_MANIFEST = {
       "audio_copyright_status": "verified_open_production",
       "audio_license": "직접 제작 마스터링 음원 (CC0) · FluidR3_GM 실제 악기 멀티샘플 (MIT License)",
       "audio_copyright_source": "음원 제작: 앱 자체 4성부 연주 마스터링 (44.1kHz/16-bit/192kbps MP3, 배포 권한 확보) · 악기 샘플: FluidR3_GM (Frank Wen, MIT License)"
+    },
+    {
+      "track_id": "pd-amazing-grace__orchestra",
+      "category": "hymn_performance",
+      "arrangement_id": "orchestra",
+      "label_ko": "풀 오케스트라 (4:18 · 10악기 심포니)",
+      "short_label": "풀 오케스트라",
+      "instruments": "Grand Piano, Violin I/II, Viola, Cello, Double Bass, Flute, French Horn, Trumpet, Timpani (MuseScore_General_HQ / VSCO 2.1.1)",
+      "url": "./audio/hymns/pd-amazing-grace__orchestra.mp3",
+      "format": "MP3",
+      "sample_rate_hz": 44100,
+      "bit_depth": 16,
+      "bitrate_kbps": 320,
+      "channels": 2,
+      "duration_sec": 258.29,
+      "size_bytes": 10334085,
+      "measure_timings": [
+        {
+          "measure": 1,
+          "startSec": 23.226,
+          "endSec": 24.183
+        },
+        {
+          "measure": 2,
+          "startSec": 24.183,
+          "endSec": 27.054
+        },
+        {
+          "measure": 3,
+          "startSec": 27.054,
+          "endSec": 29.925
+        },
+        {
+          "measure": 4,
+          "startSec": 29.925,
+          "endSec": 32.796
+        },
+        {
+          "measure": 5,
+          "startSec": 32.796,
+          "endSec": 35.667
+        },
+        {
+          "measure": 6,
+          "startSec": 35.667,
+          "endSec": 38.538
+        },
+        {
+          "measure": 7,
+          "startSec": 38.538,
+          "endSec": 41.409
+        },
+        {
+          "measure": 8,
+          "startSec": 41.409,
+          "endSec": 44.28
+        },
+        {
+          "measure": 9,
+          "startSec": 44.28,
+          "endSec": 47.152
+        },
+        {
+          "measure": 10,
+          "startSec": 47.152,
+          "endSec": 50.023
+        },
+        {
+          "measure": 11,
+          "startSec": 50.023,
+          "endSec": 52.894
+        },
+        {
+          "measure": 12,
+          "startSec": 52.894,
+          "endSec": 55.765
+        },
+        {
+          "measure": 13,
+          "startSec": 55.765,
+          "endSec": 58.636
+        },
+        {
+          "measure": 14,
+          "startSec": 58.636,
+          "endSec": 61.507
+        },
+        {
+          "measure": 15,
+          "startSec": 61.507,
+          "endSec": 64.378
+        },
+        {
+          "measure": 16,
+          "startSec": 64.378,
+          "endSec": 69.163
+        },
+        {
+          "measure": 1,
+          "startSec": 80.189,
+          "endSec": 81.107
+        },
+        {
+          "measure": 2,
+          "startSec": 81.107,
+          "endSec": 83.862
+        },
+        {
+          "measure": 3,
+          "startSec": 83.862,
+          "endSec": 86.617
+        },
+        {
+          "measure": 4,
+          "startSec": 86.617,
+          "endSec": 89.372
+        },
+        {
+          "measure": 5,
+          "startSec": 89.372,
+          "endSec": 92.127
+        },
+        {
+          "measure": 6,
+          "startSec": 92.127,
+          "endSec": 94.882
+        },
+        {
+          "measure": 7,
+          "startSec": 94.882,
+          "endSec": 97.637
+        },
+        {
+          "measure": 8,
+          "startSec": 97.637,
+          "endSec": 100.391
+        },
+        {
+          "measure": 9,
+          "startSec": 100.391,
+          "endSec": 103.146
+        },
+        {
+          "measure": 10,
+          "startSec": 103.146,
+          "endSec": 105.901
+        },
+        {
+          "measure": 11,
+          "startSec": 105.901,
+          "endSec": 108.656
+        },
+        {
+          "measure": 12,
+          "startSec": 108.656,
+          "endSec": 111.411
+        },
+        {
+          "measure": 13,
+          "startSec": 111.411,
+          "endSec": 114.166
+        },
+        {
+          "measure": 14,
+          "startSec": 114.166,
+          "endSec": 116.921
+        },
+        {
+          "measure": 15,
+          "startSec": 116.921,
+          "endSec": 119.676
+        },
+        {
+          "measure": 16,
+          "startSec": 119.676,
+          "endSec": 124.267
+        },
+        {
+          "measure": 1,
+          "startSec": 124.267,
+          "endSec": 125.16
+        },
+        {
+          "measure": 2,
+          "startSec": 125.16,
+          "endSec": 127.838
+        },
+        {
+          "measure": 3,
+          "startSec": 127.838,
+          "endSec": 130.517
+        },
+        {
+          "measure": 4,
+          "startSec": 130.517,
+          "endSec": 133.196
+        },
+        {
+          "measure": 5,
+          "startSec": 133.196,
+          "endSec": 135.874
+        },
+        {
+          "measure": 6,
+          "startSec": 135.874,
+          "endSec": 138.553
+        },
+        {
+          "measure": 7,
+          "startSec": 138.553,
+          "endSec": 141.231
+        },
+        {
+          "measure": 8,
+          "startSec": 141.231,
+          "endSec": 143.91
+        },
+        {
+          "measure": 9,
+          "startSec": 143.91,
+          "endSec": 146.588
+        },
+        {
+          "measure": 10,
+          "startSec": 146.588,
+          "endSec": 149.267
+        },
+        {
+          "measure": 11,
+          "startSec": 149.267,
+          "endSec": 151.945
+        },
+        {
+          "measure": 12,
+          "startSec": 151.945,
+          "endSec": 154.624
+        },
+        {
+          "measure": 13,
+          "startSec": 154.624,
+          "endSec": 157.303
+        },
+        {
+          "measure": 14,
+          "startSec": 157.303,
+          "endSec": 159.981
+        },
+        {
+          "measure": 15,
+          "startSec": 159.981,
+          "endSec": 162.66
+        },
+        {
+          "measure": 16,
+          "startSec": 162.66,
+          "endSec": 167.124
+        },
+        {
+          "measure": 1,
+          "startSec": 177.514,
+          "endSec": 178.415
+        },
+        {
+          "measure": 2,
+          "startSec": 178.415,
+          "endSec": 181.117
+        },
+        {
+          "measure": 3,
+          "startSec": 181.117,
+          "endSec": 183.819
+        },
+        {
+          "measure": 4,
+          "startSec": 183.819,
+          "endSec": 186.521
+        },
+        {
+          "measure": 5,
+          "startSec": 186.521,
+          "endSec": 189.223
+        },
+        {
+          "measure": 6,
+          "startSec": 189.223,
+          "endSec": 191.926
+        },
+        {
+          "measure": 7,
+          "startSec": 191.926,
+          "endSec": 194.628
+        },
+        {
+          "measure": 8,
+          "startSec": 194.628,
+          "endSec": 197.33
+        },
+        {
+          "measure": 9,
+          "startSec": 197.33,
+          "endSec": 200.032
+        },
+        {
+          "measure": 10,
+          "startSec": 200.032,
+          "endSec": 202.734
+        },
+        {
+          "measure": 11,
+          "startSec": 202.734,
+          "endSec": 205.437
+        },
+        {
+          "measure": 12,
+          "startSec": 205.437,
+          "endSec": 208.139
+        },
+        {
+          "measure": 13,
+          "startSec": 208.139,
+          "endSec": 210.841
+        },
+        {
+          "measure": 14,
+          "startSec": 210.841,
+          "endSec": 213.543
+        },
+        {
+          "measure": 15,
+          "startSec": 213.543,
+          "endSec": 216.245
+        },
+        {
+          "measure": 16,
+          "startSec": 216.245,
+          "endSec": 220.749
+        }
+      ],
+      "audio_copyright_status": "verified_open_production",
+      "audio_license": "AI Worship Orchestration Studio 자체 제작 마스터링 음원 (CC0) · MuseScore_General_HQ / VSCO 2.1.1 Strings (CC0/MIT)",
+      "audio_copyright_source": "음원 제작: 로컬 Python 오케스트라 편곡 스튜디오 (44.1kHz/16-bit WAV -> 320kbps MP3, EBU R128 -14.5 LUFS 마스터링) · 악기 샘플: MuseScore_General_Full.sf3 (VSCO 2.1.1 CC0 + Splendid Grand PD, MIT License)"
     }
   ],
   "pd-holy-holy-holy": [

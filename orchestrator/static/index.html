@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Christian Worship Orchestration Studio</title>
+  <style>
+    :root {
+      --bg: #12110f;
+      --surface: #1c1916;
+      --subtle: #26221d;
+      --border: #363029;
+      --text: #efe9df;
+      --muted: #a69b8d;
+      --accent: #d4a36a;
+      --accent-soft: rgba(212, 163, 106, 0.16);
+      --sage: #6fb287;
+      --danger: #e0766c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Pretendard", "Noto Sans KR", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      padding: 18px 24px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    header h1 { margin: 0; font-size: 19px; letter-spacing: -0.02em; }
+    .badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 4px 10px; border-radius: 999px;
+      background: var(--accent-soft); color: var(--accent);
+      font-size: 12px; font-weight: 700;
+    }
+    main {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 20px;
+      display: grid;
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      gap: 16px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .col-12 { grid-column: span 12; }
+    .col-6 { grid-column: span 6; }
+    .col-5 { grid-column: span 5; }
+    .col-7 { grid-column: span 7; }
+    @media (max-width: 880px) {
+      .col-6, .col-5, .col-7 { grid-column: span 12; }
+    }
+    h2 { margin: 0; font-size: 15.5px; color: var(--accent); }
+    .muted { color: var(--muted); font-size: 13px; }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    input[type="text"], input[type="number"], select, textarea {
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--subtle);
+      color: var(--text);
+      font-size: 13.5px;
+      font-family: inherit;
+    }
+    button, .btn-link {
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      padding: 9px 14px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--subtle);
+      color: var(--text);
+      font-size: 13px; font-weight: 700;
+      cursor: pointer; text-decoration: none;
+    }
+    button.primary {
+      background: var(--accent); color: #16130f; border-color: var(--accent);
+    }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .preset-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr)); gap: 8px;
+    }
+    .preset-btn {
+      flex-direction: column; align-items: flex-start; text-align: left; padding: 11px;
+      gap: 4px;
+    }
+    .preset-btn.active {
+      border-color: var(--accent); background: var(--accent-soft);
+    }
+    .inst-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 8px;
+    }
+    .inst-chip {
+      display: flex; align-items: flex-start; gap: 8px;
+      padding: 9px 10px; border-radius: 10px;
+      border: 1px solid var(--border); background: var(--subtle);
+      cursor: pointer; font-size: 12.5px;
+    }
+    .inst-chip input { margin-top: 2px; accent-color: var(--accent); }
+    .score-box {
+      background: #fdfaf4; color: #1a1714;
+      border-radius: 10px; padding: 12px;
+      max-height: 360px; overflow: auto;
+    }
+    .score-box svg { width: 100%; height: auto; display: block; }
+    .section-timeline {
+      display: flex; flex-wrap: wrap; gap: 7px;
+    }
+    .sec-pill {
+      padding: 6px 10px; border-radius: 9px;
+      background: var(--subtle); border: 1px solid var(--border);
+      font-size: 12px; cursor: pointer;
+    }
+    .mixer-row {
+      display: grid; grid-template-columns: 140px 1fr 48px 56px; gap: 10px; align-items: center;
+      padding: 7px 10px; border-radius: 9px; background: var(--subtle);
+      font-size: 12.5px;
+    }
+    .audit-ok { color: var(--sage); font-weight: 700; }
+    .audit-fail { color: var(--danger); font-weight: 700; }
+    .status-bar {
+      padding: 10px 12px; border-radius: 10px; background: var(--subtle);
+      font-size: 13px; border-left: 3px solid var(--accent);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>AI Christian Worship Orchestration Studio</h1>
+      <div class="muted" id="sf-info">오픈소스 오케스트라 음원 엔진 초기화 중...</div>
+    </div>
+    <span class="badge">100% Local · Open-Source · No Paid APIs</span>
+  </header>
+
+  <main>
+    <!-- 1. Input Upload / Direct Melody -->
+    <section class="card col-5">
+      <h2>1. 찬양곡 입력 (MusicXML · MIDI · 직접 멜로디)</h2>
+      <div class="row">
+        <button class="primary" id="btn-load-ag" type="button">Amazing Grace (검증된 퍼블릭 도메인) 불러오기</button>
+      </div>
+      <div>
+        <label class="muted">MusicXML (.musicxml / .xml / .mxl) 또는 MIDI (.mid) 파일 업로드</label>
+        <input id="file-input" type="file" accept=".musicxml,.xml,.mxl,.mid,.midi" style="margin-top:6px" />
+      </div>
+      <details>
+        <summary class="muted" style="cursor:pointer;font-weight:700">또는 직접 멜로디 음표 입력</summary>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:10px">
+          <div class="row">
+            <input id="dm-title" type="text" value="My Worship Melody" placeholder="곡 제목" style="flex:2" />
+            <input id="dm-key" type="text" value="G" placeholder="조성 (G, C, F)" style="flex:1" />
+            <input id="dm-time" type="text" value="3/4" placeholder="박자 (3/4, 4/4)" style="flex:1" />
+          </div>
+          <textarea id="dm-notes" rows="3" placeholder="예: D4:1 G4:2 B4:0.5 G4:0.5 B4:2 A4:1 G4:2 E4:1 D4:2">D4:1 G4:2 B4:0.5 G4:0.5 B4:2 A4:1 G4:2 E4:1 D4:2 D4:1 G4:2 B4:0.5 G4:0.5 B4:2 A4:1 D5:3</textarea>
+          <button id="btn-dm-parse" type="button">직접 멜로디 분석</button>
+        </div>
+      </details>
+      <div id="piece-summary" class="status-bar">곡을 불러오면 조성, 박자, 마디 수, 화성 분석 결과가 표시됩니다.</div>
+    </section>
+
+    <!-- 2. Original Score Preview -->
+    <section class="card col-7">
+      <h2>2. 원곡 악보 미리보기</h2>
+      <div id="score-preview" class="score-box">
+        <div style="color:#6c6257;font-size:13px">MusicXML 파일을 불러오면 악보 요약과 원곡 구조가 표시됩니다.</div>
+      </div>
+    </section>
+
+    <!-- 3. Style Presets -->
+    <section class="card col-12">
+      <div class="row" style="justify-content:space-between">
+        <h2>3. 오케스트라 스타일 프리셋 선택</h2>
+        <div class="row">
+          <label class="muted">목표 연주 길이(분):</label>
+          <input id="target-min" type="number" min="1.5" max="5.5" step="0.1" value="4.35" style="width:86px" />
+        </div>
+      </div>
+      <div id="preset-grid" class="preset-grid"></div>
+    </section>
+
+    <!-- 4. 10-Instrument Selector -->
+    <section class="card col-12">
+      <div class="row" style="justify-content:space-between">
+        <h2>4. 오케스트라 악기 구성 선택 (10개 파트)</h2>
+        <div class="row">
+          <button id="btn-inst-all" type="button">전체 선택</button>
+          <button id="btn-inst-preset" type="button">프리셋 기본값</button>
+        </div>
+      </div>
+      <div id="inst-grid" class="inst-grid"></div>
+      <div class="row" style="justify-content:flex-end;margin-top:6px">
+        <button id="btn-run" class="primary" type="button" disabled style="padding:12px 22px;font-size:14.5px">
+          5. 자동 오케스트라 편곡 및 마스터링 실행
+        </button>
+      </div>
+      <div id="run-status" class="status-bar" style="display:none"></div>
+    </section>
+
+    <!-- 6-8. Playback, Stem Mixer, Quality Audit & Downloads -->
+    <section class="card col-12" id="result-panel" style="display:none">
+      <h2>6. 편곡 결과 미리 듣기 · 구간 구조 · 품질 검증</h2>
+      <audio id="mix-audio" controls style="width:100%"></audio>
+      <div id="section-timeline" class="section-timeline"></div>
+      <div id="audit-summary" class="status-bar"></div>
+
+      <h2 style="margin-top:8px">7. 악기별 실시간 볼륨 믹서 (개별 스템)</h2>
+      <div class="row">
+        <button id="btn-stem-play" class="primary" type="button">개별 스템 동기화 재생</button>
+        <button id="btn-stem-stop" type="button">정지</button>
+        <button id="btn-remix" type="button">조절한 볼륨으로 WAV · MP3 재마스터링</button>
+      </div>
+      <div id="stem-mixer" style="display:flex;flex-direction:column;gap:7px"></div>
+
+      <h2 style="margin-top:8px">8. 결과 파일 저장 및 성경 앱 연동</h2>
+      <div id="download-links" class="row"></div>
+    </section>
+  </main>
+
+  <script>
+    let studioInfo = null;
+    let activePieceId = null;
+    let activeStyleId = 'cinematic_epic';
+    let activeJob = null;
+    let stemVols = {};
+
+    // Web Audio API synchronized stem mixer
+    let audioCtx = null;
+    let stemSources = [];
+    let stemGains = {};
+
+    async function init() {
+      const res = await fetch('/api/info');
+      studioInfo = await res.json();
+      document.getElementById('sf-info').textContent =
+        `음원 엔진: FluidSynth + ${studioInfo.soundfont.name} (${studioInfo.soundfont.license})`;
+      renderPresets();
+      renderInstruments(studioInfo.styles[0].default_instruments);
+    }
+
+    function renderPresets() {
+      const box = document.getElementById('preset-grid');
+      box.innerHTML = '';
+      studioInfo.styles.forEach((st) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `preset-btn ${st.id === activeStyleId ? 'active' : ''}`;
+        btn.innerHTML = `<strong>${st.name_en}</strong><span class="muted">${st.name_ko}</span><span class="muted" style="font-size:11.5px">${st.description_ko}</span>`;
+        btn.onclick = () => {
+          activeStyleId = st.id;
+          renderPresets();
+          renderInstruments(st.default_instruments);
+        };
+        box.appendChild(btn);
+      });
+    }
+
+    function renderInstruments(checkedIds) {
+      const set = new Set(checkedIds);
+      const box = document.getElementById('inst-grid');
+      box.innerHTML = '';
+      studioInfo.instruments.forEach((inst) => {
+        const lbl = document.createElement('label');
+        lbl.className = 'inst-chip';
+        lbl.innerHTML = `<input type="checkbox" value="${inst.id}" ${set.has(inst.id) ? 'checked' : ''} /><div><strong>${inst.name_en}</strong><div class="muted" style="font-size:11.5px">${inst.name_ko} · ${inst.role_ko}</div></div>`;
+        box.appendChild(lbl);
+      });
+    }
+
+    function getSelectedInstruments() {
+      return Array.from(document.querySelectorAll('#inst-grid input[type="checkbox"]:checked')).map((el) => el.value);
+    }
+
+    function showLoadedPiece(data) {
+      activePieceId = data.piece_id;
+      const s = data.summary;
+      document.getElementById('piece-summary').innerHTML =
+        `<strong>${s.title}</strong> (${s.composer}) · 조성 <strong>${s.key}</strong> · 박자 <strong>${s.time_signature}</strong> · 템포 ${s.tempo_bpm} BPM · 원곡 ${s.stanza_bars}마디 · 멜로디 ${s.melody_note_count}음표 · 화성 ${s.chord_count}구간`;
+      document.getElementById('btn-run').disabled = false;
+
+      const preview = document.getElementById('score-preview');
+      if (data.raw_musicxml) {
+        const escaped = data.raw_musicxml.slice(0, 1800).replace(/</g, '&lt;');
+        preview.innerHTML = `<div style="font-size:13px;margin-bottom:8px"><strong>MusicXML 로드 완료</strong> — ${s.title} (${s.key}, ${s.time_signature}, ${s.melody_note_count} 멜로디 음표)</div><pre style="margin:0;font-size:11px;white-space:pre-wrap;color:#4a433b">${escaped}...</pre>`;
+      } else {
+        preview.innerHTML = `<div style="font-size:13px"><strong>직접 입력 / MIDI 로드 완료</strong> — ${s.title} (${s.key}, ${s.time_signature}, ${s.melody_note_count} 멜로디 음표)</div>`;
+      }
+    }
+
+    document.getElementById('btn-load-ag').onclick = async () => {
+      const res = await fetch('/api/load-sample/amazing_grace_pd', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) return alert(data.detail || '로드 실패');
+      showLoadedPiece(data);
+    };
+
+    document.getElementById('file-input').onchange = async (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      const fd = new FormData();
+      fd.append('file', f);
+      const res = await fetch('/api/upload', { method: 'POST', body: fd });
+      const data = await res.json();
+      if (!res.ok) return alert(data.detail || '업로드 실패');
+      showLoadedPiece(data);
+    };
+
+    document.getElementById('btn-dm-parse').onclick = async () => {
+      const res = await fetch('/api/direct-melody', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: document.getElementById('dm-title').value,
+          key_name: document.getElementById('dm-key').value,
+          time_sig: document.getElementById('dm-time').value,
+          melody_text: document.getElementById('dm-notes').value,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) return alert(data.detail || '멜로디 분석 실패');
+      showLoadedPiece(data);
+    };
+
+    document.getElementById('btn-inst-all').onclick = () =>
+      renderInstruments(studioInfo.instruments.map((i) => i.id));
+    document.getElementById('btn-inst-preset').onclick = () => {
+      const st = studioInfo.styles.find((s) => s.id === activeStyleId) || studioInfo.styles[0];
+      renderInstruments(st.default_instruments);
+    };
+
+    document.getElementById('btn-run').onclick = async () => {
+      if (!activePieceId) return;
+      const status = document.getElementById('run-status');
+      status.style.display = 'block';
+      status.textContent = '10개 악기 파트 편곡 · FluidSynth 개별 스템 렌더링 · 콘서트홀 리버브 믹싱 · EBU R128 마스터링 진행 중... (약 20~40초 소요)';
+      document.getElementById('btn-run').disabled = true;
+      try {
+        const res = await fetch('/api/orchestrate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            piece_id: activePieceId,
+            style_id: activeStyleId,
+            selected_instruments: getSelectedInstruments(),
+            target_minutes: parseFloat(document.getElementById('target-min').value) || 4.35,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || '편곡 실패');
+        activeJob = data;
+        status.textContent = `완료! 연주 길이 ${Math.floor(data.duration_sec / 60)}:${String(Math.floor(data.duration_sec % 60)).padStart(2, '0')} · ${data.stems.length}개 악기 스템 생성 및 마스터링 완료`;
+        renderJobResult(data);
+      } catch (err) {
+        status.textContent = '오류: ' + err.message;
+      } finally {
+        document.getElementById('btn-run').disabled = false;
+      }
+    };
+
+    function renderJobResult(job) {
+      document.getElementById('result-panel').style.display = 'flex';
+      const audio = document.getElementById('mix-audio');
+      audio.src = job.files.mp3;
+
+      const tl = document.getElementById('section-timeline');
+      tl.innerHTML = '';
+      job.verification.sections.forEach((sec) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'sec-pill';
+        const mm = Math.floor(sec.start_sec / 60);
+        const ss = String(Math.floor(sec.start_sec % 60)).padStart(2, '0');
+        b.textContent = `${sec.name} (${sec.dynamic}) · ${mm}:${ss}`;
+        b.onclick = () => { audio.currentTime = sec.start_sec; audio.play(); };
+        tl.appendChild(b);
+      });
+
+      const audit = document.getElementById('audit-summary');
+      audit.innerHTML = job.verification.checks
+        .map((c) => `<div class="${c.passed ? 'audit-ok' : 'audit-fail'}">${c.passed ? '✓' : '✗'} ${c.label_ko}</div>`)
+        .join('');
+
+      stemVols = {};
+      const mixer = document.getElementById('stem-mixer');
+      mixer.innerHTML = '';
+      job.stems.forEach((st) => {
+        stemVols[st.id] = 1.0;
+        const row = document.createElement('div');
+        row.className = 'mixer-row';
+        row.innerHTML = `
+          <div><strong>${st.name_en}</strong><div class="muted" style="font-size:11px">${st.name_ko}</div></div>
+          <input type="range" min="0" max="1.6" step="0.05" value="1.0" data-inst="${st.id}" />
+          <span id="val-${st.id}">100%</span>
+          <a class="btn-link" href="${st.url}" download style="padding:4px 8px;font-size:11px">WAV</a>
+        `;
+        row.querySelector('input').oninput = (ev) => {
+          const v = parseFloat(ev.target.value);
+          stemVols[st.id] = v;
+          document.getElementById(`val-${st.id}`).textContent = `${Math.round(v * 100)}%`;
+          if (stemGains[st.id]) stemGains[st.id].gain.value = v;
+        };
+        mixer.appendChild(row);
+      });
+
+      const dl = document.getElementById('download-links');
+      dl.innerHTML = `
+        <a class="btn-link" href="${job.files.wav}" download>WAV 저장 (44.1kHz / 16-bit)</a>
+        <a class="btn-link" href="${job.files.mp3}" download>MP3 저장 (320kbps)</a>
+        <a class="btn-link" href="${job.files.midi}" download>MIDI 저장</a>
+        <a class="btn-link" href="${job.files.musicxml}" download>MusicXML 총보 저장</a>
+        <button id="btn-export-app" class="primary" type="button">성경 앱 찬송가 라이브러리에 내보내기</button>
+      `;
+      document.getElementById('btn-export-app').onclick = async () => {
+        const res = await fetch(`/api/jobs/${job.job_id}/export-bible-app?filename=${encodeURIComponent(job.job_id + '.mp3')}`, { method: 'POST' });
+        const out = await res.json();
+        alert(out.ok ? `성경 앱에 저장되었습니다: ${out.bible_app_url}` : '내보내기 실패');
+      };
+    }
+
+    function stopStems() {
+      stemSources.forEach((s) => { try { s.stop(); } catch {} });
+      stemSources = [];
+      stemGains = {};
+    }
+
+    document.getElementById('btn-stem-stop').onclick = stopStems;
+    document.getElementById('btn-stem-play').onclick = async () => {
+      if (!activeJob) return;
+      stopStems();
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      await audioCtx.resume();
+      const decoded = await Promise.all(
+        activeJob.stems.map(async (st) => {
+          const buf = await (await fetch(st.url)).arrayBuffer();
+          return { id: st.id, audioBuf: await audioCtx.decodeAudioData(buf) };
+        })
+      );
+      const startAt = audioCtx.currentTime + 0.1;
+      decoded.forEach(({ id, audioBuf }) => {
+        const src = audioCtx.createBufferSource();
+        src.buffer = audioBuf;
+        const g = audioCtx.createGain();
+        g.gain.value = stemVols[id] ?? 1.0;
+        src.connect(g).connect(audioCtx.destination);
+        src.start(startAt);
+        stemSources.push(src);
+        stemGains[id] = g;
+      });
+    };
+
+    document.getElementById('btn-remix').onclick = async () => {
+      if (!activeJob) return;
+      const btn = document.getElementById('btn-remix');
+      btn.disabled = true;
+      btn.textContent = '재마스터링 중...';
+      try {
+        const res = await fetch(`/api/jobs/${activeJob.job_id}/remix`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ stem_volumes: stemVols }),
+        });
+        const out = await res.json();
+        if (out.ok) {
+          document.getElementById('mix-audio').src = out.mp3;
+          alert('새 볼륨 밸런스로 WAV / MP3 재마스터링이 완료되었습니다.');
+        }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '조절한 볼륨으로 WAV · MP3 재마스터링';
+      }
+    };
+
+    init();
+  </script>
+</body>
+</html>

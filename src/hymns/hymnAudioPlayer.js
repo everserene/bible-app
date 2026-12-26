@@ -169,7 +169,12 @@ export class HymnAudioPlayer {
 
   getTotalMeasures() {
     if (Array.isArray(this.track?.measure_timings) && this.track.measure_timings.length > 0) {
-      return this.track.measure_timings.length;
+      let maxM = 1;
+      for (let i = 0; i < this.track.measure_timings.length; i += 1) {
+        const m = Number(this.track.measure_timings[i]?.measure) || 1;
+        if (m > maxM) maxM = m;
+      }
+      return maxM;
     }
     return Math.max(1, this.hymn?.score?.measures?.length || 1);
   }

@@ -22,3 +22,12 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Orchestration Studio heavy intermediate WAVs & stems (keep quality_report.json & inputs)
+orchestrator/outputs/*
+!orchestrator/outputs/amazing_grace_orchestra/
+orchestrator/outputs/amazing_grace_orchestra/*
+!orchestrator/outputs/amazing_grace_orchestra/quality_report.json
+orchestrator/**/__pycache__/
+*.pyc
+

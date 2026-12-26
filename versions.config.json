@@ -1,7 +1,13 @@
 {
-  "latestVersion": "v48",
-  "latestSummary": "내 교회 허브 + 산호세 새누리교회 기본 프리셋(프로필 출석 교회 선택/직접 등록, 설교 말씀 구절 1탭 바로가기, 설교·말씀기록, 프로그램 신청기한 D-Day 마감 임박 알림, 교회 소식 관리 및 JSON 백업)",
+  "latestVersion": "v49",
+  "latestSummary": "AI 찬양 오케스트라 자동 편곡 스튜디오(Python 10악기 편곡·FluidSynth MuseScore_General_HQ·콘서트홀 리버브·웹 대시보드) + Amazing Grace 4:18 풀 오케스트라(320kbps) 찬송가 악보·묵상 BGM 오프라인 통합",
   "archived": [
+    {
+      "id": "v48",
+      "commit": "b38baa5",
+      "label": "v48",
+      "summary": "내 교회 허브 + 산호세 새누리교회 기본 프리셋(프로필 출석 교회 선택/직접 등록, 설교 말씀 구절 1탭 바로가기, 설교·말씀기록, 프로그램 신청기한 D-Day 마감 임박 알림, 교회 소식 관리 및 JSON 백업)"
+    },
     {
       "id": "v47",
       "commit": "b49c0d9",
