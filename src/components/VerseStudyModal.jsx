@@ -19,6 +19,8 @@ import {
   askGeminiBibleStudy,
   fetchStrongDefinition,
   fetchVerseStudyBundle,
+  loadCachedAiStudyMessages,
+  saveCachedAiStudyMessages,
 } from '../utils/studyApi';
 
 const QUICK_AI_PROMPTS = [
@@ -140,7 +142,7 @@ export default function VerseStudyModal({
   const [modelDraft, setModelDraft] = useState(geminiConfig?.model || 'gemini-3.5-flash-lite');
   const [showApiPanel, setShowApiPanel] = useState(Boolean(geminiConfig?.apiKey));
   const [editingKey, setEditingKey] = useState(false);
-  const [aiMessages, setAiMessages] = useState([]);
+  const [aiMessagesByKey, setAiMessagesByKey] = useState({});
   const [aiInput, setAiInput] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState('');
@@ -150,6 +152,11 @@ export default function VerseStudyModal({
   const bookMeta = BOOKS_META[bookId];
   const isOT = bookMeta?.testament === 'OT';
   const hasApiKey = Boolean(geminiConfig?.apiKey);
+
+  const aiMessages = useMemo(
+    () => aiMessagesByKey[verseKey] ?? loadCachedAiStudyMessages(verseKey),
+    [aiMessagesByKey, verseKey]
+  );
 
   // Fetch WEB + KJV + WLCa/SBLGNT for the selected verse
   useEffect(() => {
@@ -256,12 +263,21 @@ export default function VerseStudyModal({
       await handleOpenInGeminiApp(cleanPrompt, 'custom', true);
       return;
     }
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setTab('ai');
+      setShowApiPanel(true);
+      setAiError(
+        '오프라인 상태에서는 새 AI 질문을 보낼 수 없습니다. 이전에 확인한 해설은 오프라인에서도 그대로 열람할 수 있습니다.'
+      );
+      return;
+    }
 
     setTab('ai');
     setShowApiPanel(true);
     setAiError('');
-    const nextHistory = [...aiMessages, { role: 'user', text: cleanPrompt }];
-    setAiMessages(nextHistory);
+    const currentHistory = aiMessages;
+    const nextHistory = [...currentHistory, { role: 'user', text: cleanPrompt }];
+    setAiMessagesByKey((prev) => ({ ...prev, [verseKey]: nextHistory }));
     setAiInput('');
     setAiLoading(true);
 
@@ -270,10 +286,12 @@ export default function VerseStudyModal({
         apiKey: geminiConfig.apiKey,
         model: geminiConfig.model || 'gemini-3.5-flash-lite',
         verseContext,
-        history: aiMessages,
+        history: currentHistory,
         userPrompt: cleanPrompt,
       });
-      setAiMessages([...nextHistory, { role: 'model', text: reply }]);
+      const completed = [...nextHistory, { role: 'model', text: reply }];
+      setAiMessagesByKey((prev) => ({ ...prev, [verseKey]: completed }));
+      saveCachedAiStudyMessages(verseKey, completed);
     } catch (err) {
       setAiError(err?.message || 'Gemini AI 호출 중 오류가 발생했습니다.');
     } finally {

@@ -1106,8 +1106,10 @@ export default function PraiseView({
           }
         }
 
-        // Engine 1: AudD acoustic audio fingerprinting (works even on pure 4-second instrumental intros!)
-        if (auddToken) {
+        const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+
+        // Engine 1: AudD acoustic audio fingerprinting (skip immediately when offline)
+        if (auddToken && !isOffline) {
           setStatusMsg('음원 오디오 지문(전주·반주 파형)으로 곡을 찾는 중...');
           try {
             const auddHit = await identifyPraiseWithAudD({
@@ -1128,10 +1130,14 @@ export default function PraiseView({
           }
         }
 
-        // Engine 2: On-Device Hybrid AI (WebGPU Whisper on vocal-extracted PCM + Chrome Built-in Gemini Nano)
+        // Engine 2: On-Device Hybrid AI (WebGPU/WASM Whisper + Chrome Built-in Gemini Nano)
+        // When offline, automatically reuse cached Whisper model even if the toggle wasn't left on!
         let onDeviceLyrics = '';
         let onDeviceModelLabel = '';
-        if (onDeviceEnabled) {
+        const shouldRunOnDevice =
+          (onDeviceEnabled && (!isOffline || modelCachedOnDisk || deviceCaps?.chromeNanoAudio === 'available')) ||
+          (isOffline && modelCachedOnDisk);
+        if (shouldRunOnDevice) {
           // 2a. Try Chrome Built-in AI (Gemini Nano audio) directly when available
           if (deviceCaps?.chromeNanoAudio === 'available') {
             setStatusMsg('온디바이스 Chrome 내장 AI(Gemini Nano)가 오디오를 듣는 중...');
@@ -1150,9 +1156,13 @@ export default function PraiseView({
 
           // 2b. Run On-Device Whisper (WebGPU GPU / WASM) on vocal-extracted 16kHz PCM
           const pcmForWhisper = prepared?.vocalPcm || prepared?.monoPcm;
-          if (pcmForWhisper && !onDeviceLyrics) {
+          if (pcmForWhisper && !onDeviceLyrics && (!isOffline || modelCachedOnDisk)) {
             try {
-              setStatusMsg('온디바이스 AI(Whisper)가 보이스 가사를 추출 중...');
+              setStatusMsg(
+                isOffline
+                  ? '오프라인 온디바이스 AI(Whisper)가 보이스 가사를 추출 중...'
+                  : '온디바이스 AI(Whisper)가 보이스 가사를 추출 중...'
+              );
               const res = await transcribePraiseOnDevice({
                 pcm16k: pcmForWhisper,
                 signal: ctrl.signal,
@@ -1226,12 +1236,12 @@ export default function PraiseView({
                 status: 'error',
                 error: odErr?.message || '온디바이스 실행 오류',
               }));
-              // Seamlessly continue to cloud Gemini if configured
+              // Seamlessly continue to cloud Gemini if configured and online
             }
           }
 
-          // 2c. If no cloud Gemini API key, finish cleanly with Chrome Nano text or Whisper lyrics
-          if (!geminiConfig?.apiKey) {
+          // 2c. If offline or no cloud Gemini API key, finish cleanly with local/on-device results
+          if (isOffline || !geminiConfig?.apiKey) {
             if (onDeviceLyrics) {
               const nanoFromText = await identifyPraiseWithChromeNano({ lyrics: onDeviceLyrics });
               if (ctrl.signal.aborted) return;
@@ -1243,7 +1253,9 @@ export default function PraiseView({
                 {
                   title: '',
                   heardLyrics: onDeviceLyrics,
-                  audioDescription: `온디바이스 보이스 가사 추출 완료 (${onDeviceModelLabel})`,
+                  audioDescription: isOffline
+                    ? `오프라인 온디바이스 가사 추출 완료 (${onDeviceModelLabel})`
+                    : `온디바이스 보이스 가사 추출 완료 (${onDeviceModelLabel})`,
                   vocalFilterUsed: true,
                   usedModel: onDeviceModelLabel,
                   source: 'on-device-whisper',
@@ -1252,25 +1264,29 @@ export default function PraiseView({
               );
             } else {
               setAudioDiag({
-                audioDescription: '온디바이스 보이스 추출에서 뚜렷한 가사가 감지되지 않았습니다 (전주이거나 반주가 너무 클 수 있음).',
+                audioDescription: isOffline
+                  ? '오프라인 전주·보이스 분석에서 내 악보/기본 찬송가와 일치하는 가사가 감지되지 않았습니다.'
+                  : '온디바이스 보이스 추출에서 뚜렷한 가사가 감지되지 않았습니다 (전주이거나 반주가 너무 클 수 있음).',
                 isInstrumental: true,
                 vocalFilterUsed: true,
-                usedModel: onDeviceModelLabel || 'On-Device Whisper',
+                usedModel: onDeviceModelLabel || 'On-Device Whisper (오프라인)',
                 finishReason: '',
                 peakPct,
                 candidates: [],
                 source: 'on-device-whisper',
               });
               setStatusMsg(
-                '온디바이스 AI가 가사를 감지하지 못했습니다. 가사가 또렷한 구간을 가까이 들려주시거나 무료 Gemini AI 키를 함께 연결해 보세요.'
+                isOffline
+                  ? '오프라인 모드: 등록된 전주나 내 악보/기본 찬송가에서 일치하는 곡을 찾지 못했습니다. (온라인에서는 Gemini AI로 모든 CCM 검색 가능)'
+                  : '온디바이스 AI가 가사를 감지하지 못했습니다. 가사가 또렷한 구간을 가까이 들려주시거나 무료 Gemini AI 키를 함께 연결해 보세요.'
               );
             }
             return;
           }
         }
 
-        // Engine 3: Cloud Gemini Audio (+ On-Device Whisper lyric hint boost + Auto Vocal Fallback + Search Grounding)
-        if (geminiConfig?.apiKey) {
+        // Engine 3: Cloud Gemini Audio (skip cleanly when offline)
+        if (geminiConfig?.apiKey && !isOffline) {
           let info = null;
           try {
             info = await identifyPraiseFromAudioWithGemini({
@@ -1316,21 +1332,29 @@ export default function PraiseView({
           applyAiPraiseResult(info, peakPct);
         } else {
           setAudioDiag({
-            audioDescription: auddToken
-              ? '오프라인 전주 매칭 및 AudD 음원 지문 DB에서 일치하는 곡을 찾지 못했습니다.'
-              : '오프라인 전주 지문·수록 찬송가(12곡)에서 일치하는 전주를 찾지 못했습니다.',
+            audioDescription: isOffline
+              ? '오프라인 상태입니다. 등록된 전주 지문·기본 찬송가(12곡)에서 일치하는 곡을 찾지 못했습니다.'
+              : auddToken
+                ? '오프라인 전주 매칭 및 AudD 음원 지문 DB에서 일치하는 곡을 찾지 못했습니다.'
+                : '오프라인 전주 지문·수록 찬송가(12곡)에서 일치하는 전주를 찾지 못했습니다.',
             isInstrumental: true,
             vocalFilterUsed: false,
-            usedModel: auddToken ? 'Intro Chroma + AudD' : 'On-Device Intro Chroma (오프라인)',
+            usedModel: isOffline
+              ? 'On-Device Intro Chroma (오프라인)'
+              : auddToken
+                ? 'Intro Chroma + AudD'
+                : 'On-Device Intro Chroma (오프라인)',
             finishReason: '',
             peakPct,
             candidates: [],
             source: 'on-device-intro',
           });
           setStatusMsg(
-            auddToken
-              ? '전주·음원 지문에서 일치하는 곡을 찾지 못했습니다. 스피커에 가까이 대고 다시 시도하거나 내 악보함에 6초 전주를 등록해 보세요.'
-              : '등록된 전주 지문·수록 찬송가(12곡)에서 일치하는 전주를 찾지 못했습니다. 내 악보함에서 6초 전주 지문을 등록하거나 무료 Gemini AI 키·온디바이스 AI를 켜보세요.'
+            isOffline
+              ? '오프라인 모드: 등록된 전주·기본 찬송가에서 일치하는 곡을 찾지 못했습니다. (온라인일 때 [온디바이스 AI] 모델을 받아두면 오프라인 가사 검색도 가능합니다)'
+              : auddToken
+                ? '전주·음원 지문에서 일치하는 곡을 찾지 못했습니다. 스피커에 가까이 대고 다시 시도하거나 내 악보함에 6초 전주를 등록해 보세요.'
+                : '등록된 전주 지문·수록 찬송가(12곡)에서 일치하는 전주를 찾지 못했습니다. 내 악보함에서 6초 전주 지문을 등록하거나 무료 Gemini AI 키·온디바이스 AI를 켜보세요.'
           );
         }
       } catch (err) {

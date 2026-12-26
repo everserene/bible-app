@@ -5,6 +5,55 @@
 const chapterCache = new Map();
 const dictCache = new Map();
 
+const STUDY_BUNDLE_CACHE_KEY = 'bible_study_bundle_cache_v1';
+const STRONG_DICT_CACHE_KEY = 'bible_strong_dict_cache_v1';
+const AI_STUDY_CACHE_KEY = 'bible_ai_study_cache_v1';
+
+function readLruStore(storageKey) {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return {};
+    const raw = window.localStorage.getItem(storageKey);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeLruEntry(storageKey, entryKey, value, maxEntries = 60) {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const store = readLruStore(storageKey);
+    delete store[entryKey];
+    store[entryKey] = { data: value, ts: Date.now() };
+    const keys = Object.keys(store);
+    if (keys.length > maxEntries) {
+      keys
+        .sort((a, b) => (store[a]?.ts || 0) - (store[b]?.ts || 0))
+        .slice(0, keys.length - maxEntries)
+        .forEach((k) => {
+          delete store[k];
+        });
+    }
+    window.localStorage.setItem(storageKey, JSON.stringify(store));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadCachedAiStudyMessages(verseKey) {
+  if (!verseKey) return [];
+  const store = readLruStore(AI_STUDY_CACHE_KEY);
+  const entry = store[verseKey]?.data;
+  return Array.isArray(entry) ? entry : [];
+}
+
+export function saveCachedAiStudyMessages(verseKey, messages) {
+  if (!verseKey || !Array.isArray(messages) || messages.length === 0) return;
+  writeLruEntry(AI_STUDY_CACHE_KEY, verseKey, messages.slice(-24), 60);
+}
+
 function stripHtmlTags(str) {
   return String(str || '')
     .replace(/<[^>]+>/g, '')
@@ -155,6 +204,14 @@ export async function fetchEnglishChapterMap(version, bookId, chapter) {
 export async function fetchVerseStudyBundle(bookId, chapter, verse) {
   const testament = bookId < 39 ? 'OT' : 'NT';
   const originalCode = testament === 'OT' ? 'WLCa' : 'SBLGNT';
+  const bundleKey = `${bookId}:${chapter}:${verse}`;
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+
+  const cachedStore = readLruStore(STUDY_BUNDLE_CACHE_KEY);
+  const cachedBundle = cachedStore[bundleKey]?.data || null;
+  if (isOffline && cachedBundle) {
+    return { ...cachedBundle, fromOfflineCache: true };
+  }
 
   const [webMap, kjvMap, origMap] = await Promise.all([
     fetchBollsChapter('WEB', bookId, chapter).catch(() => new Map()),
@@ -163,16 +220,27 @@ export async function fetchVerseStudyBundle(bookId, chapter, verse) {
   ]);
 
   const rawOrig = origMap.get(verse) || '';
-  const tokens = parseOriginalVerseTokens(rawOrig, testament);
+  const webText = cleanBibleMarkup(webMap.get(verse) || '');
+  const kjvText = cleanBibleMarkup(kjvMap.get(verse) || '');
 
-  return {
+  if (!rawOrig && !webText && !kjvText && cachedBundle) {
+    return { ...cachedBundle, fromOfflineCache: true };
+  }
+
+  const tokens = parseOriginalVerseTokens(rawOrig, testament);
+  const result = {
     testament,
     originalLangLabel: testament === 'OT' ? '히브리어 (WLC)' : '헬라어 (SBLGNT)',
-    webText: cleanBibleMarkup(webMap.get(verse) || ''),
-    kjvText: cleanBibleMarkup(kjvMap.get(verse) || ''),
+    webText,
+    kjvText,
     originalPlain: cleanBibleMarkup(rawOrig),
     tokens,
   };
+
+  if (webText || kjvText || rawOrig) {
+    writeLruEntry(STUDY_BUNDLE_CACHE_KEY, bundleKey, result, 80);
+  }
+  return result;
 }
 
 /**
@@ -230,23 +298,38 @@ export async function fetchStrongDefinition(strongCode) {
   if (!code) throw new Error('유효한 스트롱 번호가 아닙니다.');
   if (dictCache.has(code)) return dictCache.get(code);
 
-  const url = `https://bolls.life/dictionary-definition/BDBT/${encodeURIComponent(code)}/`;
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error(`원어 사전 조회 실패 (HTTP ${res.status})`);
-  }
-  const rows = await res.json();
-  const entry = Array.isArray(rows)
-    ? rows.find((r) => String(r.topic || '').toUpperCase() === code) || rows[0]
-    : null;
-
-  if (!entry || !entry.definition) {
-    throw new Error(`${code}에 대한 원어 사전 항목을 찾지 못했습니다.`);
+  const persisted = readLruStore(STRONG_DICT_CACHE_KEY)[code]?.data || null;
+  if (persisted && typeof navigator !== 'undefined' && navigator.onLine === false) {
+    dictCache.set(code, persisted);
+    return persisted;
   }
 
-  const parsed = parseBdbtDefinitionHtml(code, entry.definition);
-  dictCache.set(code, parsed);
-  return parsed;
+  try {
+    const url = `https://bolls.life/dictionary-definition/BDBT/${encodeURIComponent(code)}/`;
+    const res = await fetch(url);
+    if (!res.ok) {
+      throw new Error(`원어 사전 조회 실패 (HTTP ${res.status})`);
+    }
+    const rows = await res.json();
+    const entry = Array.isArray(rows)
+      ? rows.find((r) => String(r.topic || '').toUpperCase() === code) || rows[0]
+      : null;
+
+    if (!entry || !entry.definition) {
+      throw new Error(`${code}에 대한 원어 사전 항목을 찾지 못했습니다.`);
+    }
+
+    const parsed = parseBdbtDefinitionHtml(code, entry.definition);
+    dictCache.set(code, parsed);
+    writeLruEntry(STRONG_DICT_CACHE_KEY, code, parsed, 100);
+    return parsed;
+  } catch (err) {
+    if (persisted) {
+      dictCache.set(code, persisted);
+      return persisted;
+    }
+    throw err;
+  }
 }
 
 const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';

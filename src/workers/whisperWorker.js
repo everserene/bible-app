@@ -194,23 +194,32 @@ self.addEventListener('message', async (ev) => {
 
   if (type === 'transcribe') {
     const pcm = msg.pcm instanceof Float32Array ? msg.pcm : new Float32Array(msg.pcm || []);
+    const mode = msg.mode === 'follow' ? 'follow' : 'praise';
+    const maxNewTokens =
+      typeof msg.maxNewTokens === 'number' && msg.maxNewTokens > 0 ? msg.maxNewTokens : undefined;
     const started = performance.now();
 
     const runOnce = async () => {
       const asr = await getTranscriber(postProgress, postStage);
-      postStage(
-        `온디바이스 AI(${activeDevice === 'webgpu' ? 'WebGPU GPU' : 'SIMD WASM'})가 보이스 가사를 추출 중...`
-      );
-      return asr(pcm, {
+      if (mode !== 'follow') {
+        postStage(
+          `온디바이스 AI(${activeDevice === 'webgpu' ? 'WebGPU GPU' : 'SIMD WASM'})가 보이스 가사를 추출 중...`
+        );
+      }
+      const opts = {
         language: 'korean',
         task: 'transcribe',
-        chunk_length_s: 15,
-        stride_length_s: 3,
+        chunk_length_s: mode === 'follow' ? 8 : 15,
+        stride_length_s: mode === 'follow' ? 1 : 3,
         temperature: 0,
         condition_on_previous_text: false,
         no_repeat_ngram_size: 3,
         return_timestamps: false,
-      });
+      };
+      if (maxNewTokens) {
+        opts.max_new_tokens = maxNewTokens;
+      }
+      return asr(pcm, opts);
     };
 
     try {

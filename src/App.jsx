@@ -65,6 +65,7 @@ import { fetchChapterFromApi } from './utils/bibleApi';
 import { fetchEnglishChapterMap } from './utils/studyApi';
 import { pickSupportedAudioMime } from './utils/audioRecording';
 import { ChapterReadingTracker, snapCompletedWordEnd } from './utils/readingTracker';
+import { OfflineFollowSttSession } from './utils/offlineFollowStt';
 import { getRunningVersionId, verifyAndLaunchVersion } from './utils/versionManager';
 import ReaderView from './components/ReaderView';
 import BookPickerModal from './components/BookPickerModal';
@@ -197,6 +198,8 @@ export default function App() {
   const followTrackerChapterRef = useRef('');
   const followChapterEpochRef = useRef(0);
   const followLauncherRef = useRef(null);
+  const followOfflineSttRef = useRef(null);
+  const followOfflineModeRef = useRef(false);
 
   // Resume active profile's last reading position on startup
   const initialSavedPos = useMemo(() => loadLastPosition(activeProfileId), [activeProfileId]);
@@ -310,10 +313,19 @@ export default function App() {
   const stopFollowReading = useCallback(() => {
     followActiveRef.current = false;
     followRecRunningRef.current = false;
+    followOfflineModeRef.current = false;
     followLauncherRef.current = null;
     if (followRestartTimerRef.current) {
       clearTimeout(followRestartTimerRef.current);
       followRestartTimerRef.current = null;
+    }
+    if (followOfflineSttRef.current) {
+      try {
+        followOfflineSttRef.current.stop();
+      } catch {
+        // Ignore stop errors
+      }
+      followOfflineSttRef.current = null;
     }
     if (followRecRef.current) {
       try {
@@ -340,6 +352,14 @@ export default function App() {
     () => () => {
       cleanupRecordingHardware();
       if (followRestartTimerRef.current) clearTimeout(followRestartTimerRef.current);
+      if (followOfflineSttRef.current) {
+        try {
+          followOfflineSttRef.current.stop();
+        } catch {
+          // Ignore
+        }
+        followOfflineSttRef.current = null;
+      }
       if (followRecRef.current) {
         try {
           followRecRef.current.onend = null;
@@ -604,10 +624,8 @@ export default function App() {
       return;
     }
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRec) {
-      showToast('현재 브라우저에서는 실시간 음성 단어 인식을 지원하지 않습니다.');
-      return;
-    }
+    const startOfflineDirectly =
+      !SpeechRec || (typeof navigator !== 'undefined' && navigator.onLine === false);
 
     // Full-chapter zero-bias tracker: user can begin reading from ANY verse (beginning, middle, or end)
     // and it locks onto the exact verse without ever prematurely bolding verse 1!
@@ -616,6 +634,7 @@ export default function App() {
     followTrackerRef.current = tracker;
     followTrackerChapterRef.current = `${bookId}:${chapter}:${versesList.length}`;
     followActiveRef.current = true;
+    followOfflineModeRef.current = false;
     followTeleprompterRef.current = {
       verse: 0,
       progress: 0,
@@ -636,8 +655,169 @@ export default function App() {
     setReadingSync(tracker.getSnapshot());
     setFollowReading(true);
 
-    function launchFollowSession() {
+    let cloudNetworkErrors = 0;
+    let lastCloudNetworkErrTs = 0;
+
+    function applyFollowSpeechUpdate(newFinalText, interimText) {
       if (!followActiveRef.current) return;
+      const activeTracker = followTrackerRef.current;
+      if (!activeTracker) return;
+
+      const now = performance.now();
+      const tp = followTeleprompterRef.current;
+      tp.lastSttEventTs = now;
+      tp.isSpeakingNow = true;
+      tp.speechEndTs = 0;
+
+      const res = activeTracker.processSpeechUpdate({
+        newFinalText: String(newFinalText || '').trim(),
+        interimText: String(interimText || '').trim(),
+      });
+
+      if (res.changed && res.confirmedVerse > 0) {
+        const nextGlobalChar = activeTracker.getGlobalCharOffset(
+          res.confirmedVerse,
+          res.confirmedCharEnd
+        );
+
+        // Auto-calibrate live speaking pace (chars/sec) from real STT progression
+        if (!res.relocated && tp.lastSpeechTs > 0 && nextGlobalChar > tp.confirmedGlobalChar) {
+          const dt = (now - tp.lastSpeechTs) / 1000;
+          if (dt >= 0.08 && dt <= 3.5) {
+            const instCps = Math.max(
+              3.8,
+              Math.min(12.5, (nextGlobalChar - tp.confirmedGlobalChar) / dt)
+            );
+            tp.charsPerSec = (tp.charsPerSec || 6.4) * 0.65 + instCps * 0.35;
+          }
+        }
+
+        tp.confirmedGlobalChar = nextGlobalChar;
+
+        if (res.relocated) {
+          // Snap strictly to the confirmed word (never ahead into unread characters!)
+          tp.visualGlobalChar = nextGlobalChar;
+          const snap = activeTracker.snapshotAtGlobalChar(nextGlobalChar);
+          tp.lastEmittedVerse = snap.confirmedVerse;
+          tp.lastEmittedCharEnd = snap.confirmedCharEnd;
+          tp.lastDocY = null;
+          tp.verse = snap.confirmedVerse;
+          tp.progress = snap.progressInVerse;
+          tp.lastSpeechTs = now;
+          trackedVerseRef.current = snap.confirmedVerse;
+          setReadingSync({
+            anchorVerse: snap.anchorVerse,
+            confirmedVerse: snap.confirmedVerse,
+            confirmedCharEnd: snap.confirmedCharEnd,
+            confidence: snap.confidence,
+          });
+          const el = document.getElementById(`verse-${snap.confirmedVerse}`);
+          if (el) {
+            const r = el.getBoundingClientRect();
+            const vh = window.innerHeight || 780;
+            if (r.top < 110 || r.bottom > vh - 50) {
+              tp.smoothVelPxSec = 0;
+              scrollToReadingVerseOnce(snap.confirmedVerse);
+            }
+          }
+          return;
+        }
+
+        // Let 60fps loop sweep smoothly from current visualGlobalChar up to confirmedGlobalChar
+        const el = document.getElementById(`verse-${res.confirmedVerse}`);
+        if (el) {
+          const rect = el.getBoundingClientRect();
+          const intra = Math.max(0, Math.min(1, res.progressInVerse)) * Math.max(0, rect.height - 28);
+          const docY = window.scrollY + rect.top + intra;
+          if (tp.lastDocY !== null && tp.lastSpeechTs > 0) {
+            const dt = (now - tp.lastSpeechTs) / 1000;
+            const dy = docY - tp.lastDocY;
+            if (dt >= 0.1 && dt <= 4.0 && dy >= 0) {
+              const instVel = Math.max(6, Math.min(190, dy / dt));
+              tp.liveVelPxSec = tp.liveVelPxSec * 0.58 + instVel * 0.42;
+            }
+          }
+          tp.lastDocY = docY;
+        }
+        tp.lastSpeechTs = now;
+      }
+    }
+
+    function startOfflineFollowEngine(readyToastMsg) {
+      if (!followActiveRef.current || followOfflineModeRef.current) return;
+      followOfflineModeRef.current = true;
+      followRecRunningRef.current = true;
+
+      if (followRestartTimerRef.current) {
+        clearTimeout(followRestartTimerRef.current);
+        followRestartTimerRef.current = null;
+      }
+      if (followRecRef.current) {
+        try {
+          followRecRef.current.onstart = null;
+          followRecRef.current.onend = null;
+          followRecRef.current.onerror = null;
+          followRecRef.current.onresult = null;
+          followRecRef.current.stop();
+        } catch {
+          // Ignore stop errors
+        }
+        followRecRef.current = null;
+      }
+
+      const offlineStt = new OfflineFollowSttSession({
+        onVoiceActivity: (speaking) => {
+          if (!followActiveRef.current) return;
+          const tp = followTeleprompterRef.current;
+          if (speaking) {
+            tp.isSpeakingNow = true;
+            tp.speechEndTs = 0;
+            tp.lastSttEventTs = performance.now();
+          } else {
+            tp.isSpeakingNow = false;
+            tp.speechEndTs = performance.now();
+          }
+        },
+        onTranscript: (deltaText) => {
+          applyFollowSpeechUpdate(deltaText, '');
+        },
+        onStatus: (status) => {
+          if (!followActiveRef.current) return;
+          if (status === 'ready') {
+            showToast(
+              readyToastMsg || '오프라인 온디바이스 따라읽기 시작! (네트워크 없이 볼드·스크롤 동작)'
+            );
+          } else if (typeof status === 'string' && status.length > 0) {
+            showToast(status);
+          }
+        },
+        onError: () => {
+          // Transient single-chunk Whisper hiccup: keep session alive for next speech window
+        },
+      });
+
+      followOfflineSttRef.current = offlineStt;
+      offlineStt.start().catch((err) => {
+        if (!followActiveRef.current) return;
+        stopFollowReading();
+        const msg =
+          err?.code === 'OFFLINE_MODEL_NOT_CACHED'
+            ? err.message
+            : err?.name === 'NotAllowedError'
+              ? '마이크 권한이 거부되어 오프라인 따라읽기를 시작할 수 없습니다.'
+              : err?.message || '오프라인 온디바이스 따라읽기를 시작하지 못했습니다.';
+        showToast(msg);
+      });
+    }
+
+    function launchFollowSession() {
+      if (!followActiveRef.current || followOfflineModeRef.current) return;
+      if (!SpeechRec || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+        startOfflineFollowEngine(
+          '오프라인 감지 · 온디바이스 AI 따라읽기로 자동 전환했습니다.'
+        );
+        return;
+      }
       if (followRestartTimerRef.current) {
         clearTimeout(followRestartTimerRef.current);
         followRestartTimerRef.current = null;
@@ -690,14 +870,7 @@ export default function App() {
 
         rec.onresult = (ev) => {
           if (!followActiveRef.current) return;
-          const activeTracker = followTrackerRef.current;
-          if (!activeTracker) return;
-
-          const now = performance.now();
-          const tp = followTeleprompterRef.current;
-          tp.lastSttEventTs = now;
-          tp.isSpeakingNow = true;
-          tp.speechEndTs = 0;
+          cloudNetworkErrors = 0;
 
           // When the user moves to the next chapter while this STT session stays live,
           // skip all already-finalized results from the previous chapter without dropping the mic!
@@ -726,78 +899,7 @@ export default function App() {
             }
           }
 
-          const res = activeTracker.processSpeechUpdate({
-            newFinalText: newFinalText.trim(),
-            interimText: interimText.trim(),
-          });
-
-          if (res.changed && res.confirmedVerse > 0) {
-            const nextGlobalChar = activeTracker.getGlobalCharOffset(
-              res.confirmedVerse,
-              res.confirmedCharEnd
-            );
-
-            // Auto-calibrate live speaking pace (chars/sec) from real STT progression
-            if (!res.relocated && tp.lastSpeechTs > 0 && nextGlobalChar > tp.confirmedGlobalChar) {
-              const dt = (now - tp.lastSpeechTs) / 1000;
-              if (dt >= 0.08 && dt <= 3.5) {
-                const instCps = Math.max(
-                  3.8,
-                  Math.min(12.5, (nextGlobalChar - tp.confirmedGlobalChar) / dt)
-                );
-                tp.charsPerSec = (tp.charsPerSec || 6.4) * 0.65 + instCps * 0.35;
-              }
-            }
-
-            tp.confirmedGlobalChar = nextGlobalChar;
-
-            if (res.relocated) {
-              // Snap strictly to the confirmed word (never ahead into unread characters!)
-              tp.visualGlobalChar = nextGlobalChar;
-              const snap = activeTracker.snapshotAtGlobalChar(nextGlobalChar);
-              tp.lastEmittedVerse = snap.confirmedVerse;
-              tp.lastEmittedCharEnd = snap.confirmedCharEnd;
-              tp.lastDocY = null;
-              tp.verse = snap.confirmedVerse;
-              tp.progress = snap.progressInVerse;
-              tp.lastSpeechTs = now;
-              trackedVerseRef.current = snap.confirmedVerse;
-              setReadingSync({
-                anchorVerse: snap.anchorVerse,
-                confirmedVerse: snap.confirmedVerse,
-                confirmedCharEnd: snap.confirmedCharEnd,
-                confidence: snap.confidence,
-              });
-              const el = document.getElementById(`verse-${snap.confirmedVerse}`);
-              if (el) {
-                const r = el.getBoundingClientRect();
-                const vh = window.innerHeight || 780;
-                if (r.top < 110 || r.bottom > vh - 50) {
-                  tp.smoothVelPxSec = 0;
-                  scrollToReadingVerseOnce(snap.confirmedVerse);
-                }
-              }
-              return;
-            }
-
-            // Let 60fps loop sweep smoothly from current visualGlobalChar up to confirmedGlobalChar
-            const el = document.getElementById(`verse-${res.confirmedVerse}`);
-            if (el) {
-              const rect = el.getBoundingClientRect();
-              const intra = Math.max(0, Math.min(1, res.progressInVerse)) * Math.max(0, rect.height - 28);
-              const docY = window.scrollY + rect.top + intra;
-              if (tp.lastDocY !== null && tp.lastSpeechTs > 0) {
-                const dt = (now - tp.lastSpeechTs) / 1000;
-                const dy = docY - tp.lastDocY;
-                if (dt >= 0.1 && dt <= 4.0 && dy >= 0) {
-                  const instVel = Math.max(6, Math.min(190, dy / dt));
-                  tp.liveVelPxSec = tp.liveVelPxSec * 0.58 + instVel * 0.42;
-                }
-              }
-              tp.lastDocY = docY;
-            }
-            tp.lastSpeechTs = now;
-          }
+          applyFollowSpeechUpdate(newFinalText, interimText);
         };
 
         rec.onerror = (ev) => {
@@ -806,18 +908,37 @@ export default function App() {
           if (ev?.error === 'not-allowed' || ev?.error === 'service-not-allowed') {
             stopFollowReading();
             showToast('마이크 권한이 거부되어 따라읽기를 시작할 수 없습니다.');
+            return;
+          }
+          if (ev?.error === 'network') {
+            const now = Date.now();
+            if (now - lastCloudNetworkErrTs > 10000) {
+              cloudNetworkErrors = 0;
+            }
+            lastCloudNetworkErrTs = now;
+            cloudNetworkErrors += 1;
+            const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+            if (offlineNow || cloudNetworkErrors >= 2) {
+              startOfflineFollowEngine(
+                '네트워크가 끊겨 오프라인 온디바이스 따라읽기로 자동 전환했습니다.'
+              );
+            }
           }
         };
 
         rec.onend = () => {
-          if (!followActiveRef.current) return;
+          if (!followActiveRef.current || followOfflineModeRef.current) return;
           followRecRunningRef.current = false;
           followTeleprompterRef.current.isSpeakingNow = false;
           // Preserve exact last confirmed reading position across safe 120ms Android STT restarts
           followTrackerRef.current?.onRecognitionRestart();
           if (followRestartTimerRef.current) clearTimeout(followRestartTimerRef.current);
           followRestartTimerRef.current = setTimeout(() => {
-            if (followActiveRef.current && !followRecRunningRef.current) {
+            if (
+              followActiveRef.current &&
+              !followOfflineModeRef.current &&
+              !followRecRunningRef.current
+            ) {
               launchFollowSession();
             }
           }, 120);
@@ -828,9 +949,13 @@ export default function App() {
         followRecRunningRef.current = true;
       } catch {
         followRecRunningRef.current = false;
-        if (followActiveRef.current) {
+        if (followActiveRef.current && !followOfflineModeRef.current) {
           followRestartTimerRef.current = setTimeout(() => {
-            if (followActiveRef.current && !followRecRunningRef.current) {
+            if (
+              followActiveRef.current &&
+              !followOfflineModeRef.current &&
+              !followRecRunningRef.current
+            ) {
               launchFollowSession();
             }
           }, 220);
@@ -839,8 +964,16 @@ export default function App() {
     }
 
     followLauncherRef.current = launchFollowSession;
-    launchFollowSession();
-    showToast('실시간 따라읽기 시작! (읽는 절을 바로 탭하면 0.04초 만에 글자 단위로 따라갑니다)');
+    if (startOfflineDirectly) {
+      startOfflineFollowEngine(
+        !SpeechRec
+          ? '온디바이스 AI 따라읽기 시작! (오프라인 지원)'
+          : '오프라인 온디바이스 따라읽기 시작! (네트워크 없이 볼드·스크롤 동작)'
+      );
+    } else {
+      launchFollowSession();
+      showToast('실시간 따라읽기 시작! (읽는 절을 바로 탭하면 0.04초 만에 글자 단위로 따라갑니다)');
+    }
   }, [bookId, chapter, recState, cancelCameraScroll, stopFollowReading, scrollToReadingVerseOnce, showToast]);
 
   // 1-tap instant reading anchor reposition while recording or follow-reading
@@ -877,9 +1010,15 @@ export default function App() {
       trackedVerseRef.current = vNum;
       if (followTrackerRef.current) {
         followChapterEpochRef.current += 1;
+        followOfflineSttRef.current?.resetContext();
         const snap = followTrackerRef.current.setAnchorVerse(vNum);
         setReadingSync(snap);
-        if (followActiveRef.current && !followRecRunningRef.current && followLauncherRef.current) {
+        if (
+          followActiveRef.current &&
+          !followOfflineModeRef.current &&
+          !followRecRunningRef.current &&
+          followLauncherRef.current
+        ) {
           followLauncherRef.current();
         }
       } else {
@@ -1511,6 +1650,7 @@ export default function App() {
     }
     followTrackerChapterRef.current = nextKey;
     followChapterEpochRef.current += 1;
+    followOfflineSttRef.current?.resetContext();
     const tracker = new ChapterReadingTracker(list, 1);
     followTrackerRef.current = tracker;
     followTeleprompterRef.current = {
@@ -1557,7 +1697,7 @@ export default function App() {
             : activeLocalTranslation?.books?.[nextBookId]?.chapters?.[nextChapter - 1] || [];
         currentVersesRef.current = nextVerses;
         resetFollowTrackerForChapter(nextBookId, nextChapter, nextVerses);
-        if (!followRecRunningRef.current && followLauncherRef.current) {
+        if (!followOfflineModeRef.current && !followRecRunningRef.current && followLauncherRef.current) {
           followLauncherRef.current();
         }
       }

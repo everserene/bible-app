@@ -1,7 +1,13 @@
 {
-  "latestVersion": "v37",
-  "latestSummary": "안 읽은 단어·절 선행 Bold 완전 차단(확정된 위치까지만 60fps 부드러운 글자 스윕 + 42% 어절 확정·3자모 보호)",
+  "latestVersion": "v38",
+  "latestSummary": "완전 오프라인 지원(PWA 전체 JS/CSS 자동 프리캐시·2.2초 빠른 폴백 + 오프라인 온디바이스 Whisper 따라읽기 자동 전환 + 찬양/AI 해설 오프라인 캐시)",
   "archived": [
+    {
+      "id": "v37",
+      "commit": "0df0215",
+      "label": "v37",
+      "summary": "안 읽은 단어·절 선행 Bold 완전 차단(확정된 위치까지만 60fps 부드러운 글자 스윕 + 42% 어절 확정·3자모 보호)"
+    },
     {
       "id": "v36",
       "commit": "208ae43",
