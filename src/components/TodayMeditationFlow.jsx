@@ -10,6 +10,7 @@ import {
   ExternalLink,
   FileUp,
   FolderGit2,
+  Hand,
   Heart,
   Highlighter,
   History,
@@ -138,17 +139,13 @@ export default function TodayMeditationFlow({
   const [qtSyncLoading, setQtSyncLoading] = useState(false);
   const [qtSyncError, setQtSyncError] = useState('');
 
-  // Step 1: Finger-drag highlighter + universal 2-finger scroll state
+  // Step 1: Highlighter Mode (scroll disabled) vs Scroll Mode (1-finger scroll anywhere)
+  const [hlModeActive, setHlModeActive] = useState(true);
   const [hlColor, setHlColor] = useState('amber');
   const [eraserMode, setEraserMode] = useState(false);
   const [paintedChars, setPaintedChars] = useState({}); // { "verse:charIdx": colorId }
-  const paintedCharsRef = useRef({});
   const dragActiveRef = useRef(false);
   const lastDragPosRef = useRef(null); // { verse, idx }
-  const twoFingerActiveRef = useRef(false);
-  const twoFingerCooldownUntilRef = useRef(0);
-  const strokePreSnapshotRef = useRef(null);
-  const strokeStartTsRef = useRef(0);
 
   // Step 2: Interpretation
   const [interpLoading, setInterpLoading] = useState(false);
@@ -284,109 +281,31 @@ export default function TodayMeditationFlow({
     }
   }, []);
 
+  // Disable page scrolling strictly while inside Step 1 Highlighter Mode;
+  // when exiting Highlighter Mode (Scroll Mode) or on any other step, 1-finger scroll works everywhere!
   useEffect(() => {
-    paintedCharsRef.current = paintedChars;
-  }, [paintedChars]);
-
-  // Universal 2-finger smooth scrolling from ANYWHERE in Today's Meditation
-  // (works even directly on top of the touch-action:none highlighter surface, buttons, and cards!)
-  useEffect(() => {
-    let prevMidY = 0;
-    let prevTs = 0;
-    let velPxPerMs = 0;
-    let inertiaRaf = 0;
-
-    const stopInertia = () => {
-      if (inertiaRaf) {
-        cancelAnimationFrame(inertiaRaf);
-        inertiaRaf = 0;
-      }
-    };
-
-    const startInertia = (initialVel) => {
-      stopInertia();
-      let v = Math.max(-2.6, Math.min(2.6, initialVel));
-      if (Math.abs(v) < 0.08) return;
-      let lastT = performance.now();
-      const stepFrame = (now) => {
-        const dt = Math.min(34, Math.max(4, now - lastT));
-        lastT = now;
-        window.scrollBy({ top: v * dt, left: 0, behavior: 'auto' });
-        v *= Math.pow(0.92, dt / 16.67);
-        if (Math.abs(v) >= 0.04) {
-          inertiaRaf = requestAnimationFrame(stepFrame);
-        } else {
-          inertiaRaf = 0;
-        }
-      };
-      inertiaRaf = requestAnimationFrame(stepFrame);
-    };
-
-    const onTouchStart = (e) => {
-      if (e.touches.length >= 2) {
-        stopInertia();
-        twoFingerActiveRef.current = true;
-        // Cancel any just-started 1-finger highlight stroke and roll back accidental dot!
-        if (dragActiveRef.current) {
-          dragActiveRef.current = false;
-          lastDragPosRef.current = null;
-          if (
-            strokePreSnapshotRef.current &&
-            performance.now() - strokeStartTsRef.current <= 180
-          ) {
-            setPaintedChars(strokePreSnapshotRef.current);
-          }
-          strokePreSnapshotRef.current = null;
-        }
-        prevMidY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
-        prevTs = performance.now();
-        velPxPerMs = 0;
-      }
-    };
+    if (step !== 1 || !hlModeActive) return undefined;
 
     const onTouchMove = (e) => {
-      if (e.touches.length >= 2) {
-        e.preventDefault(); // Prevent pinch-zoom so 2-finger gesture always scrolls cleanly
-        twoFingerActiveRef.current = true;
-        dragActiveRef.current = false;
-        const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
-        const now = performance.now();
-        if (prevTs > 0) {
-          const dy = prevMidY - midY;
-          if (Math.abs(dy) >= 0.3) {
-            window.scrollBy({ top: dy, left: 0, behavior: 'auto' });
-          }
-          const dt = Math.max(4, now - prevTs);
-          const instVel = dy / dt;
-          velPxPerMs = velPxPerMs * 0.55 + instVel * 0.45;
-        }
-        prevMidY = midY;
-        prevTs = now;
-      }
+      // Still allow dragging the BGM volume range slider in the top bar
+      if (e.target?.closest?.('input[type="range"]')) return;
+      e.preventDefault();
+    };
+    const onWheel = (e) => {
+      e.preventDefault();
     };
 
-    const onTouchEnd = (e) => {
-      if (twoFingerActiveRef.current && e.touches.length < 2) {
-        twoFingerActiveRef.current = false;
-        twoFingerCooldownUntilRef.current = performance.now() + 260;
-        prevTs = 0;
-        startInertia(velPxPerMs);
-        velPxPerMs = 0;
-      }
-    };
-
-    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    const prevOverscroll = document.body.style.overscrollBehaviorY;
+    document.body.style.overscrollBehaviorY = 'none';
     window.addEventListener('touchmove', onTouchMove, { passive: false });
-    window.addEventListener('touchend', onTouchEnd, { passive: true });
-    window.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    window.addEventListener('wheel', onWheel, { passive: false });
+
     return () => {
-      stopInertia();
-      window.removeEventListener('touchstart', onTouchStart);
+      document.body.style.overscrollBehaviorY = prevOverscroll;
       window.removeEventListener('touchmove', onTouchMove);
-      window.removeEventListener('touchend', onTouchEnd);
-      window.removeEventListener('touchcancel', onTouchEnd);
+      window.removeEventListener('wheel', onWheel);
     };
-  }, []);
+  }, [step, hlModeActive]);
 
   useEffect(
     () => () => {
@@ -737,30 +656,21 @@ export default function TodayMeditationFlow({
   );
 
   const handleScripturePointerDown = (e) => {
+    if (!hlModeActive) return;
     if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
-    if (
-      twoFingerActiveRef.current ||
-      e.isPrimary === false ||
-      performance.now() < twoFingerCooldownUntilRef.current
-    ) {
-      return;
-    }
-    strokePreSnapshotRef.current = paintedCharsRef.current;
-    strokeStartTsRef.current = performance.now();
     dragActiveRef.current = true;
     lastDragPosRef.current = null;
     paintAtPoint(e.clientX, e.clientY);
   };
 
   const handleScripturePointerMove = (e) => {
-    if (!dragActiveRef.current || twoFingerActiveRef.current || e.isPrimary === false) return;
+    if (!hlModeActive || !dragActiveRef.current) return;
     paintAtPoint(e.clientX, e.clientY);
   };
 
   const handleScripturePointerUp = () => {
     dragActiveRef.current = false;
     lastDragPosRef.current = null;
-    strokePreSnapshotRef.current = null;
   };
 
   const buildLocalInterpFallback = useCallback(
@@ -1595,52 +1505,89 @@ export default function TodayMeditationFlow({
           </div>
 
           <p className="meditation-hint">
-            <Highlighter size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+            {hlModeActive ? (
+              <Highlighter size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+            ) : (
+              <Hand size={14} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+            )}
             <span>
-              한 손가락(또는 S펜)으로 드래그하면 형광펜처럼 칠해지고, 두 손가락으로 움직이면 화면 어디서든 스크롤됩니다.
+              {hlModeActive
+                ? '형광펜 모드 (스크롤 잠금): 화면이 움직이지 않고 손가락·S펜으로 바로 칠해집니다. 스크롤하려면 [스크롤 모드]를 누르세요.'
+                : '스크롤 모드: 한 손가락으로 화면 어디서든 자유롭게 스크롤할 수 있습니다. 형광펜을 칠하려면 [형광펜 모드]를 누르세요.'}
             </span>
           </p>
 
-          {/* Highlighter color & eraser controls */}
-          <div className="med-hl-toolbar">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-              {HL_COLORS.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  className={`med-hl-swatch ${!eraserMode && hlColor === c.id ? 'active' : ''}`}
-                  style={{ backgroundColor: c.swatch }}
-                  title={`${c.label} 형광펜`}
-                  aria-label={`${c.label} 형광펜`}
-                  onClick={() => {
-                    setEraserMode(false);
-                    setHlColor(c.id);
-                  }}
-                />
-              ))}
+          {/* Sticky Mode Switcher + Highlighter color & eraser controls */}
+          <div className="med-hl-toolbar sticky-mode-bar">
+            <div className="med-mode-switch" role="group" aria-label="형광펜 / 스크롤 모드 선택">
               <button
+                id="med-mode-highlighter-btn"
                 type="button"
-                className={`pill-btn ${eraserMode ? 'active' : ''}`}
-                style={{ padding: '4px 10px', fontSize: 12 }}
-                onClick={() => setEraserMode((v) => !v)}
+                className={`med-mode-btn ${hlModeActive ? 'active' : ''}`}
+                onClick={() => setHlModeActive(true)}
               >
-                <Eraser size={13} /> 지우개
+                <Highlighter size={13} />
+                형광펜 모드
+              </button>
+              <button
+                id="med-mode-scroll-btn"
+                type="button"
+                className={`med-mode-btn ${!hlModeActive ? 'active' : ''}`}
+                onClick={() => {
+                  dragActiveRef.current = false;
+                  lastDragPosRef.current = null;
+                  setHlModeActive(false);
+                }}
+              >
+                <Hand size={13} />
+                스크롤 모드
               </button>
             </div>
-            <button
-              type="button"
-              className="btn-ghost"
-              style={{ fontSize: 12, padding: '4px 8px' }}
-              onClick={() => setPaintedChars({})}
-            >
-              <RotateCcw size={12} /> 초기화
-            </button>
+
+            <div className="med-hl-tools-row">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                {HL_COLORS.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    className={`med-hl-swatch ${hlModeActive && !eraserMode && hlColor === c.id ? 'active' : ''}`}
+                    style={{ backgroundColor: c.swatch }}
+                    title={`${c.label} 형광펜`}
+                    aria-label={`${c.label} 형광펜`}
+                    onClick={() => {
+                      setHlModeActive(true);
+                      setEraserMode(false);
+                      setHlColor(c.id);
+                    }}
+                  />
+                ))}
+                <button
+                  type="button"
+                  className={`pill-btn ${hlModeActive && eraserMode ? 'active' : ''}`}
+                  style={{ padding: '4px 10px', fontSize: 12 }}
+                  onClick={() => {
+                    setHlModeActive(true);
+                    setEraserMode((v) => !v);
+                  }}
+                >
+                  <Eraser size={13} /> 지우개
+                </button>
+              </div>
+              <button
+                type="button"
+                className="btn-ghost"
+                style={{ fontSize: 12, padding: '4px 8px' }}
+                onClick={() => setPaintedChars({})}
+              >
+                <RotateCcw size={12} /> 초기화
+              </button>
+            </div>
           </div>
 
-          {/* Interactive Finger-Drag Scripture Surface */}
+          {/* Interactive Finger-Drag Scripture Surface (touch-action:none in Highlighter mode, pan-y in Scroll mode) */}
           <div
             id="meditation-scripture-surface"
-            className="med-scripture-surface font-serif"
+            className={`med-scripture-surface font-serif ${hlModeActive ? 'hl-mode' : 'scroll-mode'}`}
             onPointerDown={handleScripturePointerDown}
             onPointerMove={handleScripturePointerMove}
             onPointerUp={handleScripturePointerUp}

@@ -1,7 +1,13 @@
 {
-  "latestVersion": "v45",
-  "latestSummary": "저작권 검증 퍼블릭 도메인 찬송가 악보 라이브러리(Verovio MusicXML 조판·확대/축소·오프라인 MIDI 멜로디/반주 재생·검색/즐겨찾기/최근 기록) + 묵상 4단계 멈춤 수정·두 손가락 어디서든 스크롤",
+  "latestVersion": "v46",
+  "latestSummary": "오늘의 묵상 [형광펜 모드(스크롤 잠금) / 스크롤 모드(한 손가락 어디서든 스크롤)] 상단 고정 모드 전환 바 추가",
   "archived": [
+    {
+      "id": "v45",
+      "commit": "bfcea37",
+      "label": "v45",
+      "summary": "저작권 검증 퍼블릭 도메인 찬송가 악보 라이브러리(Verovio MusicXML 조판·확대/축소·오프라인 MIDI 멜로디/반주 재생·검색/즐겨찾기/최근 기록) + 묵상 4단계 멈춤 수정·두 손가락 어디서든 스크롤"
+    },
     {
       "id": "v44",
       "commit": "7ad0bfc",
