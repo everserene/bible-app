@@ -1039,19 +1039,48 @@ select:focus-visible {
 /* Settings Popover */
 .settings-popover {
   position: fixed;
-  top: 66px;
-  right: 20px;
+  top: 62px;
+  right: 16px;
   z-index: 55;
-  width: min(340px, calc(100vw - 28px));
+  width: min(348px, calc(100vw - 24px));
+  max-height: calc(100vh - 80px);
+  max-height: calc(100dvh - 80px - env(safe-area-inset-bottom, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   background-color: var(--bg-surface);
   border: 1px solid var(--border-strong);
   border-radius: 16px;
   box-shadow: var(--shadow-lg);
-  padding: 18px;
+  padding: 14px 16px 18px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 14px;
   animation: fadeSlideDown 0.16s ease;
+}
+
+.settings-popover-header {
+  position: sticky;
+  top: -14px;
+  z-index: 2;
+  margin: -14px -16px 0;
+  padding: 13px 16px 10px;
+  background-color: var(--bg-surface);
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+@media (max-width: 520px) {
+  .settings-popover {
+    top: 56px;
+    left: 12px;
+    right: 12px;
+    width: auto;
+    max-height: calc(100vh - 74px);
+    max-height: calc(100dvh - 74px - env(safe-area-inset-bottom, 0px));
+  }
 }
 
 .setting-group-label {
@@ -1061,7 +1090,7 @@ select:focus-visible {
   font-size: 12.5px;
   font-weight: 600;
   color: var(--text-secondary);
-  margin-bottom: 8px;
+  margin-bottom: 7px;
 }
 
 .theme-choice-grid {

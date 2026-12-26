@@ -13,7 +13,7 @@ export default function SettingsPopover({
 
   return (
     <div className="settings-popover" role="dialog" aria-label="읽기 화면 설정">
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+      <div className="settings-popover-header">
         <strong style={{ fontSize: 15 }}>읽기 화면 설정</strong>
         <button
           type="button"

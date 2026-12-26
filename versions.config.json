@@ -1,7 +1,13 @@
 {
-  "latestVersion": "v39",
-  "latestSummary": "영문 병행 병기(절 아래 살구·앰버 세리프 + 개역개정/BSB·NIV 2단 토글 배지 + 개인 NIV 연결·오프라인 캐시) + 읽기 중 화면 꺼짐 방지(Screen Wake Lock)",
+  "latestVersion": "v40",
+  "latestSummary": "읽기 화면 설정 창 모바일 화면 이탈 수정(화면 높이 내 자동 맞춤·내부 스크롤·상단 닫기 고정) + 영문 병행 병기 + 화면 꺼짐 방지",
   "archived": [
+    {
+      "id": "v39",
+      "commit": "bb92e11",
+      "label": "v39",
+      "summary": "영문 병행 병기(절 아래 살구·앰버 세리프 + 개역개정/BSB·NIV 2단 토글 배지 + 개인 NIV 연결·오프라인 캐시) + 읽기 중 화면 꺼짐 방지(Screen Wake Lock)"
+    },
     {
       "id": "v38",
       "commit": "cbde8bc",
