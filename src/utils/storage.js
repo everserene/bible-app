@@ -52,8 +52,9 @@ export const DEFAULT_SETTINGS = {
   fontSize: 18, // 14 - 28
   lineHeight: 1.9, // 1.65 | 1.9 | 2.2
   parallelMode: false,
-  englishOverlay: 'none', // 'none' | 'WEB' | 'KJV'
+  englishOverlay: 'none', // 'none' | 'BSB' | 'WEB' | 'KJV' | 'local:<id>'
   activeSourceId: '', // custom translation ID or 'api'
+  keepScreenAwake: true, // prevent screen auto-sleep while reading scripture or sheet music
   recordAutoScroll: true, // auto-scroll scripture while recording aloud
   recordAutoScrollSpeed: 1.0, // 0.3x ~ 2.0x
   recordAutoScrollVoiceSync: true, // scroll smoothly when voice is detected, pause on silence

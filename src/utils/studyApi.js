@@ -186,16 +186,50 @@ async function fetchBollsChapter(translationCode, bookId, chapter) {
   return map;
 }
 
+const ENGLISH_CHAPTER_CACHE_KEY = 'bible_english_chapter_cache_v1';
+
 /**
- * Fetch clean English chapter array (1-indexed via Map) for inline reader overlay (WEB or KJV).
+ * Fetch clean English chapter map (1-indexed via Map) for inline reader overlay (BSB, WEB, KJV).
+ * Automatically caches chapters in localStorage (LRU) so visited chapters also display offline.
  */
 export async function fetchEnglishChapterMap(version, bookId, chapter) {
-  const rawMap = await fetchBollsChapter(version, bookId, chapter);
-  const cleaned = new Map();
-  rawMap.forEach((raw, vNum) => {
-    cleaned.set(vNum, cleanBibleMarkup(raw));
-  });
-  return cleaned;
+  const code = String(version || '').trim();
+  const cacheKey = `${code}:${bookId}:${chapter}`;
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+
+  const persistedRows = readLruStore(ENGLISH_CHAPTER_CACHE_KEY)[cacheKey]?.data || null;
+  if (isOffline && Array.isArray(persistedRows)) {
+    const offlineMap = new Map();
+    persistedRows.forEach((txt, idx) => {
+      if (txt) offlineMap.set(idx + 1, txt);
+    });
+    return offlineMap;
+  }
+
+  try {
+    const rawMap = await fetchBollsChapter(code, bookId, chapter);
+    const cleaned = new Map();
+    let maxVerse = 0;
+    rawMap.forEach((raw, vNum) => {
+      const txt = cleanBibleMarkup(raw);
+      cleaned.set(vNum, txt);
+      if (vNum > maxVerse) maxVerse = vNum;
+    });
+    if (maxVerse > 0) {
+      const compact = Array.from({ length: maxVerse }, (_, i) => cleaned.get(i + 1) || '');
+      writeLruEntry(ENGLISH_CHAPTER_CACHE_KEY, cacheKey, compact, 50);
+    }
+    return cleaned;
+  } catch (err) {
+    if (Array.isArray(persistedRows)) {
+      const fallbackMap = new Map();
+      persistedRows.forEach((txt, idx) => {
+        if (txt) fallbackMap.set(idx + 1, txt);
+      });
+      return fallbackMap;
+    }
+    throw err;
+  }
 }
 
 /**

@@ -1566,16 +1566,42 @@ export default function App() {
   const hasSource = Boolean(resolvedSourceId);
   const currentChapterKey = makeChapterKey(bookId, chapter);
 
-  // Fetch inline English chapter (WEB / KJV) when enabled in settings
+  // Secondary imported translations that can be displayed inline as English/NIV parallel text
+  const customParallelCandidates = useMemo(
+    () => translations.filter((t) => t.id !== resolvedSourceId),
+    [translations, resolvedSourceId]
+  );
+
+  // Resolve active inline English/parallel overlay ('none' | 'BSB' | 'WEB' | 'KJV' | 'local:<id>')
+  const activeEnglishSpec = settings.englishOverlay || 'none';
+  const localEnglishTranslation = useMemo(() => {
+    if (!activeEnglishSpec.startsWith('local:')) return null;
+    const targetId = activeEnglishSpec.slice(6);
+    return translations.find((t) => t.id === targetId) || null;
+  }, [activeEnglishSpec, translations]);
+
+  const englishOverlayLabel = useMemo(() => {
+    if (!activeEnglishSpec || activeEnglishSpec === 'none') return '';
+    if (localEnglishTranslation) {
+      const rawName = String(localEnglishTranslation.name || '').trim();
+      if (/\bniv\b/i.test(rawName)) return 'NIV';
+      if (/\besv\b/i.test(rawName)) return 'ESV';
+      if (/\bnlt\b/i.test(rawName)) return 'NLT';
+      if (/\bnasb\b/i.test(rawName)) return 'NASB';
+      return rawName.length > 10 ? `${rawName.slice(0, 9)}…` : rawName || '영문';
+    }
+    return activeEnglishSpec;
+  }, [activeEnglishSpec, localEnglishTranslation]);
+
   const englishOverlayKey =
-    settings.englishOverlay && settings.englishOverlay !== 'none'
-      ? `${settings.englishOverlay}:${bookId}:${chapter}`
+    activeEnglishSpec && activeEnglishSpec !== 'none' && !activeEnglishSpec.startsWith('local:')
+      ? `${activeEnglishSpec}:${bookId}:${chapter}`
       : '';
 
   useEffect(() => {
     if (!englishOverlayKey) return undefined;
     let cancelled = false;
-    fetchEnglishChapterMap(settings.englishOverlay, bookId, chapter)
+    fetchEnglishChapterMap(activeEnglishSpec, bookId, chapter)
       .then((map) => {
         if (!cancelled) setEnglishOverlayData({ key: englishOverlayKey, map });
       })
@@ -1585,12 +1611,106 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [englishOverlayKey, settings.englishOverlay, bookId, chapter]);
+  }, [englishOverlayKey, activeEnglishSpec, bookId, chapter]);
 
-  const englishVerseMap =
-    englishOverlayKey && englishOverlayData.key === englishOverlayKey
+  const englishVerseMap = useMemo(() => {
+    if (!activeEnglishSpec || activeEnglishSpec === 'none') return null;
+    if (localEnglishTranslation) {
+      const list = localEnglishTranslation.books?.[bookId]?.chapters?.[chapter - 1];
+      if (!Array.isArray(list) || list.length === 0) return null;
+      const map = new Map();
+      list.forEach((txt, idx) => {
+        if (txt) map.set(idx + 1, txt);
+      });
+      return map;
+    }
+    return englishOverlayKey && englishOverlayData.key === englishOverlayKey
       ? englishOverlayData.map
       : null;
+  }, [activeEnglishSpec, localEnglishTranslation, bookId, chapter, englishOverlayKey, englishOverlayData]);
+
+  // 1-tap toggle for screenshot-style Korean+English parallel badge (prefers user's NIV if imported, else BSB)
+  const handleToggleQuickEnglish = useCallback(() => {
+    setSettings((prev) => {
+      if (prev.englishOverlay && prev.englishOverlay !== 'none') {
+        return { ...prev, englishOverlay: 'none' };
+      }
+      const preferredLocal =
+        customParallelCandidates.find((t) => /\b(niv|esv|nlt|nasb|english|영문|영어)\b/i.test(t.name || '')) ||
+        null;
+      return {
+        ...prev,
+        englishOverlay: preferredLocal ? `local:${preferredLocal.id}` : 'BSB',
+      };
+    });
+  }, [customParallelCandidates, setSettings]);
+
+  // Screen Wake Lock: prevent Android/Samsung Internet from dimming or sleeping while reading,
+  // viewing praise sheet music, follow-reading, or recording aloud.
+  const shouldKeepScreenAwake =
+    followReading ||
+    recState !== 'idle' ||
+    ((activeTab === 'read' || activeTab === 'praise') && settings.keepScreenAwake !== false);
+
+  useEffect(() => {
+    if (!shouldKeepScreenAwake) return undefined;
+    if (typeof navigator === 'undefined' || !('wakeLock' in navigator) || !navigator.wakeLock?.request) {
+      return undefined;
+    }
+
+    let cancelled = false;
+    let sentinel = null;
+    let requesting = false;
+
+    const requestLock = async () => {
+      if (cancelled || requesting || sentinel || document.visibilityState !== 'visible') return;
+      requesting = true;
+      try {
+        const lock = await navigator.wakeLock.request('screen');
+        if (cancelled) {
+          lock.release().catch(() => {});
+          return;
+        }
+        sentinel = lock;
+        lock.addEventListener('release', () => {
+          if (sentinel === lock) sentinel = null;
+        });
+      } catch {
+        // OS power-saver or background tab rejected wake lock; will retry on next visibility/gesture
+      } finally {
+        requesting = false;
+      }
+    };
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        requestLock();
+      }
+    };
+
+    const handleUserGesture = () => {
+      if (!sentinel) requestLock();
+    };
+
+    requestLock();
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    window.addEventListener('pointerdown', handleUserGesture, { passive: true });
+    window.addEventListener('touchstart', handleUserGesture, { passive: true });
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      window.removeEventListener('pointerdown', handleUserGesture);
+      window.removeEventListener('touchstart', handleUserGesture);
+      if (sentinel) {
+        const toRelease = sentinel;
+        sentinel = null;
+        toRelease.release().catch(() => {});
+      }
+    };
+  }, [shouldKeepScreenAwake]);
 
   // Fetch current chapter live when in API mode
   useEffect(() => {
@@ -2433,6 +2553,9 @@ export default function App() {
                   verses={currentVerses}
                   secondaryVerses={secondaryVerses}
                   englishVerseMap={englishVerseMap}
+                  englishOverlayLabel={englishOverlayLabel}
+                  onToggleQuickEnglish={handleToggleQuickEnglish}
+                  onOpenEnglishSettings={() => setSettingsOpen(true)}
                   hasSource={hasSource}
                   isLoadingChapter={resolvedSourceId === 'api' && apiLoadingKey === currentChapterKey}
                   chapterError={resolvedSourceId === 'api' ? apiError : ''}
@@ -2588,6 +2711,11 @@ export default function App() {
         <SettingsPopover
           settings={settings}
           hasMultipleTranslations={translations.length > 1 && resolvedSourceId !== 'api'}
+          customParallelCandidates={customParallelCandidates}
+          onOpenConnectModal={(tab = 'file') => {
+            setSettingsOpen(false);
+            openConnectModal(tab);
+          }}
           onChangeSettings={setSettings}
           onClose={() => setSettingsOpen(false)}
         />

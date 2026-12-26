@@ -1,7 +1,13 @@
 {
-  "latestVersion": "v38",
-  "latestSummary": "완전 오프라인 지원(PWA 전체 JS/CSS 자동 프리캐시·2.2초 빠른 폴백 + 오프라인 온디바이스 Whisper 따라읽기 자동 전환 + 찬양/AI 해설 오프라인 캐시)",
+  "latestVersion": "v39",
+  "latestSummary": "영문 병행 병기(절 아래 살구·앰버 세리프 + 개역개정/BSB·NIV 2단 토글 배지 + 개인 NIV 연결·오프라인 캐시) + 읽기 중 화면 꺼짐 방지(Screen Wake Lock)",
   "archived": [
+    {
+      "id": "v38",
+      "commit": "cbde8bc",
+      "label": "v38",
+      "summary": "완전 오프라인 지원(PWA 전체 JS/CSS 자동 프리캐시·2.2초 빠른 폴백 + 오프라인 온디바이스 Whisper 따라읽기 자동 전환 + 찬양/AI 해설 오프라인 캐시)"
+    },
     {
       "id": "v37",
       "commit": "0df0215",

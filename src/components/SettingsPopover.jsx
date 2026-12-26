@@ -4,6 +4,8 @@ import { Columns2, Minus, Plus, X } from 'lucide-react';
 export default function SettingsPopover({
   settings,
   hasMultipleTranslations,
+  customParallelCandidates = [],
+  onOpenConnectModal,
   onChangeSettings,
   onClose,
 }) {
@@ -153,15 +155,19 @@ export default function SettingsPopover({
         </div>
       </div>
 
-      {/* English Bible Overlay */}
+      {/* English Bible Parallel Overlay */}
       <div>
         <div className="setting-group-label">
-          <span>영어 성경 함께 보기</span>
+          <span>영문 성경 병행 병기</span>
+          <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 500 }}>
+            절 아래 영문 동시 표시
+          </span>
         </div>
         <div className="segmented-tabs" style={{ width: '100%' }}>
           {[
             { value: 'none', label: '끄기' },
-            { value: 'WEB', label: 'WEB (현대)' },
+            { value: 'BSB', label: 'BSB (현대)' },
+            { value: 'WEB', label: 'WEB' },
             { value: 'KJV', label: 'KJV' },
           ].map((opt) => (
             <button
@@ -169,12 +175,70 @@ export default function SettingsPopover({
               id={`english-overlay-${opt.value}`}
               type="button"
               className={`segmented-tab ${(settings.englishOverlay || 'none') === opt.value ? 'active' : ''}`}
-              style={{ flex: 1, fontSize: 12.5, padding: '7px 6px' }}
+              style={{ flex: 1, fontSize: 12, padding: '7px 4px' }}
               onClick={() => update({ englishOverlay: opt.value })}
             >
               {opt.label}
             </button>
           ))}
+        </div>
+
+        {customParallelCandidates.length > 0 && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+            {customParallelCandidates.map((tr) => {
+              const spec = `local:${tr.id}`;
+              const active = (settings.englishOverlay || 'none') === spec;
+              return (
+                <button
+                  key={tr.id}
+                  id={`english-overlay-local-${tr.id}`}
+                  type="button"
+                  className={`pill-btn ${active ? 'active' : ''}`}
+                  style={{
+                    fontSize: 12,
+                    padding: '5px 10px',
+                    borderColor: active ? 'var(--accent)' : undefined,
+                  }}
+                  onClick={() => update({ englishOverlay: active ? 'none' : spec })}
+                >
+                  {tr.name} (내 보유본)
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        <div
+          style={{
+            marginTop: 7,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            flexWrap: 'wrap',
+          }}
+        >
+          <span style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.4, flex: '1 1 160px' }}>
+            BSB는 NIV급 현대 영어로 바로 병기됩니다. NIV는 저작권 보호 역본이라 보유 파일·GitHub을 연결하면 병기됩니다.
+          </span>
+          {onOpenConnectModal && (
+            <button
+              id="connect-custom-niv-btn"
+              type="button"
+              className="btn-ghost"
+              style={{
+                fontSize: 11.5,
+                padding: '4px 9px',
+                color: 'var(--accent)',
+                border: '1px solid var(--border-strong)',
+                borderRadius: 7,
+                whiteSpace: 'nowrap',
+              }}
+              onClick={() => onOpenConnectModal('github')}
+            >
+              + NIV 연결
+            </button>
+          )}
         </div>
       </div>
 
@@ -260,6 +324,31 @@ export default function SettingsPopover({
             </div>
           </div>
         )}
+      </div>
+
+      {/* Keep Screen Awake (Screen Wake Lock API) */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          paddingTop: 12,
+          borderTop: '1px solid var(--border)',
+        }}
+      >
+        <div>
+          <div style={{ fontSize: 13.5, fontWeight: 600 }}>읽기 중 화면 꺼짐 방지</div>
+          <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+            성경·악보를 보는 동안 절전(화면 꺼짐) 방지
+          </div>
+        </div>
+        <input
+          id="settings-keep-awake-toggle"
+          type="checkbox"
+          checked={settings.keepScreenAwake !== false}
+          onChange={(e) => update({ keepScreenAwake: e.target.checked })}
+          style={{ width: 18, height: 18, accentColor: 'var(--accent)' }}
+        />
       </div>
 
       {/* Parallel Mode (only active when user imported another translation) */}

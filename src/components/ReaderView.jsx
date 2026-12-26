@@ -47,6 +47,9 @@ export default function ReaderView({
   verses,
   secondaryVerses,
   englishVerseMap,
+  englishOverlayLabel = '',
+  onToggleQuickEnglish,
+  onOpenEnglishSettings,
   hasSource,
   isLoadingChapter,
   chapterError,
@@ -374,6 +377,14 @@ export default function ReaderView({
         <h2 className={`reader-chapter-title ${fontClass}`}>{formatChapterLabel(bookId, chapter)}</h2>
         <div className="reader-chapter-sub">
           <span>{activeTranslationName}</span>
+          {englishOverlayLabel && (
+            <>
+              <span>+</span>
+              <span style={{ color: 'var(--english-parallel-color)', fontWeight: 700 }}>
+                {englishOverlayLabel}
+              </span>
+            </>
+          )}
           {settings.parallelMode && secondaryVerses && (
             <>
               <span>·</span>
@@ -388,7 +399,36 @@ export default function ReaderView({
           )}
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {onToggleQuickEnglish && (
+            <button
+              id="chapter-english-toggle-btn"
+              type="button"
+              className={`parallel-stack-badge ${englishOverlayLabel ? 'active' : ''}`}
+              title={
+                englishOverlayLabel
+                  ? `${englishOverlayLabel} 영문 병기 끄기 (길게/설정에서 역본 변경)`
+                  : '영문 성경 병행 병기 켜기 (BSB / 내 NIV)'
+              }
+              onClick={onToggleQuickEnglish}
+              onContextMenu={(e) => {
+                if (onOpenEnglishSettings) {
+                  e.preventDefault();
+                  onOpenEnglishSettings();
+                }
+              }}
+            >
+              <span className="parallel-stack-top">
+                {activeTranslationName.length > 6
+                  ? activeTranslationName.slice(0, 6)
+                  : activeTranslationName}
+              </span>
+              <span className="parallel-stack-bottom">
+                {englishOverlayLabel || '영문 OFF'}
+              </span>
+            </button>
+          )}
+
           <button
             id="chapter-ink-toggle-btn"
             type="button"
@@ -727,9 +767,8 @@ export default function ReaderView({
                       {settings.englishOverlay &&
                         settings.englishOverlay !== 'none' &&
                         englishVerseMap?.get(vNum) && (
-                          <div className="verse-english-line">
-                            <span className="verse-parallel-label">{settings.englishOverlay}</span>
-                            <span>{englishVerseMap.get(vNum)}</span>
+                          <div className="verse-english-line" lang="en">
+                            {englishVerseMap.get(vNum)}
                           </div>
                         )}
 
