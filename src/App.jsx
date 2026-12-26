@@ -147,9 +147,13 @@ export default function App() {
   const [recordingDraft, setRecordingDraft] = useState(null);
   const [preferredDirHandle, setPreferredDirHandle] = useState(null);
 
-  // Real-time Korean Speech-to-Text Follow-Reading mode (runs when NOT recording -> zero Android mic conflict!)
+  // Real-time Speech-to-Text Follow-Reading mode (Korean + optional English parallel)
   const [followReading, setFollowReading] = useState(false);
+  const [followLangPref, setFollowLangPref] = useState('ko'); // 'ko' | 'en'
   const [inkToolbarOpen, setInkToolbarOpen] = useState(false);
+  const [meditationActive, setMeditationActive] = useState(false);
+  const followLangRef = useRef('ko');
+  const englishVersesListRef = useRef([]);
 
   const mediaRecorderRef = useRef(null);
   const mediaStreamRef = useRef(null);
@@ -488,14 +492,13 @@ export default function App() {
       const activeTracker = followTrackerRef.current;
       if (
         activeTracker &&
-        activeTracker.lockedOn &&
-        activeTracker.totalChapterChars > 0 &&
+        activeTracker.isLockedOn() &&
         tp.confirmedGlobalChar > 0 &&
         tp.visualGlobalChar < tp.confirmedGlobalChar
       ) {
-        const cps = Math.max(4.5, Math.min(13.0, tp.charsPerSec || 6.4));
+        const cps = Math.max(4.5, Math.min(18.0, tp.charsPerSec || 6.4));
         const behind = tp.confirmedGlobalChar - tp.visualGlobalChar;
-        const sweepCps = Math.min(42, cps * 2.2 + behind * 8.5);
+        const sweepCps = Math.min(54, cps * 2.2 + behind * 8.5);
         tp.visualGlobalChar = Math.min(
           tp.confirmedGlobalChar,
           tp.visualGlobalChar + sweepCps * dtSec
@@ -504,10 +507,12 @@ export default function App() {
         if (
           snap.confirmedVerse > 0 &&
           (snap.confirmedVerse !== tp.lastEmittedVerse ||
-            snap.confirmedCharEnd !== tp.lastEmittedCharEnd)
+            snap.confirmedCharEnd !== tp.lastEmittedCharEnd ||
+            snap.readingLang !== tp.lastEmittedLang)
         ) {
           tp.lastEmittedVerse = snap.confirmedVerse;
           tp.lastEmittedCharEnd = snap.confirmedCharEnd;
+          tp.lastEmittedLang = snap.readingLang || 'ko';
           tp.verse = snap.confirmedVerse;
           tp.progress = snap.progressInVerse;
           trackedVerseRef.current = snap.confirmedVerse;
@@ -516,6 +521,7 @@ export default function App() {
             confirmedVerse: snap.confirmedVerse,
             confirmedCharEnd: snap.confirmedCharEnd,
             confidence: snap.confidence,
+            readingLang: snap.readingLang || 'ko',
           });
         }
       }
@@ -631,6 +637,9 @@ export default function App() {
     // and it locks onto the exact verse without ever prematurely bolding verse 1!
     const versesList = currentVersesRef.current || [];
     const tracker = new ChapterReadingTracker(versesList, 1);
+    if (englishVersesListRef.current.length > 0) {
+      tracker.setEnglishVerses(englishVersesListRef.current);
+    }
     followTrackerRef.current = tracker;
     followTrackerChapterRef.current = `${bookId}:${chapter}:${versesList.length}`;
     followActiveRef.current = true;
@@ -650,6 +659,7 @@ export default function App() {
       visualGlobalChar: 0,
       lastEmittedVerse: 0,
       lastEmittedCharEnd: 0,
+      lastEmittedLang: 'ko',
     };
     trackedVerseRef.current = 0;
     setReadingSync(tracker.getSnapshot());
@@ -686,7 +696,7 @@ export default function App() {
           if (dt >= 0.08 && dt <= 3.5) {
             const instCps = Math.max(
               3.8,
-              Math.min(12.5, (nextGlobalChar - tp.confirmedGlobalChar) / dt)
+              Math.min(18.0, (nextGlobalChar - tp.confirmedGlobalChar) / dt)
             );
             tp.charsPerSec = (tp.charsPerSec || 6.4) * 0.65 + instCps * 0.35;
           }
@@ -700,6 +710,7 @@ export default function App() {
           const snap = activeTracker.snapshotAtGlobalChar(nextGlobalChar);
           tp.lastEmittedVerse = snap.confirmedVerse;
           tp.lastEmittedCharEnd = snap.confirmedCharEnd;
+          tp.lastEmittedLang = snap.readingLang || res.readingLang || 'ko';
           tp.lastDocY = null;
           tp.verse = snap.confirmedVerse;
           tp.progress = snap.progressInVerse;
@@ -710,6 +721,7 @@ export default function App() {
             confirmedVerse: snap.confirmedVerse,
             confirmedCharEnd: snap.confirmedCharEnd,
             confidence: snap.confidence,
+            readingLang: snap.readingLang || res.readingLang || 'ko',
           });
           const el = document.getElementById(`verse-${snap.confirmedVerse}`);
           if (el) {
@@ -766,6 +778,7 @@ export default function App() {
       }
 
       const offlineStt = new OfflineFollowSttSession({
+        language: followLangRef.current === 'en' ? 'english' : 'korean',
         onVoiceActivity: (speaking) => {
           if (!followActiveRef.current) return;
           const tp = followTeleprompterRef.current;
@@ -837,7 +850,7 @@ export default function App() {
       }
       try {
         const rec = new SpeechRec();
-        rec.lang = 'ko-KR';
+        rec.lang = followLangRef.current === 'en' ? 'en-US' : 'ko-KR';
         rec.continuous = true;
         rec.interimResults = true;
         rec.maxAlternatives = 1;
@@ -1645,11 +1658,137 @@ export default function App() {
     });
   }, [customParallelCandidates, setSettings]);
 
+  // Next chapter continuous-scroll data (seamless reading without tapping Next Chapter!)
+  const nextChapterTarget = useMemo(() => {
+    const curMeta = BOOKS_META[bookId];
+    if (!curMeta) return null;
+    if (chapter < curMeta.chapters) return { bookId, chapter: chapter + 1 };
+    if (bookId < BOOKS_META.length - 1) return { bookId: bookId + 1, chapter: 1 };
+    return null;
+  }, [bookId, chapter]);
+
+  const nextChapterVerses = useMemo(() => {
+    if (!nextChapterTarget) return [];
+    const nextKey = makeChapterKey(nextChapterTarget.bookId, nextChapterTarget.chapter);
+    if (resolvedSourceId === 'api') {
+      return apiChapterCache[nextKey] || [];
+    }
+    return (
+      activeLocalTranslation?.books?.[nextChapterTarget.bookId]?.chapters?.[
+        nextChapterTarget.chapter - 1
+      ] || []
+    );
+  }, [nextChapterTarget, resolvedSourceId, apiChapterCache, activeLocalTranslation]);
+
+  const nextSecondaryVerses = useMemo(() => {
+    if (!nextChapterTarget || !settings.parallelMode || !secondaryLocalTranslation) return null;
+    return (
+      secondaryLocalTranslation.books?.[nextChapterTarget.bookId]?.chapters?.[
+        nextChapterTarget.chapter - 1
+      ] || null
+    );
+  }, [nextChapterTarget, settings.parallelMode, secondaryLocalTranslation]);
+
+  const [nextEnglishOverlayData, setNextEnglishOverlayData] = useState({ key: '', map: null });
+  const nextEnglishOverlayKey =
+    nextChapterTarget &&
+    activeEnglishSpec &&
+    activeEnglishSpec !== 'none' &&
+    !activeEnglishSpec.startsWith('local:')
+      ? `${activeEnglishSpec}:${nextChapterTarget.bookId}:${nextChapterTarget.chapter}`
+      : '';
+
+  useEffect(() => {
+    if (!nextEnglishOverlayKey || !nextChapterTarget) return undefined;
+    let cancelled = false;
+    fetchEnglishChapterMap(activeEnglishSpec, nextChapterTarget.bookId, nextChapterTarget.chapter)
+      .then((map) => {
+        if (!cancelled) setNextEnglishOverlayData({ key: nextEnglishOverlayKey, map });
+      })
+      .catch(() => {
+        if (!cancelled) setNextEnglishOverlayData({ key: nextEnglishOverlayKey, map: null });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [nextEnglishOverlayKey, activeEnglishSpec, nextChapterTarget]);
+
+  const nextEnglishVerseMap = useMemo(() => {
+    if (!nextChapterTarget || !activeEnglishSpec || activeEnglishSpec === 'none') return null;
+    if (localEnglishTranslation) {
+      const list =
+        localEnglishTranslation.books?.[nextChapterTarget.bookId]?.chapters?.[
+          nextChapterTarget.chapter - 1
+        ];
+      if (!Array.isArray(list) || list.length === 0) return null;
+      const map = new Map();
+      list.forEach((txt, idx) => {
+        if (txt) map.set(idx + 1, txt);
+      });
+      return map;
+    }
+    return nextEnglishOverlayKey && nextEnglishOverlayData.key === nextEnglishOverlayKey
+      ? nextEnglishOverlayData.map
+      : null;
+  }, [
+    nextChapterTarget,
+    activeEnglishSpec,
+    localEnglishTranslation,
+    nextEnglishOverlayKey,
+    nextEnglishOverlayData,
+  ]);
+
+  const effectiveFollowLang = activeEnglishSpec && activeEnglishSpec !== 'none' ? followLangPref : 'ko';
+
+  useEffect(() => {
+    followLangRef.current = effectiveFollowLang;
+  }, [effectiveFollowLang]);
+
+  useEffect(() => {
+    const arr = [];
+    if (englishVerseMap && englishVerseMap.size > 0) {
+      let maxV = currentVersesRef.current?.length || 0;
+      englishVerseMap.forEach((_, k) => {
+        if (k > maxV) maxV = k;
+      });
+      for (let v = 1; v <= maxV; v += 1) {
+        arr.push(englishVerseMap.get(v) || '');
+      }
+    }
+    englishVersesListRef.current = arr;
+    if (followTrackerRef.current) {
+      followTrackerRef.current.setEnglishVerses(arr);
+    }
+  }, [englishVerseMap]);
+
+  const handleToggleFollowLang = useCallback(() => {
+    if (!activeEnglishSpec || activeEnglishSpec === 'none') return;
+    const nextLang = effectiveFollowLang === 'en' ? 'ko' : 'en';
+    followLangRef.current = nextLang;
+    setFollowLangPref(nextLang);
+
+    // If Follow-Reading is already active, seamlessly switch STT language right inside this tap gesture!
+    if (followActiveRef.current) {
+      if (followOfflineModeRef.current && followOfflineSttRef.current) {
+        followOfflineSttRef.current.setLanguage(nextLang === 'en' ? 'english' : 'korean');
+      } else if (followLauncherRef.current) {
+        followRecRunningRef.current = false;
+        followLauncherRef.current();
+      }
+    }
+    showToast(
+      nextLang === 'en'
+        ? '영문 따라읽기 모드 (영어로 읽으면 영문 구절을 실시간 추적·Bold합니다)'
+        : '한글 따라읽기 모드 (한글·영문 자동 추적)'
+    );
+  }, [activeEnglishSpec, effectiveFollowLang, showToast]);
+
   // Screen Wake Lock: prevent Android/Samsung Internet from dimming or sleeping while reading,
-  // viewing praise sheet music, follow-reading, or recording aloud.
+  // meditating, viewing praise sheet music, follow-reading, or recording aloud.
   const shouldKeepScreenAwake =
     followReading ||
     recState !== 'idle' ||
+    meditationActive ||
     ((activeTab === 'read' || activeTab === 'praise') && settings.keepScreenAwake !== false);
 
   useEffect(() => {
@@ -1772,6 +1911,9 @@ export default function App() {
     followChapterEpochRef.current += 1;
     followOfflineSttRef.current?.resetContext();
     const tracker = new ChapterReadingTracker(list, 1);
+    if (englishVersesListRef.current.length > 0) {
+      tracker.setEnglishVerses(englishVersesListRef.current);
+    }
     followTrackerRef.current = tracker;
     followTeleprompterRef.current = {
       verse: 0,
@@ -2102,7 +2244,7 @@ export default function App() {
     { id: 'praise', label: '찬양 · 악보', shortLabel: '찬양', icon: Music },
     { id: 'library', label: '내 보관함', shortLabel: '보관함', icon: Bookmark, badge: archiveCount || null },
     { id: 'plan', label: '성경 통독표', shortLabel: '통독표', icon: CheckSquare, badge: totalReadCount ? `${totalReadPct}%` : null },
-    { id: 'today', label: '오늘의 말씀 · 카드', shortLabel: '오늘', icon: Sparkles },
+    { id: 'today', label: '오늘의 묵상 · 카드', shortLabel: '묵상', icon: Sparkles },
   ];
 
   const toggleQuickDark = () => {
@@ -2553,7 +2695,13 @@ export default function App() {
                   verses={currentVerses}
                   secondaryVerses={secondaryVerses}
                   englishVerseMap={englishVerseMap}
+                  nextChapterTarget={nextChapterTarget}
+                  nextChapterVerses={nextChapterVerses}
+                  nextSecondaryVerses={nextSecondaryVerses}
+                  nextEnglishVerseMap={nextEnglishVerseMap}
                   englishOverlayLabel={englishOverlayLabel}
+                  followLang={effectiveFollowLang}
+                  onToggleFollowLang={handleToggleFollowLang}
                   onToggleQuickEnglish={handleToggleQuickEnglish}
                   onOpenEnglishSettings={() => setSettingsOpen(true)}
                   hasSource={hasSource}
@@ -2659,14 +2807,17 @@ export default function App() {
                   key={
                     cardVerseDraft
                       ? `${cardVerseDraft.bookId}:${cardVerseDraft.chapter}:${cardVerseDraft.verse}`
-                      : 'daily'
+                      : `daily-${activeProfileId}`
                   }
                   bibleData={activeLocalTranslation?.books || null}
                   activeTranslationName={activeTranslationName}
                   initialCardVerse={cardVerseDraft}
+                  geminiConfig={geminiConfig}
+                  activeProfileId={activeProfileId}
                   onJumpToVerse={(b, c, v) => navigateTo(b, c, v, true)}
                   onOpenConnectModal={openConnectModal}
                   onNotify={showToast}
+                  onMeditationActiveChange={setMeditationActive}
                 />
               )}
             </>

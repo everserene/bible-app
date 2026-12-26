@@ -2283,4 +2283,770 @@ body.spen-mode-no-select *,
   }
 }
 
+/* ==========================================================================
+   오늘의 묵상 (Daily Guided Meditation)
+   ========================================================================== */
+.meditation-root {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.meditation-bgm-bar {
+  position: sticky;
+  top: 62px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 13px;
+  border-radius: 14px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+
+.med-bgm-play-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--bg-subtle);
+  color: var(--text-primary);
+  border: 1px solid var(--border-strong);
+  flex-shrink: 0;
+}
+
+.med-bgm-play-btn.playing {
+  background-color: var(--accent);
+  color: var(--accent-contrast);
+  border-color: var(--accent);
+}
+
+.med-bgm-select {
+  background-color: transparent;
+  border: none;
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  outline: none;
+  min-width: 0;
+  max-width: 175px;
+  cursor: pointer;
+}
+
+.meditation-stepper {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+
+.meditation-stepper::-webkit-scrollbar {
+  display: none;
+}
+
+.med-step-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background-color: var(--bg-surface);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.med-step-pill.active {
+  background-color: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.med-step-pill.done {
+  background-color: var(--sage-soft);
+  border-color: var(--sage);
+  color: var(--sage);
+}
+
+.med-step-num {
+  width: 17px;
+  height: 17px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10.5px;
+  background-color: var(--bg-subtle);
+}
+
+.med-step-pill.active .med-step-num {
+  background-color: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.med-step-pill.done .med-step-num {
+  background-color: var(--sage);
+  color: #ffffff;
+}
+
+.meditation-hero-card,
+.meditation-stage-card {
+  background: linear-gradient(155deg, var(--bg-surface), var(--bg-subtle));
+  border: 1px solid var(--border-strong);
+  border-radius: 20px;
+  padding: 24px 20px;
+  box-shadow: var(--shadow-sm);
+}
+
+.meditation-hero-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.daily-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background-color: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.meditation-hero-title {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.38;
+  letter-spacing: -0.02em;
+  margin-bottom: 8px;
+}
+
+.meditation-hero-ref {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--accent);
+  margin-bottom: 20px;
+}
+
+.meditation-section-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  margin-bottom: 10px;
+}
+
+.meditation-bgm-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+  gap: 8px;
+}
+
+.med-bgm-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 3px;
+  padding: 11px 12px;
+  border-radius: 13px;
+  border: 1.5px solid var(--border);
+  background-color: var(--bg-surface);
+  transition: border-color 0.16s ease, background-color 0.16s ease;
+}
+
+.med-bgm-card.selected {
+  border-color: var(--accent);
+  background-color: var(--accent-soft);
+}
+
+.med-bgm-icon {
+  font-size: 18px;
+  line-height: 1;
+  margin-bottom: 2px;
+}
+
+.med-bgm-name {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.med-bgm-desc {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+
+.meditation-flow-preview {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background-color: var(--bg-surface);
+  border: 1px dashed var(--border-strong);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.meditation-start-cta {
+  padding: 12px 22px;
+  font-size: 15px;
+  font-weight: 700;
+  border-radius: 14px;
+}
+
+.meditation-stage-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.meditation-kicker {
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--accent);
+  margin-bottom: 3px;
+}
+
+.meditation-stage-title {
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.med-ref-chip {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background-color: var(--accent-soft);
+  color: var(--accent);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.meditation-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  margin-bottom: 12px;
+}
+
+.med-hl-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.med-hl-swatch {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  box-shadow: 0 0 0 1px var(--border-strong);
+  transition: transform 0.12s ease;
+}
+
+.med-hl-swatch.active {
+  border-color: var(--text-primary);
+  transform: scale(1.12);
+}
+
+.med-scripture-surface {
+  background-color: var(--bg-surface);
+  border: 1.5px solid var(--border-strong);
+  border-radius: 16px;
+  padding: 20px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: crosshair;
+}
+
+.med-scripture-verse {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0;
+  font-size: 18.5px;
+  line-height: 2.0;
+  color: var(--text-primary);
+}
+
+.med-verse-num {
+  font-family: 'Noto Sans KR', sans-serif;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-verse-num);
+  min-width: 18px;
+  flex-shrink: 0;
+}
+
+.med-verse-chars {
+  flex: 1;
+  word-break: keep-all;
+}
+
+.med-char {
+  border-radius: 3px;
+  padding: 2px 0;
+  transition: background-color 0.08s ease;
+}
+
+.med-char.painted {
+  font-weight: 600;
+}
+
+.med-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.med-progress-track {
+  flex: 1;
+  height: 6px;
+  border-radius: 999px;
+  background-color: var(--bg-surface);
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.med-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent), var(--sage));
+  transition: width 0.15s ease;
+}
+
+.med-progress-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.med-captured-box {
+  margin-top: 12px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  background-color: var(--accent-soft);
+  border-left: 3px solid var(--accent);
+}
+
+.med-captured-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+  margin-bottom: 3px;
+}
+
+.med-captured-text {
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--text-primary);
+}
+
+.med-content-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.med-loading-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 36px 16px;
+  text-align: center;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+
+.med-insight-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 16px;
+}
+
+.med-insight-card.highlight {
+  border-color: var(--accent);
+  background: linear-gradient(160deg, var(--bg-surface), var(--accent-soft));
+}
+
+.med-insight-card.subtle {
+  border-style: dashed;
+}
+
+.med-insight-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin-bottom: 8px;
+}
+
+.med-insight-body {
+  font-size: 14.5px;
+  line-height: 1.78;
+  color: var(--text-primary);
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.med-quote-line {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+  margin-bottom: 6px;
+}
+
+.med-question-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin-bottom: 16px;
+}
+
+.med-question-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 13px 14px;
+  border-radius: 13px;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border);
+  font-size: 14.5px;
+  line-height: 1.65;
+}
+
+.med-question-num {
+  font-size: 11.5px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background-color: var(--accent-soft);
+  color: var(--accent);
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.med-confession-box {
+  background-color: var(--bg-surface);
+  border: 1.5px solid var(--border-strong);
+  border-radius: 16px;
+  padding: 16px;
+}
+
+.med-confession-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.med-optional-tag {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background-color: var(--bg-subtle);
+  color: var(--text-muted);
+}
+
+.med-voice-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 15px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  background-color: var(--accent);
+  color: var(--accent-contrast);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.med-voice-btn.listening {
+  background-color: var(--danger);
+  color: #ffffff;
+  box-shadow: 0 0 0 6px var(--danger-soft);
+}
+
+.med-voice-live-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background-color: var(--danger-soft);
+  color: var(--danger);
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+
+.med-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background-color: var(--danger);
+  flex-shrink: 0;
+}
+
+.med-confession-textarea {
+  width: 100%;
+  resize: vertical;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-page);
+  color: var(--text-primary);
+  padding: 12px 13px;
+  font-size: 14.5px;
+  line-height: 1.68;
+  font-family: inherit;
+}
+
+.med-action-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.med-action-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 14.5px;
+  line-height: 1.65;
+}
+
+.med-action-badge {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background-color: var(--sage-soft);
+  color: var(--sage);
+  font-size: 12px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.med-anchor-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px 18px;
+  border-radius: 14px;
+  background-color: var(--bg-surface);
+  border: 1.5px solid var(--accent);
+  text-align: center;
+}
+
+.med-anchor-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.med-anchor-sentence {
+  font-size: 16px;
+  line-height: 1.65;
+  color: var(--text-primary);
+}
+
+.med-prayer-paper {
+  background-color: var(--bg-surface);
+  border: 1.5px solid var(--border-strong);
+  border-radius: 16px;
+  padding: 22px 20px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.med-prayer-para {
+  margin: 0 0 14px;
+  font-size: 16px;
+  line-height: 1.9;
+  color: var(--text-primary);
+}
+
+.med-prayer-para:last-child {
+  margin-bottom: 0;
+}
+
+.med-prayer-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+
+.meditation-nav-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.med-journal-section {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.med-journal-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px;
+  color: var(--text-primary);
+  font-size: 14px;
+}
+
+.med-journal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 14px 14px;
+}
+
+.med-journal-card {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background-color: var(--bg-page);
+  overflow: hidden;
+}
+
+.med-journal-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 13px;
+  cursor: pointer;
+}
+
+.med-journal-card-body {
+  padding: 0 13px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+
+.med-journal-block {
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 520px) {
+  .meditation-hero-card,
+  .meditation-stage-card {
+    padding: 18px 14px;
+    border-radius: 16px;
+  }
+
+  .med-scripture-verse {
+    font-size: 17px;
+    line-height: 1.95;
+  }
+
+  .meditation-bgm-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+/* Continuous Seamless Next Chapter Continuation */
+.next-chapter-continuation {
+  margin-top: 28px;
+  padding-top: 28px;
+  border-top: 1.5px dashed var(--border-strong);
+}
+
+.next-chapter-divider {
+  text-align: center;
+  margin-bottom: 22px;
+}
+
+.next-chapter-pill {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background-color: var(--accent-soft);
+  color: var(--accent);
+  margin-bottom: 8px;
+}
+
+.next-chapter-heading {
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin: 0 0 6px;
+}
 

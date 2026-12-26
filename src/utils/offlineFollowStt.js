@@ -88,11 +88,12 @@ export function stripOverlapPrefix(prevText, nextText) {
 }
 
 export class OfflineFollowSttSession {
-  constructor({ onTranscript, onVoiceActivity, onStatus, onError } = {}) {
+  constructor({ onTranscript, onVoiceActivity, onStatus, onError, language = 'korean' } = {}) {
     this.onTranscript = onTranscript || null;
     this.onVoiceActivity = onVoiceActivity || null;
     this.onStatus = onStatus || null;
     this.onError = onError || null;
+    this.language = language === 'english' ? 'english' : 'korean';
 
     this.stopped = false;
     this.ready = false;
@@ -155,6 +156,11 @@ export class OfflineFollowSttSession {
     this.speechAccumSec = 0;
     this.newSamplesSinceLastInfer = 0;
     this.silenceAfterSpeechSec = 0;
+  }
+
+  setLanguage(lang) {
+    this.language = lang === 'english' ? 'english' : 'korean';
+    this.resetContext();
   }
 
   async start() {
@@ -303,6 +309,7 @@ export class OfflineFollowSttSession {
       timeoutMs: 12000,
       mode: 'follow',
       maxNewTokens: 48,
+      language: this.language,
     })
       .then((res) => {
         if (this.stopped || reqEpoch !== this.contextEpoch) return;

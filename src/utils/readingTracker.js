@@ -478,9 +478,34 @@ export class ChapterReadingTracker {
     this.pendingCandidateIdx = -1;
     this.finalJamoTail = [];
     this.lastConfidence = 0;
+    this.englishTracker = null;
+    this.activeLang = 'ko';
+  }
+
+  /**
+   * Attach or clear parallel English verses (1-indexed array matching chapter verses)
+   * so the user can read aloud in English while parallel view is enabled.
+   */
+  setEnglishVerses(englishVerses) {
+    if (Array.isArray(englishVerses) && englishVerses.some((v) => Boolean(v && String(v).trim()))) {
+      this.englishTracker = new ChapterReadingTracker(englishVerses, this.anchorVerse);
+      if (this.lockedOn) {
+        this.englishTracker.setAnchorVerse(this.anchorVerse);
+      }
+    } else {
+      this.englishTracker = null;
+      this.activeLang = 'ko';
+    }
+  }
+
+  isLockedOn() {
+    return Boolean(this.lockedOn || this.englishTracker?.lockedOn);
   }
 
   getGlobalCharOffset(verseNum, charEnd = 0) {
+    if (this.activeLang === 'en' && this.englishTracker) {
+      return this.englishTracker.getGlobalCharOffset(verseNum, charEnd);
+    }
     if (this.verses.length === 0) return 0;
     const vIdx = Math.max(0, Math.min(this.verses.length - 1, (verseNum || 1) - 1));
     const vLen = String(this.verses[vIdx] || '').length;
@@ -489,6 +514,12 @@ export class ChapterReadingTracker {
   }
 
   snapshotAtGlobalChar(globalChar) {
+    if (this.activeLang === 'en' && this.englishTracker) {
+      return {
+        ...this.englishTracker.snapshotAtGlobalChar(globalChar),
+        readingLang: 'en',
+      };
+    }
     if (this.verses.length === 0) {
       return {
         anchorVerse: this.anchorVerse,
@@ -497,6 +528,7 @@ export class ChapterReadingTracker {
         confirmedWordIdx: this.confirmedWordIdx,
         confidence: this.lastConfidence,
         progressInVerse: 0,
+        readingLang: 'ko',
       };
     }
     const clamped = Math.max(0, Math.min(this.totalChapterChars, Math.floor(globalChar || 0)));
@@ -518,6 +550,7 @@ export class ChapterReadingTracker {
       confirmedWordIdx: this.confirmedWordIdx,
       confidence: this.lastConfidence,
       progressInVerse: vText.length > 0 ? Math.min(1, localChar / vText.length) : 0,
+      readingLang: 'ko',
     };
   }
 
@@ -539,6 +572,9 @@ export class ChapterReadingTracker {
     this.pendingCandidateIdx = -1;
     this.finalJamoTail = [];
     this.lastConfidence = 0;
+    if (this.englishTracker) {
+      this.englishTracker.setAnchorVerse(this.anchorVerse);
+    }
     return this.getSnapshot();
   }
 
@@ -549,17 +585,42 @@ export class ChapterReadingTracker {
   onRecognitionRestart() {
     this.pendingCandidateIdx = -1;
     this.finalJamoTail = this.finalJamoTail.slice(-6);
+    if (this.englishTracker) {
+      this.englishTracker.onRecognitionRestart();
+    }
   }
 
   /**
    * Feed newly finalized and/or current interim transcript text from SpeechRecognition.
-   * Returns `{ changed: boolean, relocated: boolean, ...snapshot }`.
+   * Automatically routes Latin/English transcripts to `englishTracker` when parallel English is loaded.
+   * Returns `{ changed: boolean, relocated: boolean, readingLang: 'ko' | 'en', ...snapshot }`.
    */
   processSpeechUpdate({ newFinalText = '', interimText = '' }) {
+    if (this.englishTracker) {
+      const sample = `${newFinalText || ''} ${interimText || ''}`;
+      const latinCount = (sample.match(/[a-zA-Z]/g) || []).length;
+      const hangulCount = (sample.match(/[가-힣]/g) || []).length;
+      if (latinCount >= 3 && latinCount > hangulCount) {
+        const prevLang = this.activeLang;
+        const engRes = this.englishTracker.processSpeechUpdate({ newFinalText, interimText });
+        if (engRes.changed && engRes.confirmedVerse > 0) {
+          this.activeLang = 'en';
+          this.anchorVerse = engRes.anchorVerse;
+          return {
+            ...engRes,
+            relocated: Boolean(engRes.relocated || prevLang !== 'en'),
+            readingLang: 'en',
+          };
+        }
+        return { changed: false, relocated: false, ...this.getSnapshot() };
+      }
+    }
+
     if (this.tokens.length === 0) {
       return { changed: false, relocated: false, ...this.getSnapshot() };
     }
 
+    const switchedBackToKo = this.activeLang === 'en';
     const isFinalUpdate = Boolean(newFinalText && newFinalText.trim());
     if (isFinalUpdate) {
       const finalJamo = toPhoneticJamo(newFinalText);
@@ -573,6 +634,10 @@ export class ChapterReadingTracker {
     const minNeeded = this.lockedOn ? 2 : 5;
     if (combined.length < minNeeded && interimJamo.length < minNeeded) {
       return { changed: false, relocated: false, ...this.getSnapshot() };
+    }
+
+    if (switchedBackToKo) {
+      this.activeLang = 'ko';
     }
 
     const tails = [];
@@ -740,6 +805,12 @@ export class ChapterReadingTracker {
   }
 
   getSnapshot() {
+    if (this.activeLang === 'en' && this.englishTracker) {
+      return {
+        ...this.englishTracker.getSnapshot(),
+        readingLang: 'en',
+      };
+    }
     if (this.confirmedWordIdx < this.anchorWordIdx || this.confirmedWordIdx < 0) {
       return {
         anchorVerse: this.anchorVerse,
@@ -748,6 +819,7 @@ export class ChapterReadingTracker {
         confirmedWordIdx: this.confirmedWordIdx,
         confidence: this.lastConfidence,
         progressInVerse: 0,
+        readingLang: 'ko',
       };
     }
     const tok = this.tokens[Math.min(this.confirmedWordIdx, this.tokens.length - 1)];
@@ -759,6 +831,7 @@ export class ChapterReadingTracker {
       confirmedWordIdx: tok.wordIdx,
       confidence: this.lastConfidence,
       progressInVerse: vText.length > 0 ? Math.min(1, tok.charEnd / vText.length) : 0,
+      readingLang: 'ko',
     };
   }
 

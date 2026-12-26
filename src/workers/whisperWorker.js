@@ -195,6 +195,7 @@ self.addEventListener('message', async (ev) => {
   if (type === 'transcribe') {
     const pcm = msg.pcm instanceof Float32Array ? msg.pcm : new Float32Array(msg.pcm || []);
     const mode = msg.mode === 'follow' ? 'follow' : 'praise';
+    const language = msg.language === 'english' ? 'english' : 'korean';
     const maxNewTokens =
       typeof msg.maxNewTokens === 'number' && msg.maxNewTokens > 0 ? msg.maxNewTokens : undefined;
     const started = performance.now();
@@ -207,7 +208,7 @@ self.addEventListener('message', async (ev) => {
         );
       }
       const opts = {
-        language: 'korean',
+        language,
         task: 'transcribe',
         chunk_length_s: mode === 'follow' ? 8 : 15,
         stride_length_s: mode === 'follow' ? 1 : 3,

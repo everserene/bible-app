@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Bookmark,
   CheckCircle2,
@@ -47,7 +47,13 @@ export default function ReaderView({
   verses,
   secondaryVerses,
   englishVerseMap,
+  nextChapterTarget = null,
+  nextChapterVerses = [],
+  nextSecondaryVerses = null,
+  nextEnglishVerseMap = null,
   englishOverlayLabel = '',
+  followLang = 'ko',
+  onToggleFollowLang,
   onToggleQuickEnglish,
   onOpenEnglishSettings,
   hasSource,
@@ -163,14 +169,41 @@ export default function ReaderView({
   const selectedVerse = selection?.chapterKey === chapterKey ? selection.verse : null;
   const setSelectedVerse = (v) => setSelection(v ? { chapterKey, verse: v } : null);
 
+  const pendingSeamlessRestoreRef = useRef(null);
+  const skipFocusScrollKeyRef = useRef('');
+  const nextChapterFirstVerseRef = useRef(null);
+  const seamlessTriggerLockRef = useRef('');
+
   useEffect(() => {
     return () => {
       if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
     };
   }, [bookId, chapter]);
 
+  // Pixel-locked zero-jump restoration right after seamlessly promoting the next chapter
+  useLayoutEffect(() => {
+    const pending = pendingSeamlessRestoreRef.current;
+    if (!pending || pending.targetKey !== chapterKey) return;
+    const restoredEl =
+      document.getElementById(`verse-${pending.verseNum}`) || verseRefs.current[pending.verseNum];
+    if (restoredEl) {
+      const currentTop = restoredEl.getBoundingClientRect().top;
+      const deltaY = currentTop - pending.targetViewportTop;
+      if (Math.abs(deltaY) > 1) {
+        window.scrollBy(0, deltaY);
+      }
+      skipFocusScrollKeyRef.current = chapterKey;
+      pendingSeamlessRestoreRef.current = null;
+      seamlessTriggerLockRef.current = '';
+    }
+  }, [chapterKey, verses.length]);
+
   useEffect(() => {
     if (!focusVerse) return;
+    if (skipFocusScrollKeyRef.current === chapterKey) {
+      skipFocusScrollKeyRef.current = '';
+      return;
+    }
     const targetEl = verseRefs.current[focusVerse];
     if (targetEl) {
       requestAnimationFrame(() => {
@@ -179,11 +212,45 @@ export default function ReaderView({
     } else if (focusVerse === 1) {
       window.scrollTo({ top: 0, behavior: 'auto' });
     }
-  }, [bookId, chapter, focusVerse, pulseNonce, verses.length]);
+  }, [bookId, chapter, chapterKey, focusVerse, pulseNonce, verses.length]);
+
+  const promoteNextChapterSeamlessly = useCallback(
+    (verseNum = 1, verseViewportTop = null) => {
+      if (!nextChapterTarget) return;
+      const nextKey = makeChapterKey(nextChapterTarget.bookId, nextChapterTarget.chapter);
+      if (seamlessTriggerLockRef.current === nextKey) return;
+      seamlessTriggerLockRef.current = nextKey;
+
+      const fallbackTop =
+        nextChapterFirstVerseRef.current?.getBoundingClientRect().top ?? 140;
+      pendingSeamlessRestoreRef.current = {
+        targetKey: nextKey,
+        verseNum: Math.max(1, verseNum || 1),
+        targetViewportTop: typeof verseViewportTop === 'number' ? verseViewportTop : fallbackTop,
+      };
+      onNavigate(nextChapterTarget.bookId, nextChapterTarget.chapter, Math.max(1, verseNum || 1));
+    },
+    [nextChapterTarget, onNavigate]
+  );
 
   useEffect(() => {
     if (!hasSource || verses.length === 0) return undefined;
     const handleScroll = () => {
+      // Seamlessly promote the continuous next chapter once its first verse scrolls near top of viewport
+      if (
+        nextChapterTarget &&
+        nextChapterVerses.length > 0 &&
+        !inkToolbarOpen &&
+        !fingerDrawMode &&
+        nextChapterFirstVerseRef.current
+      ) {
+        const nextTop = nextChapterFirstVerseRef.current.getBoundingClientRect().top;
+        if (nextTop <= 175) {
+          promoteNextChapterSeamlessly(1, nextTop);
+          return;
+        }
+      }
+
       if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
       scrollTimerRef.current = setTimeout(() => {
         let topVisibleVerse = 1;
@@ -204,7 +271,18 @@ export default function ReaderView({
       window.removeEventListener('scroll', handleScroll);
       if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
     };
-  }, [bookId, chapter, hasSource, verses.length, onVisibleVerseChange]);
+  }, [
+    bookId,
+    chapter,
+    hasSource,
+    verses.length,
+    onVisibleVerseChange,
+    nextChapterTarget,
+    nextChapterVerses.length,
+    inkToolbarOpen,
+    fingerDrawMode,
+    promoteNextChapterSeamlessly,
+  ]);
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -426,6 +504,27 @@ export default function ReaderView({
               <span className="parallel-stack-bottom">
                 {englishOverlayLabel || '영문 OFF'}
               </span>
+            </button>
+          )}
+
+          {englishOverlayLabel && onToggleFollowLang && (
+            <button
+              id="chapter-follow-lang-btn"
+              type="button"
+              className={`record-chapter-pill ${followLang === 'en' ? 'recording' : ''}`}
+              style={
+                followLang === 'en'
+                  ? {
+                      backgroundColor: 'var(--accent-soft)',
+                      borderColor: 'var(--english-parallel-color)',
+                      color: 'var(--english-parallel-color)',
+                    }
+                  : undefined
+              }
+              title="따라읽기 음성 인식 언어 전환 (한글 / 영어)"
+              onClick={onToggleFollowLang}
+            >
+              <span>{followLang === 'en' ? '음성: EN' : '음성: 한/EN'}</span>
             </button>
           )}
 
@@ -744,7 +843,11 @@ export default function ReaderView({
                       <div className="verse-text-main">
                         {(() => {
                           if (!text) return '—';
-                          if (!readingSync || readingSync.confirmedVerse <= 0) {
+                          if (
+                            !readingSync ||
+                            readingSync.confirmedVerse <= 0 ||
+                            readingSync.readingLang === 'en'
+                          ) {
                             return text;
                           }
                           const anchorV = readingSync.anchorVerse || 1;
@@ -768,7 +871,35 @@ export default function ReaderView({
                         settings.englishOverlay !== 'none' &&
                         englishVerseMap?.get(vNum) && (
                           <div className="verse-english-line" lang="en">
-                            {englishVerseMap.get(vNum)}
+                            {(() => {
+                              const engText = englishVerseMap.get(vNum);
+                              if (
+                                !readingSync ||
+                                readingSync.confirmedVerse <= 0 ||
+                                readingSync.readingLang !== 'en'
+                              ) {
+                                return engText;
+                              }
+                              const anchorV = readingSync.anchorVerse || 1;
+                              if (vNum >= anchorV && vNum < readingSync.confirmedVerse) {
+                                return <span className="reading-confirmed-bold">{engText}</span>;
+                              }
+                              if (
+                                vNum === readingSync.confirmedVerse &&
+                                readingSync.confirmedCharEnd > 0
+                              ) {
+                                const cut = Math.min(engText.length, readingSync.confirmedCharEnd);
+                                return (
+                                  <>
+                                    <span className="reading-confirmed-bold">
+                                      {engText.slice(0, cut)}
+                                    </span>
+                                    {engText.slice(cut)}
+                                  </>
+                                );
+                              }
+                              return engText;
+                            })()}
                           </div>
                         )}
 
@@ -889,6 +1020,88 @@ export default function ReaderView({
           </button>
         </div>
       </footer>
+
+      {/* Continuous Next Chapter Flow (no need to tap Next Chapter!) */}
+      {hasSource && nextChapterTarget && nextChapterVerses.length > 0 && (
+        <section
+          id="next-chapter-continuation"
+          className="next-chapter-continuation"
+          aria-label={`${formatChapterLabel(nextChapterTarget.bookId, nextChapterTarget.chapter)} 이어서 읽기`}
+        >
+          <div className="next-chapter-divider">
+            <span className="next-chapter-pill">이어서 읽기</span>
+            <h3 className={`next-chapter-heading ${fontClass}`}>
+              {formatChapterLabel(nextChapterTarget.bookId, nextChapterTarget.chapter)}
+            </h3>
+            <div className="reader-chapter-sub">
+              <span>{activeTranslationName}</span>
+              {englishOverlayLabel && (
+                <>
+                  <span>+</span>
+                  <span style={{ color: 'var(--english-parallel-color)', fontWeight: 700 }}>
+                    {englishOverlayLabel}
+                  </span>
+                </>
+              )}
+              <span>·</span>
+              <span>총 {nextChapterVerses.length}절</span>
+            </div>
+          </div>
+
+          <div className={`verse-list ${fontClass}`} style={readingStyle}>
+            {nextChapterVerses.map((text, idx) => {
+              const vNum = idx + 1;
+              const vKey = makeVerseKey(nextChapterTarget.bookId, nextChapterTarget.chapter, vNum);
+              const hlEntry = highlights[vKey];
+              const hlColor = typeof hlEntry === 'string' ? hlEntry : hlEntry?.color || '';
+              const hlStyle =
+                typeof hlEntry === 'object' && hlEntry?.style ? hlEntry.style : 'highlight';
+              const secText = nextSecondaryVerses?.[idx] || '';
+              const engText =
+                settings.englishOverlay && settings.englishOverlay !== 'none'
+                  ? nextEnglishVerseMap?.get(vNum) || ''
+                  : '';
+
+              return (
+                <div
+                  key={vNum}
+                  id={`next-chapter-verse-${vNum}`}
+                  ref={vNum === 1 ? nextChapterFirstVerseRef : undefined}
+                  onClick={(e) => {
+                    const top = e.currentTarget.getBoundingClientRect().top;
+                    promoteNextChapterSeamlessly(vNum, top);
+                  }}
+                  className={[
+                    'verse-row',
+                    hlColor ? `hl-${hlColor}` : '',
+                    hlColor && hlStyle !== 'highlight' ? `mark-${hlStyle}` : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                >
+                  <div className="verse-num-col">
+                    <span className="verse-num">{vNum}</span>
+                  </div>
+                  <div className="verse-body">
+                    <div className="verse-text-main">{text || '—'}</div>
+                    {engText && (
+                      <div className="verse-english-line" lang="en">
+                        {engText}
+                      </div>
+                    )}
+                    {settings.parallelMode && secText && (
+                      <div className="verse-parallel-second">
+                        <span className="verse-parallel-label">{secondaryTranslationName}</span>
+                        <span>{secText}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Floating Verse Action Sheet (opened via long press) */}
       {selectedVerse && (

@@ -8,6 +8,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { formatVerseRef, getTodayDailyVerse } from '../data/booksMeta';
+import TodayMeditationFlow from './TodayMeditationFlow';
 
 const CARD_THEMES = [
   {
@@ -113,10 +114,14 @@ export default function TodayAndCardView({
   bibleData,
   activeTranslationName,
   initialCardVerse,
+  geminiConfig,
+  activeProfileId = 'default',
   onJumpToVerse,
   onOpenConnectModal,
   onNotify,
+  onMeditationActiveChange,
 }) {
+  const [subMode, setSubMode] = useState(() => (initialCardVerse?.text ? 'card' : 'meditation'));
   const [dailyOffset, setDailyOffset] = useState(0);
   const dailyMeta = getTodayDailyVerse(dailyOffset);
   const dailyText =
@@ -251,19 +256,72 @@ export default function TodayAndCardView({
   };
 
   return (
-    <section className="page-container" aria-label="오늘의 말씀과 말씀 카드 제작">
-      <h2 className="section-heading">오늘의 말씀</h2>
-      <p className="section-sub">{todayFormatted}</p>
-
-      {/* Daily Verse Hero */}
+    <section className="page-container" aria-label="오늘의 묵상과 말씀 카드 제작">
       <div
-        className="surface-card"
         style={{
-          marginBottom: 28,
-          padding: '28px 24px',
-          background: 'linear-gradient(145deg, var(--bg-surface), var(--bg-subtle))',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 12,
+          flexWrap: 'wrap',
+          marginBottom: 18,
         }}
       >
+        <div>
+          <h2 className="section-heading" style={{ marginBottom: 4 }}>
+            {subMode === 'meditation' ? '오늘의 묵상' : '오늘의 말씀 · 카드'}
+          </h2>
+          <p className="section-sub" style={{ marginBottom: 0 }}>
+            {todayFormatted}
+          </p>
+        </div>
+
+        <div className="segmented-tabs" role="tablist" aria-label="묵상 및 카드 전환">
+          <button
+            id="today-mode-meditation-btn"
+            type="button"
+            role="tab"
+            aria-selected={subMode === 'meditation'}
+            className={`segmented-tab ${subMode === 'meditation' ? 'active' : ''}`}
+            onClick={() => setSubMode('meditation')}
+          >
+            오늘의 묵상
+          </button>
+          <button
+            id="today-mode-card-btn"
+            type="button"
+            role="tab"
+            aria-selected={subMode === 'card'}
+            className={`segmented-tab ${subMode === 'card' ? 'active' : ''}`}
+            onClick={() => setSubMode('card')}
+          >
+            말씀 카드
+          </button>
+        </div>
+      </div>
+
+      {subMode === 'meditation' ? (
+        <TodayMeditationFlow
+          bibleData={bibleData}
+          activeTranslationName={activeTranslationName}
+          geminiConfig={geminiConfig}
+          activeProfileId={activeProfileId}
+          onJumpToVerse={onJumpToVerse}
+          onOpenConnectModal={onOpenConnectModal}
+          onNotify={onNotify}
+          onMeditationActiveChange={onMeditationActiveChange}
+        />
+      ) : (
+        <>
+          {/* Daily Verse Hero */}
+          <div
+            className="surface-card"
+            style={{
+              marginBottom: 28,
+              padding: '28px 24px',
+              background: 'linear-gradient(145deg, var(--bg-surface), var(--bg-subtle))',
+            }}
+          >
         <div
           style={{
             display: 'flex',
@@ -544,7 +602,9 @@ export default function TodayAndCardView({
             PNG 이미지 저장하기
           </button>
         </div>
-      </div>
+          </div>
+        </>
+      )}
     </section>
   );
 }

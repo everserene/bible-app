@@ -210,6 +210,7 @@ export function transcribePraiseOnDevice({
   timeoutMs = 35000,
   mode = 'praise',
   maxNewTokens = null,
+  language = 'korean',
 }) {
   return new Promise((resolve, reject) => {
     if (!pcm16k || pcm16k.length < 1600) {
@@ -280,7 +281,7 @@ export function transcribePraiseOnDevice({
     // Copy into transferable Float32Array so caller's buffer stays intact
     const copy = new Float32Array(pcm16k);
     worker.postMessage(
-      { type: 'transcribe', id, pcm: copy, mode, maxNewTokens },
+      { type: 'transcribe', id, pcm: copy, mode, maxNewTokens, language },
       [copy.buffer]
     );
   });
