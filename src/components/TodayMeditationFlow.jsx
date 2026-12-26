@@ -23,7 +23,12 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { MEDITATION_BGM_TRACKS, MeditationAudioEngine } from '../utils/meditationAudio';
+import {
+  loadSavedMeditationBgmId,
+  MEDITATION_BGM_TRACKS,
+  MeditationAudioEngine,
+  saveMeditationBgmId,
+} from '../utils/meditationAudio';
 import {
   deleteMeditationJournalEntry,
   extractPassageVerses,
@@ -84,9 +89,13 @@ export default function TodayMeditationFlow({
 }) {
   const [passageOffset, setPassageOffset] = useState(0);
   const [step, setStep] = useState(0); // 0: intro, 1: read+highlight, 2: God's will, 3: questions+voice, 4: guide, 5: prayer
-  const [bgmTrack, setBgmTrack] = useState('piano');
+  const [bgmTrack, setBgmTrack] = useState(() => loadSavedMeditationBgmId());
   const [bgmVolume, setBgmVolume] = useState(0.32);
   const [bgmPlaying, setBgmPlaying] = useState(false);
+  const [bgmLoading, setBgmLoading] = useState(false);
+  const [previewTrackId, setPreviewTrackId] = useState('');
+  const [customAudioName, setCustomAudioName] = useState('');
+  const customFileInputRef = useRef(null);
 
   // Step 1: Finger-drag highlighter state
   const [hlColor, setHlColor] = useState('amber');
@@ -212,47 +221,114 @@ export default function TodayMeditationFlow({
     return audioRef.current;
   }, []);
 
+  const startTrackWithCallbacks = useCallback(
+    (trackId) => {
+      const eng = ensureAudioEngine();
+      if (trackId === 'none') {
+        eng.fadeOutAndStop();
+        setBgmPlaying(false);
+        setBgmLoading(false);
+        setPreviewTrackId('');
+        return;
+      }
+      setBgmPlaying(true);
+      eng.start(trackId, bgmVolume, {
+        onLoading: () => setBgmLoading(true),
+        onReady: () => setBgmLoading(false),
+        onFallback: (msg) => {
+          setBgmLoading(false);
+          if (msg) onNotify?.(msg);
+        },
+        onError: (msg) => {
+          setBgmLoading(false);
+          setBgmPlaying(false);
+          setPreviewTrackId('');
+          if (msg) onNotify?.(msg);
+        },
+      });
+    },
+    [bgmVolume, ensureAudioEngine, onNotify]
+  );
+
   const handleSelectBgmTrack = useCallback(
     (nextTrack) => {
       setBgmTrack(nextTrack);
+      saveMeditationBgmId(nextTrack);
       if (step > 0 && bgmPlaying) {
-        const eng = ensureAudioEngine();
+        startTrackWithCallbacks(nextTrack);
+      } else if (step === 0 && previewTrackId && previewTrackId !== nextTrack) {
         if (nextTrack === 'none') {
-          eng.fadeOutAndStop();
+          audioRef.current?.fadeOutAndStop();
           setBgmPlaying(false);
+          setPreviewTrackId('');
         } else {
-          eng.start(nextTrack, bgmVolume);
-          setBgmPlaying(true);
+          setPreviewTrackId(nextTrack);
+          startTrackWithCallbacks(nextTrack);
         }
       }
     },
-    [step, bgmPlaying, bgmVolume, ensureAudioEngine]
+    [step, bgmPlaying, previewTrackId, startTrackWithCallbacks]
+  );
+
+  const handlePreviewTrack = useCallback(
+    (trackId, e) => {
+      e?.stopPropagation?.();
+      if (trackId === 'none') return;
+      setBgmTrack(trackId);
+      saveMeditationBgmId(trackId);
+      if (previewTrackId === trackId && bgmPlaying) {
+        audioRef.current?.fadeOutAndStop();
+        setBgmPlaying(false);
+        setBgmLoading(false);
+        setPreviewTrackId('');
+        return;
+      }
+      setPreviewTrackId(trackId);
+      startTrackWithCallbacks(trackId);
+    },
+    [previewTrackId, bgmPlaying, startTrackWithCallbacks]
+  );
+
+  const handlePickCustomAudioFile = useCallback(
+    (ev) => {
+      const file = ev.target.files?.[0];
+      ev.target.value = '';
+      if (!file) return;
+      const eng = ensureAudioEngine();
+      const meta = eng.setCustomAudioFile(file);
+      if (!meta) return;
+      setCustomAudioName(meta.name);
+      setBgmTrack('custom');
+      setPreviewTrackId('custom');
+      startTrackWithCallbacks('custom');
+      onNotify?.(`내 음악 "${meta.name}"을 배경음악으로 선택했습니다.`);
+    },
+    [ensureAudioEngine, startTrackWithCallbacks, onNotify]
   );
 
   const handleToggleBgmPlay = useCallback(() => {
     if (bgmTrack === 'none') {
-      const eng = ensureAudioEngine();
-      setBgmTrack('piano');
-      eng.start('piano', bgmVolume);
-      setBgmPlaying(true);
+      setBgmTrack('impromptu-1');
+      saveMeditationBgmId('impromptu-1');
+      startTrackWithCallbacks('impromptu-1');
       return;
     }
-    const eng = ensureAudioEngine();
     if (bgmPlaying) {
-      eng.fadeOutAndStop();
+      audioRef.current?.fadeOutAndStop();
       setBgmPlaying(false);
+      setBgmLoading(false);
+      setPreviewTrackId('');
     } else {
-      eng.start(bgmTrack, bgmVolume);
-      setBgmPlaying(true);
+      startTrackWithCallbacks(bgmTrack);
     }
-  }, [bgmTrack, bgmVolume, bgmPlaying, ensureAudioEngine]);
+  }, [bgmTrack, bgmPlaying, startTrackWithCallbacks]);
 
   const handleVolumeChange = useCallback((vol) => {
     setBgmVolume(vol);
     audioRef.current?.setVolume(vol);
   }, []);
 
-  // Begin guided meditation (starts selected BGM gently inside user click gesture!)
+  // Begin guided meditation (keeps preview track flowing seamlessly if already playing!)
   const handleStartMeditation = () => {
     setPaintedChars({});
     setInterpretation(null);
@@ -261,13 +337,19 @@ export default function TodayMeditationFlow({
     setInterimVoice('');
     setSavedEntryId('');
     setStep(1);
-    if (bgmTrack !== 'none') {
-      const eng = ensureAudioEngine();
-      eng.start(bgmTrack, bgmVolume);
-      setBgmPlaying(true);
-    } else {
+    if (bgmTrack === 'none') {
+      audioRef.current?.fadeOutAndStop();
       setBgmPlaying(false);
+      setPreviewTrackId('');
+      return;
     }
+    if (bgmPlaying && previewTrackId === bgmTrack) {
+      // Already smoothly playing from preview — keep continuous without restarting!
+      setPreviewTrackId('');
+      return;
+    }
+    setPreviewTrackId('');
+    startTrackWithCallbacks(bgmTrack);
   };
 
   const handleSwitchPassage = () => {
@@ -542,7 +624,13 @@ export default function TodayMeditationFlow({
               onClick={handleToggleBgmPlay}
               aria-label={bgmPlaying ? '배경음악 일시정지' : '배경음악 재생'}
             >
-              {bgmPlaying ? <Pause size={14} /> : <Play size={14} />}
+              {bgmLoading ? (
+                <Loader2 size={14} className="spin" />
+              ) : bgmPlaying ? (
+                <Pause size={14} />
+              ) : (
+                <Play size={14} />
+              )}
             </button>
             <select
               id="med-bgm-select"
@@ -551,6 +639,9 @@ export default function TodayMeditationFlow({
               onChange={(e) => handleSelectBgmTrack(e.target.value)}
               aria-label="묵상 배경음악 선택"
             >
+              {customAudioName && (
+                <option value="custom">🎵 내 음악: {customAudioName}</option>
+              )}
               {MEDITATION_BGM_TRACKS.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.icon} {t.name}
@@ -647,29 +738,117 @@ export default function TodayMeditationFlow({
             </div>
           ) : (
             <>
-              {/* Calm BGM selector before starting */}
+              {/* Free Real Music BGM selector with 1-tap preview & custom file option */}
               <div className="meditation-bgm-picker">
-                <div className="meditation-section-label">
-                  <Music2 size={14} style={{ color: 'var(--accent)' }} />
-                  <span>묵상 배경음악 선택 (조용하게 재생됩니다)</span>
+                <div className="meditation-bgm-picker-head">
+                  <div className="meditation-section-label" style={{ marginBottom: 0 }}>
+                    <Music2 size={14} style={{ color: 'var(--accent)' }} />
+                    <span>묵상 무료 배경음악 선택 (▶ 미리듣기 가능)</span>
+                  </div>
+                  <button
+                    id="med-custom-audio-btn"
+                    type="button"
+                    className="btn-ghost"
+                    style={{
+                      fontSize: 12,
+                      padding: '4px 9px',
+                      border: '1px solid var(--border-strong)',
+                      borderRadius: 8,
+                    }}
+                    onClick={() => customFileInputRef.current?.click()}
+                  >
+                    <FileUp size={12} /> 내 기기 음악
+                  </button>
+                  <input
+                    ref={customFileInputRef}
+                    type="file"
+                    accept="audio/*"
+                    style={{ display: 'none' }}
+                    onChange={handlePickCustomAudioFile}
+                  />
                 </div>
+
+                {customAudioName && (
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    className={`med-bgm-card med-bgm-custom-row ${bgmTrack === 'custom' ? 'selected' : ''}`}
+                    onClick={() => handleSelectBgmTrack('custom')}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') handleSelectBgmTrack('custom');
+                    }}
+                  >
+                    <div className="med-bgm-card-top">
+                      <span className="med-bgm-icon">🎵</span>
+                      <span className="med-bgm-name" style={{ flex: 1 }}>
+                        내 음악: {customAudioName}
+                      </span>
+                      <button
+                        type="button"
+                        className={`med-bgm-preview-btn ${previewTrackId === 'custom' && bgmPlaying ? 'playing' : ''}`}
+                        aria-label="내 음악 미리듣기"
+                        onClick={(e) => handlePreviewTrack('custom', e)}
+                      >
+                        {previewTrackId === 'custom' && bgmPlaying ? (
+                          <Pause size={12} />
+                        ) : (
+                          <Play size={12} />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <div className="meditation-bgm-grid">
                   {MEDITATION_BGM_TRACKS.map((track) => {
                     const selected = bgmTrack === track.id;
+                    const isPreviewing = previewTrackId === track.id && bgmPlaying;
                     return (
-                      <button
+                      <div
                         key={track.id}
                         id={`med-bgm-card-${track.id}`}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         className={`med-bgm-card ${selected ? 'selected' : ''}`}
-                        onClick={() => setBgmTrack(track.id)}
+                        onClick={() => handleSelectBgmTrack(track.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            handleSelectBgmTrack(track.id);
+                          }
+                        }}
                       >
-                        <span className="med-bgm-icon">{track.icon}</span>
+                        <div className="med-bgm-card-top">
+                          <span className="med-bgm-icon">{track.icon}</span>
+                          {track.duration && (
+                            <span className="med-bgm-dur">{track.duration}</span>
+                          )}
+                          {track.type !== 'none' && (
+                            <button
+                              type="button"
+                              className={`med-bgm-preview-btn ${isPreviewing ? 'playing' : ''}`}
+                              title={isPreviewing ? '미리듣기 멈춤' : '미리듣기'}
+                              aria-label={`${track.name} ${isPreviewing ? '멈춤' : '미리듣기'}`}
+                              onClick={(e) => handlePreviewTrack(track.id, e)}
+                            >
+                              {isPreviewing && bgmLoading ? (
+                                <Loader2 size={11} className="spin" />
+                              ) : isPreviewing ? (
+                                <Pause size={11} />
+                              ) : (
+                                <Play size={11} />
+                              )}
+                            </button>
+                          )}
+                        </div>
                         <span className="med-bgm-name">{track.name}</span>
                         <span className="med-bgm-desc">{track.desc}</span>
-                      </button>
+                      </div>
                     );
                   })}
+                </div>
+                <div className="med-bgm-credit">
+                  무료 연주곡: Kevin MacLeod (incompetech.com) · CC BY 4.0 · 오프라인에서는 내장 예배음으로 자동 전환됩니다.
                 </div>
               </div>
 

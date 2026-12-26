@@ -1,57 +1,152 @@
-/* Procedural Ambient Worship & Nature BGM Engine for Daily Meditation:
-   - 100% offline Web Audio API synthesis (0 external MP3 downloads, 0 copyright issues)
-   - Smooth fade-in/fade-out, live volume control, and automatic soft ducking during voice confession
-   - 4 peaceful soundscapes + silent option */
+/* Meditation Background Music Engine:
+   - Plays verified royalty-free (CC BY 4.0, Kevin MacLeod / incompetech.com) studio piano,
+     classical, and serene ambient MP3 recordings via HTML5 Audio with smooth fade-in/fade-out
+     and automatic voice ducking.
+   - Supports user's own local MP3/M4A/WAV audio files on device.
+   - Includes built-in 100% offline procedural ambient tracks (Dawn Rain & Worship Pad) and
+     automatically falls back to offline ambience if the network is unavailable. */
+
+const INCOMPETECH_BASE = 'https://incompetech.com/music/royalty-free/mp3-royaltyfree/';
+const LAST_BGM_PREF_KEY = 'bible_meditation_bgm_track_v1';
 
 export const MEDITATION_BGM_TRACKS = [
   {
-    id: 'piano',
-    name: '피아노 묵상',
-    desc: '따뜻하고 잔잔한 펠트 피아노 아르페지오',
+    id: 'impromptu-1',
+    type: 'mp3',
+    name: '고요한 피아노 즉흥곡 1',
+    artist: 'Kevin MacLeod',
+    duration: '3:33',
+    desc: '따뜻하고 잔잔한 묵상 솔로 피아노',
     icon: '🎹',
+    url: `${INCOMPETECH_BASE}Meditation%20Impromptu%2001.mp3`,
   },
   {
-    id: 'pad',
-    name: '고요한 예배 패드',
-    desc: '깊고 포근하게 흐르는 앰비언트 워십 화음',
+    id: 'gymnopedie-1',
+    type: 'mp3',
+    name: '짐노페디 1번 (에릭 사티)',
+    artist: 'Erik Satie · Kevin MacLeod',
+    duration: '3:07',
+    desc: '새벽 기도와 묵상에 어울리는 클래식 피아노',
+    icon: '🌙',
+    url: `${INCOMPETECH_BASE}Gymnopedie%20No%201.mp3`,
+  },
+  {
+    id: 'at-rest',
+    type: 'mp3',
+    name: '주님 안의 쉼 (At Rest)',
+    artist: 'Kevin MacLeod',
+    duration: '3:27',
+    desc: '온유하고 깊은 평안이 흐르는 느린 선율',
+    icon: '🕊️',
+    url: `${INCOMPETECH_BASE}At%20Rest.mp3`,
+  },
+  {
+    id: 'calmant',
+    type: 'mp3',
+    name: '잔잔한 평온 (Calmant)',
+    artist: 'Kevin MacLeod',
+    duration: '3:24',
+    desc: '여백과 고요함이 어우러진 피아노 앰비언트',
+    icon: '✨',
+    url: `${INCOMPETECH_BASE}Calmant.mp3`,
+  },
+  {
+    id: 'higher',
+    type: 'mp3',
+    name: '은혜의 순간 (Higher)',
+    artist: 'Kevin MacLeod',
+    duration: '2:55',
+    desc: '감사와 위로가 번지는 따뜻한 서정 피아노',
+    icon: '🌅',
+    url: `${INCOMPETECH_BASE}Touching%20Moments%20Two%20-%20Higher.mp3`,
+  },
+  {
+    id: 'canon-d',
+    type: 'mp3',
+    name: '파헬벨 캐논 변주곡',
+    artist: 'Pachelbel · Kevin MacLeod',
+    duration: '5:56',
+    desc: '온화하고 영원한 울림의 클래식 명곡',
     icon: '🎻',
+    url: `${INCOMPETECH_BASE}Canon%20in%20D%20Major.mp3`,
+  },
+  {
+    id: 'impromptu-2',
+    type: 'mp3',
+    name: '고요한 피아노 즉흥곡 2',
+    artist: 'Kevin MacLeod',
+    duration: '4:09',
+    desc: '마음이 차분히 가라앉는 깊은 묵상 피아노',
+    icon: '🎼',
+    url: `${INCOMPETECH_BASE}Meditation%20Impromptu%2002.mp3`,
+  },
+  {
+    id: 'morning',
+    type: 'mp3',
+    name: '이른 새벽의 빛 (Morning)',
+    artist: 'Kevin MacLeod',
+    duration: '1:32',
+    desc: '맑고 가볍게 하루를 여는 새벽 묵상곡',
+    icon: '🌿',
+    url: `${INCOMPETECH_BASE}Morning.mp3`,
   },
   {
     id: 'rain',
+    type: 'synth',
     name: '새벽 빗소리',
-    desc: '부드러운 빗소리와 은은한 평안의 울림',
+    artist: '오프라인 내장',
+    duration: '무한',
+    desc: '네트워크 없이도 재생되는 부드러운 빗소리',
     icon: '🌧️',
   },
   {
-    id: 'stream',
-    name: '잔잔한 시냇물',
-    desc: '맑은 물소리와 여린 하프 멜로디',
-    icon: '🌿',
+    id: 'pad',
+    type: 'synth',
+    name: '고요한 예배 패드',
+    artist: '오프라인 내장',
+    duration: '무한',
+    desc: '네트워크 없이도 재생되는 따뜻한 워십 화음',
+    icon: '🎶',
   },
   {
     id: 'none',
-    name: '무음 (배경음악 끄기)',
+    type: 'none',
+    name: '무음 (끄기)',
+    artist: '',
+    duration: '',
     desc: '고요한 침묵 속에서 말씀만 묵상',
     icon: '🔇',
   },
 ];
 
-// Soft warm major-7th / add9 chord progressions in Hz (C major / Fmaj7 / Am7 / G6)
-const PIANO_CHORDS = [
-  [130.81, 196.0, 246.94, 293.66, 329.63, 392.0], // Cmaj9
-  [174.61, 220.0, 261.63, 329.63, 392.0, 440.0], // Fmaj9
-  [110.0, 164.81, 196.0, 246.94, 261.63, 329.63], // Am9
-  [196.0, 246.94, 293.66, 329.63, 392.0, 440.0], // G6/9
-];
+export function loadSavedMeditationBgmId() {
+  try {
+    const saved = window.localStorage.getItem(LAST_BGM_PREF_KEY);
+    if (saved && MEDITATION_BGM_TRACKS.some((t) => t.id === saved)) {
+      return saved;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return 'impromptu-1';
+}
+
+export function saveMeditationBgmId(trackId) {
+  try {
+    if (trackId && trackId !== 'custom') {
+      window.localStorage.setItem(LAST_BGM_PREF_KEY, trackId);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 const PAD_CHORDS = [
-  [130.81, 196.0, 246.94, 329.63], // Cmaj7
-  [174.61, 220.0, 261.63, 329.63], // Fmaj7
-  [146.83, 220.0, 261.63, 329.63], // Dm9
-  [196.0, 246.94, 293.66, 392.0], // Gsus/G
+  [130.81, 196.0, 246.94, 329.63],
+  [174.61, 220.0, 261.63, 329.63],
+  [146.83, 220.0, 261.63, 329.63],
+  [196.0, 246.94, 293.66, 392.0],
 ];
-
-const PENTATONIC_BELLS = [329.63, 392.0, 440.0, 523.25, 587.33, 659.25, 783.99];
 
 function createPinkNoiseBuffer(ctx, durationSec = 4) {
   const length = Math.floor(ctx.sampleRate * durationSec);
@@ -82,18 +177,122 @@ function createPinkNoiseBuffer(ctx, durationSec = 4) {
 
 export class MeditationAudioEngine {
   constructor() {
+    // HTML5 Audio state (real MP3 & custom local files)
+    this.audioEl = null;
+    this.fadeTimer = null;
+    this.customObjectUrl = '';
+    this.customName = '';
+
+    // Web Audio fallback / offline nature & worship pad state
     this.ctx = null;
     this.masterGain = null;
     this.reverbInput = null;
-    this.activeTrack = 'none';
-    this.baseVolume = 0.3;
-    this.ducked = false;
-    this.isPlaying = false;
     this.timers = [];
     this.nodes = [];
+
+    this.activeTrack = 'none';
+    this.baseVolume = 0.32;
+    this.ducked = false;
+    this.isPlaying = false;
   }
 
-  ensureContext() {
+  setCustomAudioFile(file) {
+    if (!file) return null;
+    if (this.customObjectUrl) {
+      try {
+        URL.revokeObjectURL(this.customObjectUrl);
+      } catch {
+        // Ignore
+      }
+    }
+    this.customObjectUrl = URL.createObjectURL(file);
+    this.customName = file.name.replace(/\.[^.]+$/, '');
+    return { url: this.customObjectUrl, name: this.customName };
+  }
+
+  getTargetLinearVolume() {
+    const clamped = Math.max(0, Math.min(1, this.baseVolume));
+    return clamped * (this.ducked ? 0.2 : 1.0);
+  }
+
+  clearHtmlFade() {
+    if (this.fadeTimer) {
+      clearInterval(this.fadeTimer);
+      this.fadeTimer = null;
+    }
+  }
+
+  stopHtmlAudio(fadeMs = 0) {
+    this.clearHtmlFade();
+    const el = this.audioEl;
+    if (!el) return;
+    if (fadeMs <= 0) {
+      try {
+        el.pause();
+        el.removeAttribute('src');
+        el.load();
+      } catch {
+        // Ignore
+      }
+      this.audioEl = null;
+      return;
+    }
+    const startVol = el.volume || 0;
+    const steps = Math.max(4, Math.round(fadeMs / 35));
+    let step = 0;
+    this.fadeTimer = setInterval(() => {
+      step += 1;
+      const ratio = Math.max(0, 1 - step / steps);
+      try {
+        el.volume = Math.max(0, Math.min(1, startVol * ratio));
+      } catch {
+        // Ignore readonly volume on iOS
+      }
+      if (step >= steps) {
+        this.clearHtmlFade();
+        try {
+          el.pause();
+          el.removeAttribute('src');
+          el.load();
+        } catch {
+          // Ignore
+        }
+        if (this.audioEl === el) this.audioEl = null;
+      }
+    }, 35);
+  }
+
+  rampHtmlVolume(targetVol, durationMs = 700) {
+    const el = this.audioEl;
+    if (!el) return;
+    this.clearHtmlFade();
+    const clampedTarget = Math.max(0, Math.min(1, targetVol));
+    const startVol = typeof el.volume === 'number' ? el.volume : 0;
+    if (durationMs <= 30 || Math.abs(clampedTarget - startVol) < 0.01) {
+      try {
+        el.volume = clampedTarget;
+      } catch {
+        // Ignore
+      }
+      return;
+    }
+    const steps = Math.max(4, Math.round(durationMs / 35));
+    let step = 0;
+    this.fadeTimer = setInterval(() => {
+      step += 1;
+      const t = Math.min(1, step / steps);
+      try {
+        el.volume = Math.max(0, Math.min(1, startVol + (clampedTarget - startVol) * t));
+      } catch {
+        // Ignore
+      }
+      if (step >= steps) {
+        this.clearHtmlFade();
+      }
+    }, 35);
+  }
+
+  ensureSynthContext() {
     if (this.ctx && this.ctx.state !== 'closed') {
       if (this.ctx.state === 'suspended') {
         this.ctx.resume().catch(() => {});
@@ -105,49 +304,18 @@ export class MeditationAudioEngine {
     if (!AudioCtx) return null;
     const ctx = new AudioCtx();
 
-    // Warm master bus with gentle low-pass + stereo ambient delay tail
     const masterGain = ctx.createGain();
     masterGain.gain.value = 0.0001;
 
     const masterFilter = ctx.createBiquadFilter();
     masterFilter.type = 'lowpass';
-    masterFilter.frequency.value = 2400;
+    masterFilter.frequency.value = 2200;
     masterFilter.Q.value = 0.5;
-
-    // Subtle stereo feedback delay for warm chapel ambience
-    const delayL = ctx.createDelay(1.0);
-    const delayR = ctx.createDelay(1.0);
-    delayL.delayTime.value = 0.38;
-    delayR.delayTime.value = 0.52;
-
-    const fbL = ctx.createGain();
-    const fbR = ctx.createGain();
-    fbL.gain.value = 0.36;
-    fbR.gain.value = 0.36;
-
-    const wetFilter = ctx.createBiquadFilter();
-    wetFilter.type = 'lowpass';
-    wetFilter.frequency.value = 1400;
-
-    const wetGain = ctx.createGain();
-    wetGain.gain.value = 0.32;
 
     const reverbInput = ctx.createGain();
     reverbInput.gain.value = 1.0;
 
-    // Dry path
     reverbInput.connect(masterFilter);
-    // Wet ambient path
-    reverbInput.connect(delayL);
-    reverbInput.connect(delayR);
-    delayL.connect(fbL);
-    fbL.connect(wetFilter);
-    delayR.connect(fbR);
-    fbR.connect(wetFilter);
-    wetFilter.connect(delayR);
-    wetFilter.connect(wetGain);
-    wetGain.connect(masterFilter);
-
     masterFilter.connect(masterGain);
     masterGain.connect(ctx.destination);
 
@@ -157,15 +325,10 @@ export class MeditationAudioEngine {
     return ctx;
   }
 
-  getTargetGain() {
-    const clamped = Math.max(0, Math.min(1, this.baseVolume));
-    return clamped * (this.ducked ? 0.22 : 1.0) * 0.55;
-  }
-
-  applyGain(rampSec = 0.45) {
+  applySynthGain(rampSec = 0.45) {
     if (!this.ctx || !this.masterGain) return;
     const now = this.ctx.currentTime;
-    const target = Math.max(0.0001, this.getTargetGain());
+    const target = Math.max(0.0001, this.getTargetLinearVolume() * 0.55);
     try {
       this.masterGain.gain.cancelScheduledValues(now);
       this.masterGain.gain.setValueAtTime(Math.max(0.0001, this.masterGain.gain.value), now);
@@ -175,28 +338,14 @@ export class MeditationAudioEngine {
     }
   }
 
-  setVolume(vol) {
-    this.baseVolume = Math.max(0, Math.min(1, Number(vol) || 0));
-    if (this.isPlaying) {
-      this.applyGain(0.25);
-    }
-  }
-
-  setDucked(isDucked) {
-    this.ducked = Boolean(isDucked);
-    if (this.isPlaying) {
-      this.applyGain(0.5);
-    }
-  }
-
-  clearActiveSources() {
+  clearSynthSources() {
     this.timers.forEach((t) => clearInterval(t));
     this.timers = [];
     this.nodes.forEach((node) => {
       try {
         if (typeof node.stop === 'function') node.stop();
       } catch {
-        // Ignore already stopped
+        // Ignore
       }
       try {
         node.disconnect();
@@ -207,71 +356,8 @@ export class MeditationAudioEngine {
     this.nodes = [];
   }
 
-  playFeltPianoNote(freq, durationSec = 4.2, gainPeak = 0.14) {
-    if (!this.ctx || !this.reverbInput || !this.isPlaying) return;
-    const now = this.ctx.currentTime;
-
-    const osc1 = this.ctx.createOscillator();
-    const osc2 = this.ctx.createOscillator();
-    osc1.type = 'triangle';
-    osc2.type = 'sine';
-    osc1.frequency.setValueAtTime(freq, now);
-    osc2.frequency.setValueAtTime(freq * 2, now);
-
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(Math.min(1600, freq * 3.8), now);
-    filter.frequency.exponentialRampToValueAtTime(Math.max(320, freq * 1.4), now + durationSec);
-
-    const env = this.ctx.createGain();
-    env.gain.setValueAtTime(0.0001, now);
-    env.gain.linearRampToValueAtTime(gainPeak, now + 0.055);
-    env.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
-
-    const harmonicGain = this.ctx.createGain();
-    harmonicGain.gain.value = 0.18;
-
-    osc1.connect(filter);
-    osc2.connect(harmonicGain);
-    harmonicGain.connect(filter);
-    filter.connect(env);
-    env.connect(this.reverbInput);
-
-    osc1.start(now);
-    osc2.start(now);
-    osc1.stop(now + durationSec + 0.08);
-    osc2.stop(now + durationSec + 0.08);
-  }
-
-  startPianoTrack() {
-    let chordIdx = 0;
-    let stepIdx = 0;
-    const pattern = [0, 2, 3, 4, 2, 5, 4, 3];
-
-    const triggerStep = () => {
-      if (!this.isPlaying) return;
-      const chord = PIANO_CHORDS[chordIdx % PIANO_CHORDS.length];
-      if (stepIdx % 8 === 0) {
-        // Warm left-hand bass root + fifth
-        this.playFeltPianoNote(chord[0], 6.5, 0.15);
-        this.playFeltPianoNote(chord[1], 5.6, 0.085);
-      }
-      const noteFreq = chord[pattern[stepIdx % pattern.length]];
-      if (noteFreq) {
-        this.playFeltPianoNote(noteFreq, 3.8, 0.095);
-      }
-      stepIdx += 1;
-      if (stepIdx % 8 === 0) {
-        chordIdx = (chordIdx + 1) % PIANO_CHORDS.length;
-      }
-    };
-
-    triggerStep();
-    this.timers.push(setInterval(triggerStep, 1150));
-  }
-
-  startPadTrack() {
-    const ctx = this.ctx;
+  startPadSynth() {
+    const ctx = this.ensureSynthContext();
     if (!ctx || !this.reverbInput) return;
 
     const padFilter = ctx.createBiquadFilter();
@@ -282,7 +368,6 @@ export class MeditationAudioEngine {
     const padGain = ctx.createGain();
     padGain.gain.value = 0.16;
 
-    // Gentle LFO breathing on the pad filter
     const lfo = ctx.createOscillator();
     const lfoGain = ctx.createGain();
     lfo.frequency.value = 0.09;
@@ -301,7 +386,7 @@ export class MeditationAudioEngine {
       oscA.type = idx === 0 ? 'sine' : 'triangle';
       oscB.type = 'sine';
       oscA.frequency.value = freq;
-      oscB.frequency.value = freq * 1.003; // Gentle warm chorusing
+      oscB.frequency.value = freq * 1.003;
 
       const vGain = ctx.createGain();
       vGain.gain.value = idx === 0 ? 0.34 : 0.19;
@@ -327,10 +412,11 @@ export class MeditationAudioEngine {
       });
     };
     this.timers.push(setInterval(shiftChord, 7500));
+    this.applySynthGain(1.0);
   }
 
-  startRainTrack() {
-    const ctx = this.ctx;
+  startRainSynth() {
+    const ctx = this.ensureSynthContext();
     if (!ctx || !this.reverbInput) return;
 
     const noiseBuf = createPinkNoiseBuffer(ctx, 4.5);
@@ -352,7 +438,6 @@ export class MeditationAudioEngine {
     src.start();
     this.nodes.push(src, band, rainGain);
 
-    // Faint warm major drone beneath the gentle rain
     [130.81, 196.0, 329.63].forEach((freq, idx) => {
       const osc = ctx.createOscillator();
       osc.type = 'sine';
@@ -364,103 +449,170 @@ export class MeditationAudioEngine {
       osc.start();
       this.nodes.push(osc, g);
     });
+    this.applySynthGain(1.0);
   }
 
-  startStreamTrack() {
-    const ctx = this.ctx;
-    if (!ctx || !this.reverbInput) return;
-
-    const noiseBuf = createPinkNoiseBuffer(ctx, 4.0);
-    const src = ctx.createBufferSource();
-    src.buffer = noiseBuf;
-    src.loop = true;
-
-    const waterFilter = ctx.createBiquadFilter();
-    waterFilter.type = 'bandpass';
-    waterFilter.frequency.value = 680;
-    waterFilter.Q.value = 1.2;
-
-    const lfo = ctx.createOscillator();
-    const lfoGain = ctx.createGain();
-    lfo.frequency.value = 0.35;
-    lfoGain.gain.value = 190;
-    lfo.connect(lfoGain);
-    lfoGain.connect(waterFilter.frequency);
-    lfo.start();
-
-    const waterGain = ctx.createGain();
-    waterGain.gain.value = 0.32;
-
-    src.connect(waterFilter);
-    waterFilter.connect(waterGain);
-    waterGain.connect(this.reverbInput);
-    src.start();
-    this.nodes.push(src, waterFilter, lfo, lfoGain, waterGain);
-
-    // Sparse gentle pentatonic harp droplets
-    let step = 0;
-    const chime = () => {
-      if (!this.isPlaying) return;
-      const freq = PENTATONIC_BELLS[(step * 3 + 1) % PENTATONIC_BELLS.length];
-      this.playFeltPianoNote(freq, 4.5, 0.065);
-      step += 1;
-    };
-    chime();
-    this.timers.push(setInterval(chime, 2600));
+  setVolume(vol) {
+    this.baseVolume = Math.max(0, Math.min(1, Number(vol) || 0));
+    if (!this.isPlaying) return;
+    if (this.audioEl) {
+      this.rampHtmlVolume(this.getTargetLinearVolume(), 160);
+    } else {
+      this.applySynthGain(0.25);
+    }
   }
 
-  start(trackId = 'piano', volume = this.baseVolume) {
+  setDucked(isDucked) {
+    this.ducked = Boolean(isDucked);
+    if (!this.isPlaying) return;
+    if (this.audioEl) {
+      this.rampHtmlVolume(this.getTargetLinearVolume(), 420);
+    } else {
+      this.applySynthGain(0.45);
+    }
+  }
+
+  start(trackId = 'impromptu-1', volume = this.baseVolume, callbacks = {}) {
     this.baseVolume = Math.max(0, Math.min(1, Number(volume) || 0));
     this.activeTrack = trackId || 'none';
-    this.clearActiveSources();
+    this.stopHtmlAudio(0);
+    this.clearSynthSources();
 
     if (this.activeTrack === 'none') {
       this.isPlaying = false;
-      this.fadeOutAndStop();
       return;
     }
 
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-
     this.isPlaying = true;
-    if (this.activeTrack === 'piano') {
-      this.startPianoTrack();
-    } else if (this.activeTrack === 'pad') {
-      this.startPadTrack();
-    } else if (this.activeTrack === 'rain') {
-      this.startRainTrack();
-    } else if (this.activeTrack === 'stream') {
-      this.startStreamTrack();
+
+    // 1. User's own local audio file
+    if (this.activeTrack === 'custom' && this.customObjectUrl) {
+      this.startHtmlAudioUrl(this.customObjectUrl, callbacks, false);
+      return;
     }
 
-    this.applyGain(1.1);
+    const track = MEDITATION_BGM_TRACKS.find((t) => t.id === this.activeTrack);
+    if (!track) {
+      this.startPadSynth();
+      return;
+    }
+
+    // 2. Built-in offline procedural ambience
+    if (track.type === 'synth') {
+      if (track.id === 'rain') {
+        this.startRainSynth();
+      } else {
+        this.startPadSynth();
+      }
+      callbacks.onReady?.();
+      return;
+    }
+
+    // 3. Royalty-free MP3 streaming (with seamless offline fallback!)
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (isOffline) {
+      this.startPadSynth();
+      callbacks.onFallback?.('오프라인 상태여서 내장 고요한 예배 패드로 자동 전환했습니다.');
+      return;
+    }
+
+    this.startHtmlAudioUrl(track.url, callbacks, true);
+  }
+
+  startHtmlAudioUrl(url, callbacks = {}, allowOfflineFallback = true) {
+    const audio = new Audio();
+    audio.loop = true;
+    audio.preload = 'auto';
+    audio.src = url;
+    try {
+      audio.volume = 0.01;
+    } catch {
+      // Ignore
+    }
+
+    this.audioEl = audio;
+    let settled = false;
+
+    const triggerFallback = (msg) => {
+      if (settled || !this.isPlaying || this.audioEl !== audio) return;
+      settled = true;
+      this.stopHtmlAudio(0);
+      if (allowOfflineFallback) {
+        this.startPadSynth();
+        callbacks.onFallback?.(
+          msg || '배경음악 연결이 원활하지 않아 오프라인 예배 패드로 자동 전환했습니다.'
+        );
+      } else {
+        this.isPlaying = false;
+        callbacks.onError?.('선택한 음악 파일을 재생할 수 없습니다.');
+      }
+    };
+
+    audio.addEventListener(
+      'playing',
+      () => {
+        if (this.audioEl !== audio) return;
+        settled = true;
+        this.rampHtmlVolume(this.getTargetLinearVolume(), 1000);
+        callbacks.onReady?.();
+      },
+      { once: true }
+    );
+
+    audio.addEventListener(
+      'error',
+      () => {
+        triggerFallback();
+      },
+      { once: true }
+    );
+
+    callbacks.onLoading?.();
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch((err) => {
+        if (err?.name === 'AbortError') return;
+        triggerFallback();
+      });
+    }
   }
 
   fadeOutAndStop() {
     this.isPlaying = false;
+    if (this.audioEl) {
+      this.stopHtmlAudio(480);
+    }
     if (this.ctx && this.masterGain) {
       const now = this.ctx.currentTime;
       try {
         this.masterGain.gain.cancelScheduledValues(now);
         this.masterGain.gain.setValueAtTime(Math.max(0.0001, this.masterGain.gain.value), now);
-        this.masterGain.gain.linearRampToValueAtTime(0.0001, now + 0.55);
+        this.masterGain.gain.linearRampToValueAtTime(0.0001, now + 0.48);
       } catch {
         // Ignore
       }
       setTimeout(() => {
         if (!this.isPlaying) {
-          this.clearActiveSources();
+          this.clearSynthSources();
         }
-      }, 620);
+      }, 540);
     } else {
-      this.clearActiveSources();
+      this.clearSynthSources();
     }
   }
 
   dispose() {
     this.isPlaying = false;
-    this.clearActiveSources();
+    this.stopHtmlAudio(0);
+    this.clearSynthSources();
+    if (this.customObjectUrl) {
+      try {
+        URL.revokeObjectURL(this.customObjectUrl);
+      } catch {
+        // Ignore
+      }
+      this.customObjectUrl = '';
+    }
     if (this.ctx) {
       this.ctx.close().catch(() => {});
       this.ctx = null;
