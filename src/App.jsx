@@ -204,6 +204,15 @@ export default function App() {
   const followLauncherRef = useRef(null);
   const followOfflineSttRef = useRef(null);
   const followOfflineModeRef = useRef(false);
+  const nextChapterTargetRef = useRef(null);
+  const nextChapterVersesRef = useRef([]);
+  const nextEnglishVersesListRef = useRef([]);
+  const nextChapterTrackerRef = useRef(null);
+  const [voiceSeamlessRestore, setVoiceSeamlessRestore] = useState(null);
+  const activeProfileIdRef = useRef(activeProfileId);
+  useEffect(() => {
+    activeProfileIdRef.current = activeProfileId;
+  }, [activeProfileId]);
 
   // Resume active profile's last reading position on startup
   const initialSavedPos = useMemo(() => loadLastPosition(activeProfileId), [activeProfileId]);
@@ -345,6 +354,7 @@ export default function App() {
     }
     followTrackerRef.current = null;
     followTrackerChapterRef.current = '';
+    nextChapterTrackerRef.current = null;
     setFollowReading(false);
     if (recState === 'idle') {
       trackedVerseRef.current = 0;
@@ -642,6 +652,15 @@ export default function App() {
     }
     followTrackerRef.current = tracker;
     followTrackerChapterRef.current = `${bookId}:${chapter}:${versesList.length}`;
+    if (nextChapterVersesRef.current.length > 0) {
+      const nextTr = new ChapterReadingTracker(nextChapterVersesRef.current, 1);
+      if (nextEnglishVersesListRef.current.length > 0) {
+        nextTr.setEnglishVerses(nextEnglishVersesListRef.current);
+      }
+      nextChapterTrackerRef.current = nextTr;
+    } else {
+      nextChapterTrackerRef.current = null;
+    }
     followActiveRef.current = true;
     followOfflineModeRef.current = false;
     followTeleprompterRef.current = {
@@ -679,10 +698,122 @@ export default function App() {
       tp.isSpeakingNow = true;
       tp.speechEndTs = 0;
 
+      const trimmedFinal = String(newFinalText || '').trim();
+      const trimmedInterim = String(interimText || '').trim();
+
       const res = activeTracker.processSpeechUpdate({
-        newFinalText: String(newFinalText || '').trim(),
-        interimText: String(interimText || '').trim(),
+        newFinalText: trimmedFinal,
+        interimText: trimmedInterim,
       });
+
+      // Voice-triggered seamless transition into the continuous NEXT chapter!
+      // When the reader finishes the last verses of the current chapter (or scrolls the next
+      // chapter into view) and keeps reading straight into Chapter N+1 without tapping anything,
+      // match Chapter N+1 immediately, adopt its tracker with zero lost words, and pixel-lock scroll!
+      if (
+        !res.changed &&
+        nextChapterTrackerRef.current &&
+        nextChapterTargetRef.current &&
+        nextChapterVersesRef.current.length > 0
+      ) {
+        const curSnap = activeTracker.getSnapshot();
+        const totalVerses = currentVersesRef.current?.length || 0;
+        const nearChapterEnd =
+          totalVerses === 0 ||
+          (curSnap.confirmedVerse > 0 && curSnap.confirmedVerse >= Math.max(1, totalVerses - 2));
+        const contEl = document.getElementById('next-chapter-continuation');
+        const vh = window.innerHeight || 780;
+        const nextVisible = Boolean(contEl && contEl.getBoundingClientRect().top < vh * 0.96);
+
+        if (nearChapterEnd || nextVisible) {
+          const nextTracker = nextChapterTrackerRef.current;
+          const nextRes = nextTracker.matchSequentialStart(
+            { newFinalText: trimmedFinal, interimText: trimmedInterim },
+            nearChapterEnd
+          );
+          if (nextRes.changed && nextRes.confirmedVerse > 0) {
+            const nextTarget = nextChapterTargetRef.current;
+            const nextVerses = nextChapterVersesRef.current;
+            const nextKey = makeChapterKey(nextTarget.bookId, nextTarget.chapter);
+            const matchedEl =
+              document.getElementById(`next-chapter-verse-${nextRes.confirmedVerse}`) ||
+              document.getElementById('next-chapter-verse-1');
+            const targetViewportTop = matchedEl
+              ? matchedEl.getBoundingClientRect().top
+              : Math.round(vh * 0.36);
+
+            // Pixel-lock the newly promoted verse to its exact current viewport position (zero jump!)
+            setVoiceSeamlessRestore({
+              targetKey: nextKey,
+              verseNum: nextRes.confirmedVerse,
+              targetViewportTop,
+            });
+
+            // Adopt nextTracker directly so zero matched words are discarded!
+            followTrackerRef.current = nextTracker;
+            followTrackerChapterRef.current = `${nextTarget.bookId}:${nextTarget.chapter}:${nextVerses.length}`;
+            currentVersesRef.current = nextVerses;
+            englishVersesListRef.current = nextEnglishVersesListRef.current;
+            nextChapterTrackerRef.current = null;
+
+            const nextGlobalChar = nextTracker.getGlobalCharOffset(
+              nextRes.confirmedVerse,
+              nextRes.confirmedCharEnd
+            );
+            const snap = nextTracker.snapshotAtGlobalChar(nextGlobalChar);
+            tp.confirmedGlobalChar = nextGlobalChar;
+            tp.visualGlobalChar = nextGlobalChar;
+            tp.lastEmittedVerse = snap.confirmedVerse;
+            tp.lastEmittedCharEnd = snap.confirmedCharEnd;
+            tp.lastEmittedLang = snap.readingLang || nextRes.readingLang || 'ko';
+            tp.lastDocY = null;
+            tp.verse = snap.confirmedVerse;
+            tp.progress = snap.progressInVerse;
+            tp.lastSpeechTs = now;
+            trackedVerseRef.current = snap.confirmedVerse;
+
+            setReadingSync({
+              anchorVerse: snap.anchorVerse,
+              confirmedVerse: snap.confirmedVerse,
+              confirmedCharEnd: snap.confirmedCharEnd,
+              confidence: snap.confidence,
+              readingLang: snap.readingLang || nextRes.readingLang || 'ko',
+            });
+
+            setBookId(nextTarget.bookId);
+            setChapter(nextTarget.chapter);
+            setFocusVerse(snap.confirmedVerse);
+            setResumeBanner('');
+            const profId = activeProfileIdRef.current;
+            saveLastPosition(
+              {
+                bookId: nextTarget.bookId,
+                chapter: nextTarget.chapter,
+                verse: snap.confirmedVerse,
+                scrollY: 0,
+              },
+              profId
+            );
+            setHistory((prev) => {
+              const filtered = prev.filter(
+                (h) => !(h.bookId === nextTarget.bookId && h.chapter === nextTarget.chapter)
+              );
+              const updated = [
+                {
+                  bookId: nextTarget.bookId,
+                  chapter: nextTarget.chapter,
+                  verse: snap.confirmedVerse,
+                  visitedAt: Date.now(),
+                },
+                ...filtered,
+              ].slice(0, 12);
+              saveHistory(updated, profId);
+              return updated;
+            });
+            return;
+          }
+        }
+      }
 
       if (res.changed && res.confirmedVerse > 0) {
         const nextGlobalChar = activeTracker.getGlobalCharOffset(
@@ -1761,6 +1892,34 @@ export default function App() {
     }
   }, [englishVerseMap]);
 
+  // Keep preloaded next-chapter lookahead tracker in sync so reading seamlessly into Chapter N+1
+  // (and N+2, N+3...) automatically detects the spoken position without tapping Next Chapter!
+  useEffect(() => {
+    nextChapterTargetRef.current = nextChapterTarget;
+    nextChapterVersesRef.current = Array.isArray(nextChapterVerses) ? nextChapterVerses : [];
+    const nextEngArr = [];
+    if (nextEnglishVerseMap && nextEnglishVerseMap.size > 0) {
+      let maxV = nextChapterVersesRef.current.length;
+      nextEnglishVerseMap.forEach((_, k) => {
+        if (k > maxV) maxV = k;
+      });
+      for (let v = 1; v <= maxV; v += 1) {
+        nextEngArr.push(nextEnglishVerseMap.get(v) || '');
+      }
+    }
+    nextEnglishVersesListRef.current = nextEngArr;
+
+    if (followReading && nextChapterTarget && nextChapterVersesRef.current.length > 0) {
+      const nextTr = new ChapterReadingTracker(nextChapterVersesRef.current, 1);
+      if (nextEngArr.length > 0) {
+        nextTr.setEnglishVerses(nextEngArr);
+      }
+      nextChapterTrackerRef.current = nextTr;
+    } else {
+      nextChapterTrackerRef.current = null;
+    }
+  }, [followReading, nextChapterTarget, nextChapterVerses, nextEnglishVerseMap]);
+
   const handleToggleFollowLang = useCallback(() => {
     if (!activeEnglishSpec || activeEnglishSpec === 'none') return;
     const nextLang = effectiveFollowLang === 'en' ? 'ko' : 'en';
@@ -1901,39 +2060,46 @@ export default function App() {
     chapter,
   ]);
 
-  const resetFollowTrackerForChapter = useCallback((targetBookId, targetChapter, targetVerses) => {
-    const list = Array.isArray(targetVerses) ? targetVerses : [];
-    const nextKey = `${targetBookId}:${targetChapter}:${list.length}`;
-    if (followTrackerChapterRef.current === nextKey && followTrackerRef.current) {
-      return;
-    }
-    followTrackerChapterRef.current = nextKey;
-    followChapterEpochRef.current += 1;
-    followOfflineSttRef.current?.resetContext();
-    const tracker = new ChapterReadingTracker(list, 1);
-    if (englishVersesListRef.current.length > 0) {
-      tracker.setEnglishVerses(englishVersesListRef.current);
-    }
-    followTrackerRef.current = tracker;
-    followTeleprompterRef.current = {
-      verse: 0,
-      progress: 0,
-      lastDocY: null,
-      lastSpeechTs: 0,
-      lastSttEventTs: 0,
-      isSpeakingNow: false,
-      speechEndTs: 0,
-      liveVelPxSec: followTeleprompterRef.current.liveVelPxSec || 22,
-      smoothVelPxSec: 0,
-      charsPerSec: followTeleprompterRef.current.charsPerSec || 6.4,
-      confirmedGlobalChar: 0,
-      visualGlobalChar: 0,
-      lastEmittedVerse: 0,
-      lastEmittedCharEnd: 0,
-    };
-    trackedVerseRef.current = 0;
-    setReadingSync(tracker.getSnapshot());
-  }, []);
+  const resetFollowTrackerForChapter = useCallback(
+    (targetBookId, targetChapter, targetVerses, targetEnglishVerses = null) => {
+      const list = Array.isArray(targetVerses) ? targetVerses : [];
+      const nextKey = `${targetBookId}:${targetChapter}:${list.length}`;
+      if (followTrackerChapterRef.current === nextKey && followTrackerRef.current) {
+        return;
+      }
+      followTrackerChapterRef.current = nextKey;
+      followChapterEpochRef.current += 1;
+      followOfflineSttRef.current?.resetContext();
+      const tracker = new ChapterReadingTracker(list, 1);
+      const engList = Array.isArray(targetEnglishVerses)
+        ? targetEnglishVerses
+        : englishVersesListRef.current;
+      if (engList.length > 0) {
+        tracker.setEnglishVerses(engList);
+      }
+      followTrackerRef.current = tracker;
+      followTeleprompterRef.current = {
+        verse: 0,
+        progress: 0,
+        lastDocY: null,
+        lastSpeechTs: 0,
+        lastSttEventTs: 0,
+        isSpeakingNow: false,
+        speechEndTs: 0,
+        liveVelPxSec: followTeleprompterRef.current.liveVelPxSec || 22,
+        smoothVelPxSec: 0,
+        charsPerSec: followTeleprompterRef.current.charsPerSec || 6.4,
+        confirmedGlobalChar: 0,
+        visualGlobalChar: 0,
+        lastEmittedVerse: 0,
+        lastEmittedCharEnd: 0,
+        lastEmittedLang: followLangRef.current || 'ko',
+      };
+      trackedVerseRef.current = 0;
+      setReadingSync(tracker.getSnapshot());
+    },
+    []
+  );
 
   useEffect(() => {
     currentVersesRef.current = currentVerses;
@@ -1957,8 +2123,14 @@ export default function App() {
           resolvedSourceId === 'api'
             ? apiChapterCache[nextChapKey] || []
             : activeLocalTranslation?.books?.[nextBookId]?.chapters?.[nextChapter - 1] || [];
+        const isPreloadedNext =
+          nextChapterTargetRef.current &&
+          nextChapterTargetRef.current.bookId === nextBookId &&
+          nextChapterTargetRef.current.chapter === nextChapter;
+        const targetEngVerses = isPreloadedNext ? nextEnglishVersesListRef.current : [];
         currentVersesRef.current = nextVerses;
-        resetFollowTrackerForChapter(nextBookId, nextChapter, nextVerses);
+        englishVersesListRef.current = targetEngVerses;
+        resetFollowTrackerForChapter(nextBookId, nextChapter, nextVerses, targetEngVerses);
         if (!followOfflineModeRef.current && !followRecRunningRef.current && followLauncherRef.current) {
           followLauncherRef.current();
         }
@@ -2699,6 +2871,8 @@ export default function App() {
                   nextChapterVerses={nextChapterVerses}
                   nextSecondaryVerses={nextSecondaryVerses}
                   nextEnglishVerseMap={nextEnglishVerseMap}
+                  voiceSeamlessRestore={voiceSeamlessRestore}
+                  onClearVoiceSeamlessRestore={() => setVoiceSeamlessRestore(null)}
                   englishOverlayLabel={englishOverlayLabel}
                   followLang={effectiveFollowLang}
                   onToggleFollowLang={handleToggleFollowLang}

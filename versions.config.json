@@ -1,6 +1,6 @@
 {
   "latestVersion": "v44",
-  "latestSummary": "사랑의교회 QT(날마다 솟는 샘물) 바로가기·본문 직접 지정 + 개인 GitHub·로컬 QT 일정표 자동 연동(오프라인 캐시) + Pixabay 무료 음악 바로가기·IndexedDB MP3 영구 오프라인 보관함",
+  "latestSummary": "이어서 읽기 다음 장 음성 자동 위치 추적·무점프 전환(한글/영문·절 경계 인식 수정) + 사랑의교회 QT 바로가기·본문 지정·GitHub QT 일정표 + Pixabay 무료 음악·IndexedDB MP3 영구 오프라인 보관함",
   "archived": [
     {
       "id": "v43",

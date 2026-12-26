@@ -51,6 +51,8 @@ export default function ReaderView({
   nextChapterVerses = [],
   nextSecondaryVerses = null,
   nextEnglishVerseMap = null,
+  voiceSeamlessRestore = null,
+  onClearVoiceSeamlessRestore,
   englishOverlayLabel = '',
   followLang = 'ko',
   onToggleFollowLang,
@@ -175,15 +177,22 @@ export default function ReaderView({
   const seamlessTriggerLockRef = useRef('');
 
   useEffect(() => {
+    seamlessTriggerLockRef.current = '';
     return () => {
       if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
     };
   }, [bookId, chapter]);
 
   // Pixel-locked zero-jump restoration right after seamlessly promoting the next chapter
+  // (works for both scroll-triggered local ref AND voice-triggered prop!)
   useLayoutEffect(() => {
-    const pending = pendingSeamlessRestoreRef.current;
-    if (!pending || pending.targetKey !== chapterKey) return;
+    const localPending = pendingSeamlessRestoreRef.current;
+    const isLocalMatch = Boolean(localPending && localPending.targetKey === chapterKey);
+    const isVoiceMatch = Boolean(
+      voiceSeamlessRestore && voiceSeamlessRestore.targetKey === chapterKey
+    );
+    const pending = isLocalMatch ? localPending : isVoiceMatch ? voiceSeamlessRestore : null;
+    if (!pending) return;
     const restoredEl =
       document.getElementById(`verse-${pending.verseNum}`) || verseRefs.current[pending.verseNum];
     if (restoredEl) {
@@ -193,10 +202,11 @@ export default function ReaderView({
         window.scrollBy(0, deltaY);
       }
       skipFocusScrollKeyRef.current = chapterKey;
-      pendingSeamlessRestoreRef.current = null;
+      if (isLocalMatch) pendingSeamlessRestoreRef.current = null;
+      if (isVoiceMatch) onClearVoiceSeamlessRestore?.();
       seamlessTriggerLockRef.current = '';
     }
-  }, [chapterKey, verses.length]);
+  }, [chapterKey, verses.length, voiceSeamlessRestore, onClearVoiceSeamlessRestore]);
 
   useEffect(() => {
     if (!focusVerse) return;
