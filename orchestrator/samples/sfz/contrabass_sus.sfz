@@ -1,0 +1,32 @@
+// Auto-generated SFZ for contrabass_sus (VSCO-2-CE CC0 Public Domain)
+<group>
+ampeg_attack=0.1100
+ampeg_release=0.5500
+loop_mode=no_loop
+
+<region> sample=../vsco2_ce/Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_F#0_v1_rr1.wav pitch_keycenter=30 lokey=26 hikey=30 lovel=1 hivel=64
+<region> sample=../vsco2_ce/Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_F#0_v3_rr1.wav pitch_keycenter=30 lokey=26 hikey=30 lovel=65 hivel=127
+<region> sample=../vsco2_ce/Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_G0_v1_rr1.wav pitch_keycenter=31 lokey=31 hikey=32 lovel=1 hivel=64
+<region> sample=../vsco2_ce/Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_G0_v3_rr1.wav pitch_keycenter=31 lokey=31 hikey=32 lovel=65 hivel=127
+<region> sample=../vsco2_ce/Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_A#0_v1_rr1.wav pitch_keycenter=34 lokey=33 hikey=35 lovel=1 hivel=64
+<region> sample=../vsco2_ce/Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_A#0_v3_rr1.wav pitch_keycenter=34 lokey=33 hikey=35 lovel=65 hivel=127
+<region> sample=../vsco2_ce/Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_C1_v1_rr1.wav pitch_keycenter=36 lokey=36 hikey=37 lovel=1 hivel=64
+<region> sample=../vsco2_ce/Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_C1_v3_rr1.wav pitch_keycenter=36 lokey=36 hikey=37 lovel=65 hivel=127
+<region> sample=../vsco2_ce/Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_D1_v1_rr1.wav pitch_keycenter=38 lokey=38 hikey=39 lovel=1 hivel=64
+<region> sample=../vsco2_ce/Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_D1_v3_rr1.wav pitch_keycenter=38 lokey=38 hikey=39 lovel=65 hivel=127
+<region> sample=../vsco2_ce/Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_E1_v1_rr1.wav pitch_keycenter=40 lokey=40 hikey=41 lovel=1 hivel=64
+<region> sample=../vsco2_ce/Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_E1_v3_rr1.wav pitch_keycenter=40 lokey=40 hikey=41 lovel=65 hivel=127
+<region> sample=../vsco2_ce/Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_F#1_v1_rr1.wav pitch_keycenter=42 lokey=42 hikey=43 lovel=1 hivel=64
+<region> sample=../vsco2_ce/Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_F#1_v3_rr1.wav pitch_keycenter=42 lokey=42 hikey=43 lovel=65 hivel=127
+<region> sample=../vsco2_ce/Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_G#1_v1_rr1.wav pitch_keycenter=44 lokey=44 hikey=44 lovel=1 hivel=64
+<region> sample=../vsco2_ce/Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_G#1_v3_rr1.wav pitch_keycenter=44 lokey=44 hikey=44 lovel=65 hivel=127
+<region> sample=../vsco2_ce/Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_A1_v1_rr1.wav pitch_keycenter=45 lokey=45 hikey=47 lovel=1 hivel=64
+<region> sample=../vsco2_ce/Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_A1_v3_rr1.wav pitch_keycenter=45 lokey=45 hikey=47 lovel=65 hivel=127
+<region> sample=../vsco2_ce/Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_C#2_v1_rr1.wav pitch_keycenter=49 lokey=48 hikey=50 lovel=1 hivel=64
+<region> sample=../vsco2_ce/Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_C#2_v3_rr1.wav pitch_keycenter=49 lokey=48 hikey=50 lovel=65 hivel=127
+<region> sample=../vsco2_ce/Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_E2_v1_rr1.wav pitch_keycenter=52 lokey=51 hikey=54 lovel=1 hivel=64
+<region> sample=../vsco2_ce/Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_E2_v3_rr1.wav pitch_keycenter=52 lokey=51 hikey=54 lovel=65 hivel=127
+<region> sample=../vsco2_ce/Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_G#2_v1_rr1.wav pitch_keycenter=56 lokey=55 hikey=57 lovel=1 hivel=64
+<region> sample=../vsco2_ce/Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_G#2_v3_rr1.wav pitch_keycenter=56 lokey=55 hikey=57 lovel=65 hivel=127
+<region> sample=../vsco2_ce/Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_B2_v1_rr1.wav pitch_keycenter=59 lokey=58 hikey=58 lovel=1 hivel=64
+<region> sample=../vsco2_ce/Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_B2_v3_rr1.wav pitch_keycenter=59 lokey=58 hikey=58 lovel=65 hivel=127

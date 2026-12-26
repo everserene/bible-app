@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'bible-nkrv-shell-';
-const CACHE_NAME = 'bible-nkrv-shell-v49';
+const CACHE_NAME = 'bible-nkrv-shell-v50';
 const FONT_CACHE_NAME = 'bible-nkrv-fonts-v1';
 const HYMN_AUDIO_CACHE_NAME = 'bible-nkrv-hymn-audio-v1';
 

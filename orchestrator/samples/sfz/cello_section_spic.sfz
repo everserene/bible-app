@@ -1,0 +1,58 @@
+// Auto-generated SFZ for cello_section_spic (VSCO-2-CE CC0 Public Domain)
+<group>
+ampeg_attack=0.0050
+ampeg_release=0.3500
+loop_mode=one_shot
+
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_C1_v1_RR1.wav pitch_keycenter=36 lokey=34 hikey=38 lovel=1 hivel=64 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_C1_v1_RR2.wav pitch_keycenter=36 lokey=34 hikey=38 lovel=1 hivel=64 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_C1_v2_RR1.wav pitch_keycenter=36 lokey=34 hikey=38 lovel=65 hivel=127 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_C1_v2_RR2.wav pitch_keycenter=36 lokey=34 hikey=38 lovel=65 hivel=127 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_E1_v1_RR1.wav pitch_keycenter=40 lokey=39 hikey=41 lovel=1 hivel=64 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_E1_v1_RR2.wav pitch_keycenter=40 lokey=39 hikey=41 lovel=1 hivel=64 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_E1_v2_RR1.wav pitch_keycenter=40 lokey=39 hikey=41 lovel=65 hivel=127 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_E1_v2_RR2.wav pitch_keycenter=40 lokey=39 hikey=41 lovel=65 hivel=127 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_G1_v1_RR1.wav pitch_keycenter=43 lokey=42 hikey=45 lovel=1 hivel=64 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_G1_v1_RR2.wav pitch_keycenter=43 lokey=42 hikey=45 lovel=1 hivel=64 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_G1_v2_RR1.wav pitch_keycenter=43 lokey=42 hikey=45 lovel=65 hivel=127 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_G1_v2_RR2.wav pitch_keycenter=43 lokey=42 hikey=45 lovel=65 hivel=127 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_B1_v1_RR1.wav pitch_keycenter=47 lokey=46 hikey=48 lovel=1 hivel=64 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_B1_v1_RR2.wav pitch_keycenter=47 lokey=46 hikey=48 lovel=1 hivel=64 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_B1_v2_RR1.wav pitch_keycenter=47 lokey=46 hikey=48 lovel=65 hivel=127 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_B1_v2_RR2.wav pitch_keycenter=47 lokey=46 hikey=48 lovel=65 hivel=127 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_D2_v1_RR1.wav pitch_keycenter=50 lokey=49 hikey=51 lovel=1 hivel=64 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_D2_v1_RR2.wav pitch_keycenter=50 lokey=49 hikey=51 lovel=1 hivel=64 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_D2_v2_RR1.wav pitch_keycenter=50 lokey=49 hikey=51 lovel=65 hivel=127 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_D2_v2_RR2.wav pitch_keycenter=50 lokey=49 hikey=51 lovel=65 hivel=127 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_F2_v1_RR1.wav pitch_keycenter=53 lokey=52 hikey=55 lovel=1 hivel=64 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_F2_v1_RR2.wav pitch_keycenter=53 lokey=52 hikey=55 lovel=1 hivel=64 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_F2_v2_RR1.wav pitch_keycenter=53 lokey=52 hikey=55 lovel=65 hivel=127 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_F2_v2_RR2.wav pitch_keycenter=53 lokey=52 hikey=55 lovel=65 hivel=127 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_A2_v1_RR1.wav pitch_keycenter=57 lokey=56 hikey=58 lovel=1 hivel=64 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_A2_v1_RR2.wav pitch_keycenter=57 lokey=56 hikey=58 lovel=1 hivel=64 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_A2_v2_RR1.wav pitch_keycenter=57 lokey=56 hikey=58 lovel=65 hivel=127 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_A2_v2_RR2.wav pitch_keycenter=57 lokey=56 hikey=58 lovel=65 hivel=127 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_C3_v1_RR1.wav pitch_keycenter=60 lokey=59 hikey=62 lovel=1 hivel=64 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_C3_v1_RR2.wav pitch_keycenter=60 lokey=59 hikey=62 lovel=1 hivel=64 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_C3_v2_RR1.wav pitch_keycenter=60 lokey=59 hikey=62 lovel=65 hivel=127 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_C3_v2_RR2.wav pitch_keycenter=60 lokey=59 hikey=62 lovel=65 hivel=127 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_E3_v1_RR1.wav pitch_keycenter=64 lokey=63 hikey=65 lovel=1 hivel=64 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_E3_v1_RR2.wav pitch_keycenter=64 lokey=63 hikey=65 lovel=1 hivel=64 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_E3_v2_RR1.wav pitch_keycenter=64 lokey=63 hikey=65 lovel=65 hivel=127 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_E3_v2_RR2.wav pitch_keycenter=64 lokey=63 hikey=65 lovel=65 hivel=127 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_G3_v1_RR1.wav pitch_keycenter=67 lokey=66 hikey=69 lovel=1 hivel=64 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_G3_v1_RR2.wav pitch_keycenter=67 lokey=66 hikey=69 lovel=1 hivel=64 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_G3_v2_RR1.wav pitch_keycenter=67 lokey=66 hikey=69 lovel=65 hivel=127 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_G3_v2_RR2.wav pitch_keycenter=67 lokey=66 hikey=69 lovel=65 hivel=127 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_B3_v1_RR1.wav pitch_keycenter=71 lokey=70 hikey=72 lovel=1 hivel=64 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_B3_v1_RR2.wav pitch_keycenter=71 lokey=70 hikey=72 lovel=1 hivel=64 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_B3_v2_RR1.wav pitch_keycenter=71 lokey=70 hikey=72 lovel=65 hivel=127 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_B3_v2_RR2.wav pitch_keycenter=71 lokey=70 hikey=72 lovel=65 hivel=127 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_D4_v1_RR1.wav pitch_keycenter=74 lokey=73 hikey=72 lovel=1 hivel=64 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_D4_v1_RR2.wav pitch_keycenter=74 lokey=73 hikey=72 lovel=1 hivel=64 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_D4_v2_RR1.wav pitch_keycenter=74 lokey=73 hikey=72 lovel=65 hivel=127 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_D4_v2_RR2.wav pitch_keycenter=74 lokey=73 hikey=72 lovel=65 hivel=127 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_F4_v1_RR1.wav pitch_keycenter=77 lokey=76 hikey=72 lovel=1 hivel=64 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_F4_v1_RR2.wav pitch_keycenter=77 lokey=76 hikey=72 lovel=1 hivel=64 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_F4_v2_RR1.wav pitch_keycenter=77 lokey=76 hikey=72 lovel=65 hivel=127 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Strings/Cello Section/spic/spic_F4_v2_RR2.wav pitch_keycenter=77 lokey=76 hikey=72 lovel=65 hivel=127 seq_length=2 seq_position=2

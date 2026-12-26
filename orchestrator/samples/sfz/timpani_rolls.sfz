@@ -1,0 +1,16 @@
+// VSCO-2-CE CC0 Real Studio Timpani Rolls
+<group>
+ampeg_attack=0.0600
+ampeg_release=0.8500
+loop_mode=no_loop
+
+<region> sample=../vsco2_ce/Percussion/Timpani/Rolls/Timpani1_Roll_v3_rr1_Sum.wav pitch_keycenter=41 lokey=34 hikey=43 lovel=1 hivel=64
+<region> sample=../vsco2_ce/Percussion/Timpani/Rolls/Timpani1_Roll_v5_rr1_Sum.wav pitch_keycenter=41 lokey=34 hikey=43 lovel=65 hivel=127
+<region> sample=../vsco2_ce/Percussion/Timpani/Rolls/Timpani2_Roll_v3_rr1_Sum.wav pitch_keycenter=45 lokey=44 hikey=46 lovel=1 hivel=64
+<region> sample=../vsco2_ce/Percussion/Timpani/Rolls/Timpani2_Roll_v5_rr1_Sum.wav pitch_keycenter=45 lokey=44 hikey=46 lovel=65 hivel=127
+<region> sample=../vsco2_ce/Percussion/Timpani/Rolls/Timpani3_Roll_v3_rr1_Sum.wav pitch_keycenter=48 lokey=47 hikey=49 lovel=1 hivel=64
+<region> sample=../vsco2_ce/Percussion/Timpani/Rolls/Timpani3_Roll_v5_rr1_Sum.wav pitch_keycenter=48 lokey=47 hikey=49 lovel=65 hivel=127
+<region> sample=../vsco2_ce/Percussion/Timpani/Rolls/Timpani4_Roll_v3_rr1_Sum.wav pitch_keycenter=50 lokey=50 hikey=51 lovel=1 hivel=64
+<region> sample=../vsco2_ce/Percussion/Timpani/Rolls/Timpani4_Roll_v5_rr1_Sum.wav pitch_keycenter=50 lokey=50 hikey=51 lovel=65 hivel=127
+<region> sample=../vsco2_ce/Percussion/Timpani/Rolls/Timpani5_Roll_v3_rr1_Sum.wav pitch_keycenter=53 lokey=52 hikey=60 lovel=1 hivel=64
+<region> sample=../vsco2_ce/Percussion/Timpani/Rolls/Timpani5_Roll_v4_rr1_Sum.wav pitch_keycenter=53 lokey=52 hikey=60 lovel=65 hivel=127

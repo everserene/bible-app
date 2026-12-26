@@ -1,0 +1,34 @@
+// VSCO-2-CE CC0 Orchestral Timpani Hits
+<group>
+ampeg_attack=0.0020
+ampeg_release=2.6000
+loop_mode=one_shot
+
+<region> sample=../vsco2_ce/Percussion/Timpani/Timpani1_Hit_v1_rr1_Sum.wav pitch_keycenter=41 lokey=34 hikey=43 lovel=1 hivel=64 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Percussion/Timpani/Timpani1_Hit_v1_rr2_Sum.wav pitch_keycenter=41 lokey=34 hikey=43 lovel=1 hivel=64 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Percussion/Timpani/Timpani1_Hit_v3_rr1_Sum.wav pitch_keycenter=41 lokey=34 hikey=43 lovel=65 hivel=127 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Percussion/Timpani/Timpani1_Hit_v3_rr2_Sum.wav pitch_keycenter=41 lokey=34 hikey=43 lovel=65 hivel=127 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Percussion/Timpani/Timpani2_Hit_v1_rr1_Sum.wav pitch_keycenter=45 lokey=44 hikey=46 lovel=1 hivel=42 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Percussion/Timpani/Timpani2_Hit_v1_rr2_Sum.wav pitch_keycenter=45 lokey=44 hikey=46 lovel=1 hivel=42 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Percussion/Timpani/Timpani2_Hit_v3_rr1_Sum.wav pitch_keycenter=45 lokey=44 hikey=46 lovel=43 hivel=85 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Percussion/Timpani/Timpani2_Hit_v3_rr2_Sum.wav pitch_keycenter=45 lokey=44 hikey=46 lovel=43 hivel=85 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Percussion/Timpani/Timpani2_Hit_v4_rr1_Sum.wav pitch_keycenter=45 lokey=44 hikey=46 lovel=86 hivel=127 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Percussion/Timpani/Timpani2_Hit_v4_rr2_Sum.wav pitch_keycenter=45 lokey=44 hikey=46 lovel=86 hivel=127 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Percussion/Timpani/Timpani3_Hit_v1_rr1_Sum.wav pitch_keycenter=48 lokey=47 hikey=49 lovel=1 hivel=42 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Percussion/Timpani/Timpani3_Hit_v1_rr2_Sum.wav pitch_keycenter=48 lokey=47 hikey=49 lovel=1 hivel=42 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Percussion/Timpani/Timpani3_Hit_v3_rr1_Sum.wav pitch_keycenter=48 lokey=47 hikey=49 lovel=43 hivel=85 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Percussion/Timpani/Timpani3_Hit_v3_rr2_Sum.wav pitch_keycenter=48 lokey=47 hikey=49 lovel=43 hivel=85 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Percussion/Timpani/Timpani3_Hit_v4_rr1_Sum.wav pitch_keycenter=48 lokey=47 hikey=49 lovel=86 hivel=127 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Percussion/Timpani/Timpani3_Hit_v4_rr2_Sum.wav pitch_keycenter=48 lokey=47 hikey=49 lovel=86 hivel=127 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Percussion/Timpani/Timpani4_Hit_v1_rr1_Sum.wav pitch_keycenter=50 lokey=50 hikey=51 lovel=1 hivel=42 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Percussion/Timpani/Timpani4_Hit_v1_rr2_Sum.wav pitch_keycenter=50 lokey=50 hikey=51 lovel=1 hivel=42 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Percussion/Timpani/Timpani4_Hit_v3_rr1_Sum.wav pitch_keycenter=50 lokey=50 hikey=51 lovel=43 hivel=85 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Percussion/Timpani/Timpani4_Hit_v3_rr2_Sum.wav pitch_keycenter=50 lokey=50 hikey=51 lovel=43 hivel=85 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Percussion/Timpani/Timpani4_Hit_v4_rr1_Sum.wav pitch_keycenter=50 lokey=50 hikey=51 lovel=86 hivel=127 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Percussion/Timpani/Timpani4_Hit_v4_rr2_Sum.wav pitch_keycenter=50 lokey=50 hikey=51 lovel=86 hivel=127 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Percussion/Timpani/Timpani5_Hit_v1_rr1_Sum.wav pitch_keycenter=53 lokey=52 hikey=60 lovel=1 hivel=42 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Percussion/Timpani/Timpani5_Hit_v1_rr2_Sum.wav pitch_keycenter=53 lokey=52 hikey=60 lovel=1 hivel=42 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Percussion/Timpani/Timpani5_Hit_v3_rr1_Sum.wav pitch_keycenter=53 lokey=52 hikey=60 lovel=43 hivel=85 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Percussion/Timpani/Timpani5_Hit_v3_rr2_Sum.wav pitch_keycenter=53 lokey=52 hikey=60 lovel=43 hivel=85 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Percussion/Timpani/Timpani5_Hit_v4_rr1_Sum.wav pitch_keycenter=53 lokey=52 hikey=60 lovel=86 hivel=127 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Percussion/Timpani/Timpani5_Hit_v4_rr2_Sum.wav pitch_keycenter=53 lokey=52 hikey=60 lovel=86 hivel=127 seq_length=2 seq_position=2

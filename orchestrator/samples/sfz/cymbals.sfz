@@ -1,0 +1,21 @@
+// VSCO-2-CE CC0 Suspended Cymbal Swells, Piatti Crash Cymbals & Tam-Tam Gong
+<group>
+ampeg_attack=0.0020
+ampeg_release=5.0000
+loop_mode=one_shot
+
+<region> sample=../vsco2_ce/Percussion/susCymb1-cresc-Short_v1.wav pitch_keycenter=60 lokey=60 hikey=60 lovel=1 hivel=127
+<region> sample=../vsco2_ce/Percussion/susCymb1-cresc-Median_v1.wav pitch_keycenter=62 lokey=62 hikey=62 lovel=1 hivel=127
+<region> sample=../vsco2_ce/Percussion/susCymb1-cresc-Long_v1.wav pitch_keycenter=64 lokey=64 hikey=64 lovel=1 hivel=127
+<region> sample=../vsco2_ce/Percussion/cymbal-crash1_pp_rr1.wav pitch_keycenter=67 lokey=67 hikey=67 lovel=1 hivel=45 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Percussion/cymbal-crash1_pp_rr2.wav pitch_keycenter=67 lokey=67 hikey=67 lovel=1 hivel=45 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Percussion/cymbal-crash1_mp_rr1.wav pitch_keycenter=67 lokey=67 hikey=67 lovel=46 hivel=76 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Percussion/cymbal-crash1_mp_rr2.wav pitch_keycenter=67 lokey=67 hikey=67 lovel=46 hivel=76 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Percussion/cymbal-crash1_mf_rr1.wav pitch_keycenter=67 lokey=67 hikey=67 lovel=77 hivel=102 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Percussion/cymbal-crash1_mf_rr2.wav pitch_keycenter=67 lokey=67 hikey=67 lovel=77 hivel=102 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Percussion/cymbal-crash1_ff_rr1.wav pitch_keycenter=67 lokey=67 hikey=67 lovel=103 hivel=127 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Percussion/cymbal-crash1_ff_rr2.wav pitch_keycenter=67 lokey=67 hikey=67 lovel=103 hivel=127 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Percussion/gongHit_p.wav pitch_keycenter=69 lokey=69 hikey=69 lovel=1 hivel=50
+<region> sample=../vsco2_ce/Percussion/gongHit_mf.wav pitch_keycenter=69 lokey=69 hikey=69 lovel=51 hivel=84
+<region> sample=../vsco2_ce/Percussion/gongHit_f.wav pitch_keycenter=69 lokey=69 hikey=69 lovel=85 hivel=110
+<region> sample=../vsco2_ce/Percussion/gongHit_fff.wav pitch_keycenter=69 lokey=69 hikey=69 lovel=111 hivel=127

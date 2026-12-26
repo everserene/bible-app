@@ -212,342 +212,342 @@ export const HYMN_AUDIO_MANIFEST = {
       "track_id": "pd-amazing-grace__orchestra",
       "category": "hymn_performance",
       "arrangement_id": "orchestra",
-      "label_ko": "풀 오케스트라 (4:18 · 10악기 심포니)",
-      "short_label": "풀 오케스트라",
-      "instruments": "Grand Piano, Violin I/II, Viola, Cello, Double Bass, Flute, French Horn, Trumpet, Timpani (MuseScore_General_HQ / VSCO 2.1.1)",
+      "label_ko": "시네마틱 풀 오케스트라 v2 (4:20 · 24-bit SFZ)",
+      "short_label": "시네마틱 오케스트라",
+      "instruments": "22-Articulation Symphony: Divisi Strings, Spiccato, Tremolo, 4-Horn Ensemble, 3-Trumpet, Trombones, Bass Trombone/Tuba, Harp, Flute, Timpani Rolls, Gran Cassa, Cymbal Swells & Crashes (VSCO-2-CE 24-bit CC0 SFZ)",
       "url": "./audio/hymns/pd-amazing-grace__orchestra.mp3",
       "format": "MP3",
       "sample_rate_hz": 44100,
       "bit_depth": 16,
       "bitrate_kbps": 320,
       "channels": 2,
-      "duration_sec": 258.29,
-      "size_bytes": 10334085,
+      "duration_sec": 260.48,
+      "size_bytes": 10421856,
       "measure_timings": [
         {
           "measure": 1,
-          "startSec": 23.226,
-          "endSec": 24.183
+          "startSec": 23.684,
+          "endSec": 24.649
         },
         {
           "measure": 2,
-          "startSec": 24.183,
-          "endSec": 27.054
+          "startSec": 24.649,
+          "endSec": 27.542
         },
         {
           "measure": 3,
-          "startSec": 27.054,
-          "endSec": 29.925
+          "startSec": 27.542,
+          "endSec": 30.436
         },
         {
           "measure": 4,
-          "startSec": 29.925,
-          "endSec": 32.796
+          "startSec": 30.436,
+          "endSec": 33.33
         },
         {
           "measure": 5,
-          "startSec": 32.796,
-          "endSec": 35.667
+          "startSec": 33.33,
+          "endSec": 36.223
         },
         {
           "measure": 6,
-          "startSec": 35.667,
-          "endSec": 38.538
+          "startSec": 36.223,
+          "endSec": 39.117
         },
         {
           "measure": 7,
-          "startSec": 38.538,
-          "endSec": 41.409
+          "startSec": 39.117,
+          "endSec": 42.011
         },
         {
           "measure": 8,
-          "startSec": 41.409,
-          "endSec": 44.28
+          "startSec": 42.011,
+          "endSec": 44.904
         },
         {
           "measure": 9,
-          "startSec": 44.28,
-          "endSec": 47.152
+          "startSec": 44.904,
+          "endSec": 47.798
         },
         {
           "measure": 10,
-          "startSec": 47.152,
-          "endSec": 50.023
+          "startSec": 47.798,
+          "endSec": 50.692
         },
         {
           "measure": 11,
-          "startSec": 50.023,
-          "endSec": 52.894
+          "startSec": 50.692,
+          "endSec": 53.585
         },
         {
           "measure": 12,
-          "startSec": 52.894,
-          "endSec": 55.765
+          "startSec": 53.585,
+          "endSec": 56.479
         },
         {
           "measure": 13,
-          "startSec": 55.765,
-          "endSec": 58.636
+          "startSec": 56.479,
+          "endSec": 59.373
         },
         {
           "measure": 14,
-          "startSec": 58.636,
-          "endSec": 61.507
+          "startSec": 59.373,
+          "endSec": 62.266
         },
         {
           "measure": 15,
-          "startSec": 61.507,
-          "endSec": 64.378
+          "startSec": 62.266,
+          "endSec": 65.16
         },
         {
           "measure": 16,
-          "startSec": 64.378,
-          "endSec": 69.163
+          "startSec": 65.16,
+          "endSec": 69.983
         },
         {
           "measure": 1,
-          "startSec": 80.189,
-          "endSec": 81.107
+          "startSec": 80.993,
+          "endSec": 81.902
         },
         {
           "measure": 2,
-          "startSec": 81.107,
-          "endSec": 83.862
+          "startSec": 81.902,
+          "endSec": 84.628
         },
         {
           "measure": 3,
-          "startSec": 83.862,
-          "endSec": 86.617
+          "startSec": 84.628,
+          "endSec": 87.354
         },
         {
           "measure": 4,
-          "startSec": 86.617,
-          "endSec": 89.372
+          "startSec": 87.354,
+          "endSec": 90.08
         },
         {
           "measure": 5,
-          "startSec": 89.372,
-          "endSec": 92.127
+          "startSec": 90.08,
+          "endSec": 92.807
         },
         {
           "measure": 6,
-          "startSec": 92.127,
-          "endSec": 94.882
+          "startSec": 92.807,
+          "endSec": 95.533
         },
         {
           "measure": 7,
-          "startSec": 94.882,
-          "endSec": 97.637
+          "startSec": 95.533,
+          "endSec": 98.259
         },
         {
           "measure": 8,
-          "startSec": 97.637,
-          "endSec": 100.391
+          "startSec": 98.259,
+          "endSec": 100.985
         },
         {
           "measure": 9,
-          "startSec": 100.391,
-          "endSec": 103.146
+          "startSec": 100.985,
+          "endSec": 103.712
         },
         {
           "measure": 10,
-          "startSec": 103.146,
-          "endSec": 105.901
+          "startSec": 103.712,
+          "endSec": 106.438
         },
         {
           "measure": 11,
-          "startSec": 105.901,
-          "endSec": 108.656
+          "startSec": 106.438,
+          "endSec": 109.164
         },
         {
           "measure": 12,
-          "startSec": 108.656,
-          "endSec": 111.411
+          "startSec": 109.164,
+          "endSec": 111.89
         },
         {
           "measure": 13,
-          "startSec": 111.411,
-          "endSec": 114.166
+          "startSec": 111.89,
+          "endSec": 114.617
         },
         {
           "measure": 14,
-          "startSec": 114.166,
-          "endSec": 116.921
+          "startSec": 114.617,
+          "endSec": 117.343
         },
         {
           "measure": 15,
-          "startSec": 116.921,
-          "endSec": 119.676
+          "startSec": 117.343,
+          "endSec": 120.069
         },
         {
           "measure": 16,
-          "startSec": 119.676,
-          "endSec": 124.267
+          "startSec": 120.069,
+          "endSec": 124.613
         },
         {
           "measure": 1,
-          "startSec": 124.267,
-          "endSec": 125.16
+          "startSec": 124.613,
+          "endSec": 125.496
         },
         {
           "measure": 2,
-          "startSec": 125.16,
-          "endSec": 127.838
+          "startSec": 125.496,
+          "endSec": 128.143
         },
         {
           "measure": 3,
-          "startSec": 127.838,
-          "endSec": 130.517
+          "startSec": 128.143,
+          "endSec": 130.791
         },
         {
           "measure": 4,
-          "startSec": 130.517,
-          "endSec": 133.196
+          "startSec": 130.791,
+          "endSec": 133.439
         },
         {
           "measure": 5,
-          "startSec": 133.196,
-          "endSec": 135.874
+          "startSec": 133.439,
+          "endSec": 136.086
         },
         {
           "measure": 6,
-          "startSec": 135.874,
-          "endSec": 138.553
+          "startSec": 136.086,
+          "endSec": 138.734
         },
         {
           "measure": 7,
-          "startSec": 138.553,
-          "endSec": 141.231
+          "startSec": 138.734,
+          "endSec": 141.382
         },
         {
           "measure": 8,
-          "startSec": 141.231,
-          "endSec": 143.91
+          "startSec": 141.382,
+          "endSec": 144.029
         },
         {
           "measure": 9,
-          "startSec": 143.91,
-          "endSec": 146.588
+          "startSec": 144.029,
+          "endSec": 146.677
         },
         {
           "measure": 10,
-          "startSec": 146.588,
-          "endSec": 149.267
+          "startSec": 146.677,
+          "endSec": 149.325
         },
         {
           "measure": 11,
-          "startSec": 149.267,
-          "endSec": 151.945
+          "startSec": 149.325,
+          "endSec": 151.972
         },
         {
           "measure": 12,
-          "startSec": 151.945,
-          "endSec": 154.624
+          "startSec": 151.972,
+          "endSec": 154.62
         },
         {
           "measure": 13,
-          "startSec": 154.624,
-          "endSec": 157.303
+          "startSec": 154.62,
+          "endSec": 157.268
         },
         {
           "measure": 14,
-          "startSec": 157.303,
-          "endSec": 159.981
+          "startSec": 157.268,
+          "endSec": 159.915
         },
         {
           "measure": 15,
-          "startSec": 159.981,
-          "endSec": 162.66
+          "startSec": 159.915,
+          "endSec": 162.563
         },
         {
           "measure": 16,
-          "startSec": 162.66,
-          "endSec": 167.124
+          "startSec": 162.563,
+          "endSec": 166.976
         },
         {
           "measure": 1,
-          "startSec": 177.514,
-          "endSec": 178.415
+          "startSec": 177.247,
+          "endSec": 178.146
         },
         {
           "measure": 2,
-          "startSec": 178.415,
-          "endSec": 181.117
+          "startSec": 178.146,
+          "endSec": 180.845
         },
         {
           "measure": 3,
-          "startSec": 181.117,
-          "endSec": 183.819
+          "startSec": 180.845,
+          "endSec": 183.543
         },
         {
           "measure": 4,
-          "startSec": 183.819,
-          "endSec": 186.521
+          "startSec": 183.543,
+          "endSec": 186.241
         },
         {
           "measure": 5,
-          "startSec": 186.521,
-          "endSec": 189.223
+          "startSec": 186.241,
+          "endSec": 188.939
         },
         {
           "measure": 6,
-          "startSec": 189.223,
-          "endSec": 191.926
+          "startSec": 188.939,
+          "endSec": 191.638
         },
         {
           "measure": 7,
-          "startSec": 191.926,
-          "endSec": 194.628
+          "startSec": 191.638,
+          "endSec": 194.336
         },
         {
           "measure": 8,
-          "startSec": 194.628,
-          "endSec": 197.33
+          "startSec": 194.336,
+          "endSec": 197.034
         },
         {
           "measure": 9,
-          "startSec": 197.33,
-          "endSec": 200.032
+          "startSec": 197.034,
+          "endSec": 199.732
         },
         {
           "measure": 10,
-          "startSec": 200.032,
-          "endSec": 202.734
+          "startSec": 199.732,
+          "endSec": 202.431
         },
         {
           "measure": 11,
-          "startSec": 202.734,
-          "endSec": 205.437
+          "startSec": 202.431,
+          "endSec": 205.129
         },
         {
           "measure": 12,
-          "startSec": 205.437,
-          "endSec": 208.139
+          "startSec": 205.129,
+          "endSec": 207.827
         },
         {
           "measure": 13,
-          "startSec": 208.139,
-          "endSec": 210.841
+          "startSec": 207.827,
+          "endSec": 210.525
         },
         {
           "measure": 14,
-          "startSec": 210.841,
-          "endSec": 213.543
+          "startSec": 210.525,
+          "endSec": 213.224
         },
         {
           "measure": 15,
-          "startSec": 213.543,
-          "endSec": 216.245
+          "startSec": 213.224,
+          "endSec": 215.922
         },
         {
           "measure": 16,
-          "startSec": 216.245,
-          "endSec": 220.749
+          "startSec": 215.922,
+          "endSec": 220.419
         }
       ],
       "audio_copyright_status": "verified_open_production",
-      "audio_license": "AI Worship Orchestration Studio 자체 제작 마스터링 음원 (CC0) · MuseScore_General_HQ / VSCO 2.1.1 Strings (CC0/MIT)",
-      "audio_copyright_source": "음원 제작: 로컬 Python 오케스트라 편곡 스튜디오 (44.1kHz/16-bit WAV -> 320kbps MP3, EBU R128 -14.5 LUFS 마스터링) · 악기 샘플: MuseScore_General_Full.sf3 (VSCO 2.1.1 CC0 + Splendid Grand PD, MIT License)"
+      "audio_license": "AI Worship Orchestration Studio v2 자체 마스터링 (CC0) · VSCO-2 Community Edition 24-bit SFZ (CC0 Public Domain) + Splendid Grand Piano (PD)",
+      "audio_copyright_source": "음원 제작: 로컬 Python SFZ 시네마틱 오케스트라 엔진 v2 (22개 아티큘레이션, 3-Depth 콘서트홀 믹싱, -1.0 dBTP 리니어 마스터링, 320kbps MP3) · 샘플: VSCO-2-CE (Sam Gossner, CC0 Public Domain)"
     }
   ],
   "pd-holy-holy-holy": [

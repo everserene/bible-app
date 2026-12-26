@@ -1,0 +1,29 @@
+// Auto-generated SFZ for bass_trombone_tuba (VSCO-2-CE CC0 Public Domain)
+<group>
+ampeg_attack=0.0900
+ampeg_release=0.4500
+loop_mode=no_loop
+
+<region> sample=../vsco2_ce/Brass/Tuba/sus/Tuba3_sus_F0_v1_rr1_Mid.wav pitch_keycenter=29 lokey=26 hikey=31 lovel=1 hivel=127
+<region> sample=../vsco2_ce/Brass/Tuba/sus/Tuba3_sus_A#0_v1_rr1_Mid.wav pitch_keycenter=34 lokey=32 hikey=36 lovel=1 hivel=42
+<region> sample=../vsco2_ce/Brass/Tuba/sus/Tuba3_sus_A#0_v2_rr1_Mid.wav pitch_keycenter=34 lokey=32 hikey=36 lovel=43 hivel=85
+<region> sample=../vsco2_ce/Brass/Tuba/sus/Tuba3_sus_A#0_v3_rr1_Mid.wav pitch_keycenter=34 lokey=32 hikey=36 lovel=86 hivel=127
+<region> sample=../vsco2_ce/Brass/Tuba/sus/Tuba3_sus_D#1_v1_rr1_Mid.wav pitch_keycenter=39 lokey=37 hikey=40 lovel=1 hivel=42
+<region> sample=../vsco2_ce/Brass/Tuba/sus/Tuba3_sus_D#1_v2_rr1_Mid.wav pitch_keycenter=39 lokey=37 hikey=40 lovel=43 hivel=85
+<region> sample=../vsco2_ce/Brass/Tuba/sus/Tuba3_sus_D#1_v3_rr1_Mid.wav pitch_keycenter=39 lokey=37 hikey=40 lovel=86 hivel=127
+<region> sample=../vsco2_ce/Brass/Tuba/sus/Tuba3_sus_F1_v1_rr1_Mid.wav pitch_keycenter=41 lokey=41 hikey=43 lovel=1 hivel=42
+<region> sample=../vsco2_ce/Brass/Tuba/sus/Tuba3_sus_F1_v2_rr1_Mid.wav pitch_keycenter=41 lokey=41 hikey=43 lovel=43 hivel=85
+<region> sample=../vsco2_ce/Brass/Tuba/sus/Tuba3_sus_F1_v3_rr1_Mid.wav pitch_keycenter=41 lokey=41 hikey=43 lovel=86 hivel=127
+<region> sample=../vsco2_ce/Brass/Tuba/sus/Tuba3_sus_A#1_v1_rr1_Mid.wav pitch_keycenter=46 lokey=44 hikey=48 lovel=1 hivel=42
+<region> sample=../vsco2_ce/Brass/Tuba/sus/Tuba3_sus_A#1_v2_rr1_Mid.wav pitch_keycenter=46 lokey=44 hikey=48 lovel=43 hivel=85
+<region> sample=../vsco2_ce/Brass/Tuba/sus/Tuba3_sus_A#1_v3_rr1_Mid.wav pitch_keycenter=46 lokey=44 hikey=48 lovel=86 hivel=127
+<region> sample=../vsco2_ce/Brass/Tuba/sus/Tuba3_sus_D2_v1_rr1_Mid.wav pitch_keycenter=50 lokey=49 hikey=51 lovel=1 hivel=42
+<region> sample=../vsco2_ce/Brass/Tuba/sus/Tuba3_sus_D2_v2_rr1_Mid.wav pitch_keycenter=50 lokey=49 hikey=51 lovel=43 hivel=85
+<region> sample=../vsco2_ce/Brass/Tuba/sus/Tuba3_sus_D2_v3_rr1_Mid.wav pitch_keycenter=50 lokey=49 hikey=51 lovel=86 hivel=127
+<region> sample=../vsco2_ce/Brass/Tuba/sus/Tuba3_sus_F2_v1_rr1_Mid.wav pitch_keycenter=53 lokey=52 hikey=55 lovel=1 hivel=42
+<region> sample=../vsco2_ce/Brass/Tuba/sus/Tuba3_sus_F2_v2_rr1_Mid.wav pitch_keycenter=53 lokey=52 hikey=55 lovel=43 hivel=85
+<region> sample=../vsco2_ce/Brass/Tuba/sus/Tuba3_sus_F2_v3_rr1_Mid.wav pitch_keycenter=53 lokey=52 hikey=55 lovel=86 hivel=127
+<region> sample=../vsco2_ce/Brass/Tuba/sus/Tuba3_sus_A#2_v1_rr1_Mid.wav pitch_keycenter=58 lokey=56 hikey=60 lovel=1 hivel=42
+<region> sample=../vsco2_ce/Brass/Tuba/sus/Tuba3_sus_A#2_v2_rr1_Mid.wav pitch_keycenter=58 lokey=56 hikey=60 lovel=43 hivel=85
+<region> sample=../vsco2_ce/Brass/Tuba/sus/Tuba3_sus_A#2_v3_rr1_Mid.wav pitch_keycenter=58 lokey=56 hikey=60 lovel=86 hivel=127
+<region> sample=../vsco2_ce/Brass/Tuba/sus/Tuba3_sus_D3_v1_rr1_Mid.wav pitch_keycenter=62 lokey=61 hikey=60 lovel=1 hivel=127

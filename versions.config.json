@@ -1,7 +1,13 @@
 {
-  "latestVersion": "v49",
-  "latestSummary": "AI 찬양 오케스트라 자동 편곡 스튜디오(Python 10악기 편곡·FluidSynth MuseScore_General_HQ·콘서트홀 리버브·웹 대시보드) + Amazing Grace 4:18 풀 오케스트라(320kbps) 찬송가 악보·묵상 BGM 오프라인 통합",
+  "latestVersion": "v50",
+  "latestSummary": "시네마틱 오케스트라 엔진 v2 전면 업그레이드(VSCO-2-CE 24-bit CC0 SFZ 22개 아티큘레이션·스피카토 현악·4호른·트롬본/베이스 트롬본·팀파니 롤·콘서트 베이스 드럼·심벌 스웰·3-Depth 콘서트홀 믹싱·A/B/C 검증) + Amazing Grace 4:20 시네마틱 마스터 성경 앱 탑재",
   "archived": [
+    {
+      "id": "v49",
+      "commit": "4498d90",
+      "label": "v49",
+      "summary": "AI 찬양 오케스트라 자동 편곡 스튜디오(Python 10악기 편곡·FluidSynth MuseScore_General_HQ·콘서트홀 리버브·웹 대시보드) + Amazing Grace 4:18 풀 오케스트라(320kbps) 찬송가 악보·묵상 BGM 오프라인 통합"
+    },
     {
       "id": "v48",
       "commit": "b38baa5",

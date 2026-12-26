@@ -1,0 +1,60 @@
+// Auto-generated SFZ for french_horn_stac (VSCO-2-CE CC0 Public Domain)
+<group>
+ampeg_attack=0.0050
+ampeg_release=0.3000
+loop_mode=one_shot
+
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_A0_v1_rr1.wav pitch_keycenter=33 lokey=38 hikey=34 lovel=1 hivel=127 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_A0_v1_rr2.wav pitch_keycenter=33 lokey=38 hikey=34 lovel=1 hivel=127 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_C1_v1_rr1.wav pitch_keycenter=36 lokey=38 hikey=37 lovel=1 hivel=64 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_C1_v1_rr2.wav pitch_keycenter=36 lokey=38 hikey=37 lovel=1 hivel=64 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_C1_v2_rr1.wav pitch_keycenter=36 lokey=38 hikey=37 lovel=65 hivel=127 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_C1_v2_rr2.wav pitch_keycenter=36 lokey=38 hikey=37 lovel=65 hivel=127 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_D#1_v1_rr1.wav pitch_keycenter=39 lokey=38 hikey=41 lovel=1 hivel=64 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_D#1_v1_rr2.wav pitch_keycenter=39 lokey=38 hikey=41 lovel=1 hivel=64 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_D#1_v2_rr1.wav pitch_keycenter=39 lokey=38 hikey=41 lovel=65 hivel=127 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_D#1_v2_rr2.wav pitch_keycenter=39 lokey=38 hikey=41 lovel=65 hivel=127 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_G1_v1_rr1.wav pitch_keycenter=43 lokey=42 hikey=44 lovel=1 hivel=64 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_G1_v1_rr2.wav pitch_keycenter=43 lokey=42 hikey=44 lovel=1 hivel=64 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_G1_v2_rr1.wav pitch_keycenter=43 lokey=42 hikey=44 lovel=65 hivel=127 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_G1_v2_rr2.wav pitch_keycenter=43 lokey=42 hikey=44 lovel=65 hivel=127 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_A#1_v1_rr1.wav pitch_keycenter=46 lokey=45 hikey=48 lovel=1 hivel=42
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_A#1_v2_rr1.wav pitch_keycenter=46 lokey=45 hikey=48 lovel=43 hivel=85 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_A#1_v2_rr2.wav pitch_keycenter=46 lokey=45 hikey=48 lovel=43 hivel=85 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_A#1_v3_rr1.wav pitch_keycenter=46 lokey=45 hikey=48 lovel=86 hivel=127 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_A#1_v3_rr2.wav pitch_keycenter=46 lokey=45 hikey=48 lovel=86 hivel=127 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_D2_v1_rr1.wav pitch_keycenter=50 lokey=49 hikey=51 lovel=1 hivel=42 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_D2_v1_rr2.wav pitch_keycenter=50 lokey=49 hikey=51 lovel=1 hivel=42 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_D2_v2_rr1.wav pitch_keycenter=50 lokey=49 hikey=51 lovel=43 hivel=85 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_D2_v2_rr2.wav pitch_keycenter=50 lokey=49 hikey=51 lovel=43 hivel=85 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_D2_v3_rr1.wav pitch_keycenter=50 lokey=49 hikey=51 lovel=86 hivel=127 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_D2_v3_rr2.wav pitch_keycenter=50 lokey=49 hikey=51 lovel=86 hivel=127 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_F2_v1_rr1.wav pitch_keycenter=53 lokey=52 hikey=55 lovel=1 hivel=42 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_F2_v1_rr2.wav pitch_keycenter=53 lokey=52 hikey=55 lovel=1 hivel=42 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_F2_v2_rr1.wav pitch_keycenter=53 lokey=52 hikey=55 lovel=43 hivel=85 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_F2_v2_rr2.wav pitch_keycenter=53 lokey=52 hikey=55 lovel=43 hivel=85 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_F2_v3_rr1.wav pitch_keycenter=53 lokey=52 hikey=55 lovel=86 hivel=127 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_F2_v3_rr2.wav pitch_keycenter=53 lokey=52 hikey=55 lovel=86 hivel=127 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_A2_v1_rr1.wav pitch_keycenter=57 lokey=56 hikey=58 lovel=1 hivel=42 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_A2_v1_rr2.wav pitch_keycenter=57 lokey=56 hikey=58 lovel=1 hivel=42 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_A2_v2_rr1.wav pitch_keycenter=57 lokey=56 hikey=58 lovel=43 hivel=85 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_A2_v2_rr2.wav pitch_keycenter=57 lokey=56 hikey=58 lovel=43 hivel=85 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_A2_v3_rr1.wav pitch_keycenter=57 lokey=56 hikey=58 lovel=86 hivel=127 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_A2_v3_rr2.wav pitch_keycenter=57 lokey=56 hikey=58 lovel=86 hivel=127 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_C3_v1_rr1.wav pitch_keycenter=60 lokey=59 hikey=67 lovel=1 hivel=42 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_C3_v1_rr2.wav pitch_keycenter=60 lokey=59 hikey=67 lovel=1 hivel=42 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_C3_v2_rr1.wav pitch_keycenter=60 lokey=59 hikey=67 lovel=43 hivel=85 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_C3_v2_rr2.wav pitch_keycenter=60 lokey=59 hikey=67 lovel=43 hivel=85 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_C3_v3_rr1.wav pitch_keycenter=60 lokey=59 hikey=67 lovel=86 hivel=127 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_C3_v3_rr2.wav pitch_keycenter=60 lokey=59 hikey=67 lovel=86 hivel=127 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_D4_v1_rr1.wav pitch_keycenter=74 lokey=68 hikey=75 lovel=1 hivel=42 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_D4_v1_rr2.wav pitch_keycenter=74 lokey=68 hikey=75 lovel=1 hivel=42 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_D4_v2_rr1.wav pitch_keycenter=74 lokey=68 hikey=75 lovel=43 hivel=85 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_D4_v2_rr2.wav pitch_keycenter=74 lokey=68 hikey=75 lovel=43 hivel=85 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_D4_v3_rr1.wav pitch_keycenter=74 lokey=68 hikey=75 lovel=86 hivel=127 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_D4_v3_rr2.wav pitch_keycenter=74 lokey=68 hikey=75 lovel=86 hivel=127 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_F4_v1_rr1.wav pitch_keycenter=77 lokey=76 hikey=79 lovel=1 hivel=42 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_F4_v1_rr2.wav pitch_keycenter=77 lokey=76 hikey=79 lovel=1 hivel=42 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_F4_v2_rr1.wav pitch_keycenter=77 lokey=76 hikey=79 lovel=43 hivel=85 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_F4_v2_rr2.wav pitch_keycenter=77 lokey=76 hikey=79 lovel=43 hivel=85 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Brass/F Horn/stac/MOHorn_stac_F4_v3_rr1.wav pitch_keycenter=77 lokey=76 hikey=79 lovel=86 hivel=127

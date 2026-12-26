@@ -1,0 +1,572 @@
+{
+  "piece": {
+    "title": "305. 놀라운 은혜 (나 같은 죄인 살리신) (Amazing Grace)",
+    "composer": "전통 미국 선율 (Virginia Harmony, 1831 / Southern Harmony, 1835)",
+    "copyright_status": "verified_public_domain",
+    "source_format": "musicxml",
+    "key": "G major",
+    "time_signature": "3/4",
+    "tempo_bpm": 82.0,
+    "pickup_beats": 1.0,
+    "stanza_beats": 49.0,
+    "stanza_bars": 16.33,
+    "melody_note_count": 35,
+    "melody_range": {
+      "min_midi": 62,
+      "max_midi": 74
+    },
+    "chord_count": 40
+  },
+  "stanza_spans": [
+    {
+      "section": "VERSE",
+      "stage": "verse",
+      "start_beat": 24.0,
+      "end_beat": 73.0,
+      "start_sec": 23.684,
+      "end_sec": 69.983,
+      "melody_carrier": "grand_piano",
+      "octave_lift": false,
+      "note_count": 35
+    },
+    {
+      "section": "BUILD-UP",
+      "stage": "buildup",
+      "start_beat": 85.0,
+      "end_beat": 134.0,
+      "start_sec": 80.993,
+      "end_sec": 124.613,
+      "melody_carrier": "violin_1_legato",
+      "octave_lift": false,
+      "note_count": 35
+    },
+    {
+      "section": "PRE-CLIMAX",
+      "stage": "preclimax",
+      "start_beat": 134.0,
+      "end_beat": 183.0,
+      "start_sec": 124.613,
+      "end_sec": 166.976,
+      "melody_carrier": "violin_1_legato",
+      "octave_lift": false,
+      "note_count": 35
+    },
+    {
+      "section": "CLIMAX",
+      "stage": "climax",
+      "start_beat": 195.0,
+      "end_beat": 244.0,
+      "start_sec": 177.247,
+      "end_sec": 220.419,
+      "melody_carrier": "violin_1_legato",
+      "octave_lift": true,
+      "note_count": 35
+    }
+  ],
+  "sections_c": [
+    {
+      "name": "INTRO",
+      "start_sec": 0.0,
+      "end_sec": 23.684,
+      "dynamic": "p"
+    },
+    {
+      "name": "VERSE",
+      "start_sec": 23.684,
+      "end_sec": 69.983,
+      "dynamic": "mp"
+    },
+    {
+      "name": "BUILD-UP INTRO",
+      "start_sec": 69.983,
+      "end_sec": 80.993,
+      "dynamic": "mp"
+    },
+    {
+      "name": "BUILD-UP",
+      "start_sec": 80.993,
+      "end_sec": 124.613,
+      "dynamic": "mf"
+    },
+    {
+      "name": "PRE-CLIMAX",
+      "start_sec": 124.613,
+      "end_sec": 166.976,
+      "dynamic": "f"
+    },
+    {
+      "name": "CLIMAX BUILD",
+      "start_sec": 166.976,
+      "end_sec": 177.247,
+      "dynamic": "ff"
+    },
+    {
+      "name": "CLIMAX",
+      "start_sec": 177.247,
+      "end_sec": 220.419,
+      "dynamic": "ff"
+    },
+    {
+      "name": "ENDING",
+      "start_sec": 220.419,
+      "end_sec": 257.784,
+      "dynamic": "pp"
+    }
+  ],
+  "active_sfz_note_counts": {
+    "solo_violin": 9,
+    "violin_1_legato": 139,
+    "violin_1_octave": 56,
+    "violin_1_trem": 44,
+    "violin_2_sus": 111,
+    "strings_spiccato_hi": 252,
+    "strings_spiccato_mid": 392,
+    "strings_spiccato_lo": 392,
+    "viola_sus": 161,
+    "cello_sus": 233,
+    "contrabass": 127,
+    "harp": 73,
+    "flute": 37,
+    "french_horn_ens": 120,
+    "trumpet_ens": 28,
+    "trumpet_stac": 12,
+    "trombone_ens": 66,
+    "bass_trombone_tuba": 46,
+    "timpani_hits": 13,
+    "timpani_rolls": 2,
+    "gran_cassa": 15,
+    "cymbals": 9
+  },
+  "A_current_gm": {
+    "file": "A_current_gm.wav",
+    "size_mb": 43.45,
+    "sample_rate": 44100,
+    "duration_sec": 258.29,
+    "overall_rms_db": -14.52,
+    "overall_peak_db": -1.0,
+    "crest_factor_db": 13.52,
+    "clipped_samples": 0,
+    "stereo_width": 1.188,
+    "intro_rms_db": -14.54,
+    "climax_rms_db": -12.55,
+    "intro_to_climax_contrast_db": 1.99,
+    "climax_spectrum_pct": {
+      "sub_20_60": 0.0,
+      "bass_60_180": 2.48,
+      "lowmid_180_500": 55.06,
+      "mid_500_2k": 41.51,
+      "presence_2k_6k": 0.93,
+      "air_6k_20k": 0.02
+    },
+    "sections": [
+      {
+        "name": "Introduction",
+        "start_sec": 0.0,
+        "end_sec": 23.226,
+        "rms_db": -14.54,
+        "peak_db": -1.0,
+        "bands": {
+          "sub_20_60": 0.0,
+          "bass_60_180": 20.65,
+          "lowmid_180_500": 57.54,
+          "mid_500_2k": 21.42,
+          "presence_2k_6k": 0.39,
+          "air_6k_20k": 0.0
+        }
+      },
+      {
+        "name": "Verse",
+        "start_sec": 23.226,
+        "end_sec": 69.163,
+        "rms_db": -17.73,
+        "peak_db": -1.0,
+        "bands": {
+          "sub_20_60": 0.0,
+          "bass_60_180": 14.36,
+          "lowmid_180_500": 74.92,
+          "mid_500_2k": 10.69,
+          "presence_2k_6k": 0.03,
+          "air_6k_20k": 0.0
+        }
+      },
+      {
+        "name": "Interlude",
+        "start_sec": 69.163,
+        "end_sec": 80.189,
+        "rms_db": -12.86,
+        "peak_db": -1.0,
+        "bands": {
+          "sub_20_60": 0.0,
+          "bass_60_180": 13.94,
+          "lowmid_180_500": 58.13,
+          "mid_500_2k": 27.53,
+          "presence_2k_6k": 0.4,
+          "air_6k_20k": 0.0
+        }
+      },
+      {
+        "name": "Development",
+        "start_sec": 80.189,
+        "end_sec": 124.267,
+        "rms_db": -13.61,
+        "peak_db": -1.0,
+        "bands": {
+          "sub_20_60": 0.0,
+          "bass_60_180": 7.12,
+          "lowmid_180_500": 51.0,
+          "mid_500_2k": 40.7,
+          "presence_2k_6k": 1.17,
+          "air_6k_20k": 0.01
+        }
+      },
+      {
+        "name": "Development II",
+        "start_sec": 124.267,
+        "end_sec": 167.124,
+        "rms_db": -13.25,
+        "peak_db": -1.0,
+        "bands": {
+          "sub_20_60": 0.0,
+          "bass_60_180": 5.88,
+          "lowmid_180_500": 60.65,
+          "mid_500_2k": 32.76,
+          "presence_2k_6k": 0.7,
+          "air_6k_20k": 0.0
+        }
+      },
+      {
+        "name": "Orchestral Build",
+        "start_sec": 167.124,
+        "end_sec": 177.514,
+        "rms_db": -13.14,
+        "peak_db": -1.0,
+        "bands": {
+          "sub_20_60": 0.05,
+          "bass_60_180": 7.46,
+          "lowmid_180_500": 36.07,
+          "mid_500_2k": 55.95,
+          "presence_2k_6k": 0.46,
+          "air_6k_20k": 0.01
+        }
+      },
+      {
+        "name": "Climax",
+        "start_sec": 177.514,
+        "end_sec": 220.749,
+        "rms_db": -12.55,
+        "peak_db": -1.0,
+        "bands": {
+          "sub_20_60": 0.0,
+          "bass_60_180": 2.48,
+          "lowmid_180_500": 55.06,
+          "mid_500_2k": 41.51,
+          "presence_2k_6k": 0.93,
+          "air_6k_20k": 0.02
+        }
+      },
+      {
+        "name": "Ending",
+        "start_sec": 220.749,
+        "end_sec": 255.848,
+        "rms_db": -25.7,
+        "peak_db": -9.06,
+        "bands": {
+          "sub_20_60": 0.02,
+          "bass_60_180": 25.13,
+          "lowmid_180_500": 46.97,
+          "mid_500_2k": 27.48,
+          "presence_2k_6k": 0.39,
+          "air_6k_20k": 0.01
+        }
+      }
+    ]
+  },
+  "B_improved_sfz": {
+    "file": "B_improved_sfz_samples.wav",
+    "size_mb": 45.03,
+    "sample_rate": 44100,
+    "duration_sec": 267.68,
+    "overall_rms_db": -23.14,
+    "overall_peak_db": -1.01,
+    "crest_factor_db": 22.13,
+    "clipped_samples": 0,
+    "stereo_width": 1.217,
+    "intro_rms_db": -35.41,
+    "climax_rms_db": -18.03,
+    "intro_to_climax_contrast_db": 17.38,
+    "climax_spectrum_pct": {
+      "sub_20_60": 0.17,
+      "bass_60_180": 19.26,
+      "lowmid_180_500": 37.72,
+      "mid_500_2k": 37.63,
+      "presence_2k_6k": 5.03,
+      "air_6k_20k": 0.19
+    },
+    "sections": [
+      {
+        "name": "INTRO",
+        "start_sec": 0.0,
+        "end_sec": 23.684,
+        "rms_db": -35.41,
+        "peak_db": -17.25,
+        "bands": {
+          "sub_20_60": 0.08,
+          "bass_60_180": 2.94,
+          "lowmid_180_500": 46.69,
+          "mid_500_2k": 41.38,
+          "presence_2k_6k": 8.88,
+          "air_6k_20k": 0.03
+        }
+      },
+      {
+        "name": "VERSE",
+        "start_sec": 23.684,
+        "end_sec": 69.983,
+        "rms_db": -39.17,
+        "peak_db": -20.27,
+        "bands": {
+          "sub_20_60": 0.01,
+          "bass_60_180": 13.12,
+          "lowmid_180_500": 64.12,
+          "mid_500_2k": 22.44,
+          "presence_2k_6k": 0.28,
+          "air_6k_20k": 0.0
+        }
+      },
+      {
+        "name": "BUILD-UP INTRO",
+        "start_sec": 69.983,
+        "end_sec": 80.993,
+        "rms_db": -33.0,
+        "peak_db": -15.62,
+        "bands": {
+          "sub_20_60": 0.0,
+          "bass_60_180": 22.01,
+          "lowmid_180_500": 37.28,
+          "mid_500_2k": 34.36,
+          "presence_2k_6k": 6.26,
+          "air_6k_20k": 0.09
+        }
+      },
+      {
+        "name": "BUILD-UP",
+        "start_sec": 80.993,
+        "end_sec": 124.613,
+        "rms_db": -25.87,
+        "peak_db": -8.49,
+        "bands": {
+          "sub_20_60": 0.28,
+          "bass_60_180": 29.72,
+          "lowmid_180_500": 40.41,
+          "mid_500_2k": 26.17,
+          "presence_2k_6k": 3.38,
+          "air_6k_20k": 0.04
+        }
+      },
+      {
+        "name": "PRE-CLIMAX",
+        "start_sec": 124.613,
+        "end_sec": 166.976,
+        "rms_db": -21.29,
+        "peak_db": -4.18,
+        "bands": {
+          "sub_20_60": 0.21,
+          "bass_60_180": 24.75,
+          "lowmid_180_500": 38.09,
+          "mid_500_2k": 33.9,
+          "presence_2k_6k": 3.0,
+          "air_6k_20k": 0.05
+        }
+      },
+      {
+        "name": "CLIMAX BUILD",
+        "start_sec": 166.976,
+        "end_sec": 177.247,
+        "rms_db": -20.52,
+        "peak_db": -4.87,
+        "bands": {
+          "sub_20_60": 0.82,
+          "bass_60_180": 38.75,
+          "lowmid_180_500": 27.65,
+          "mid_500_2k": 27.77,
+          "presence_2k_6k": 4.83,
+          "air_6k_20k": 0.19
+        }
+      },
+      {
+        "name": "CLIMAX",
+        "start_sec": 177.247,
+        "end_sec": 220.419,
+        "rms_db": -18.03,
+        "peak_db": -1.01,
+        "bands": {
+          "sub_20_60": 0.17,
+          "bass_60_180": 19.26,
+          "lowmid_180_500": 37.72,
+          "mid_500_2k": 37.63,
+          "presence_2k_6k": 5.03,
+          "air_6k_20k": 0.19
+        }
+      },
+      {
+        "name": "ENDING",
+        "start_sec": 220.419,
+        "end_sec": 257.784,
+        "rms_db": -26.64,
+        "peak_db": -3.88,
+        "bands": {
+          "sub_20_60": 0.08,
+          "bass_60_180": 28.87,
+          "lowmid_180_500": 35.09,
+          "mid_500_2k": 30.4,
+          "presence_2k_6k": 5.31,
+          "air_6k_20k": 0.25
+        }
+      }
+    ]
+  },
+  "C_epic_cinematic": {
+    "file": "C_epic_cinematic_master.wav",
+    "size_mb": 43.82,
+    "sample_rate": 44100,
+    "duration_sec": 260.48,
+    "overall_rms_db": -16.99,
+    "overall_peak_db": -1.0,
+    "crest_factor_db": 15.99,
+    "clipped_samples": 0,
+    "stereo_width": 1.447,
+    "intro_rms_db": -31.66,
+    "climax_rms_db": -11.94,
+    "intro_to_climax_contrast_db": 19.72,
+    "climax_spectrum_pct": {
+      "sub_20_60": 0.03,
+      "bass_60_180": 7.66,
+      "lowmid_180_500": 30.88,
+      "mid_500_2k": 39.57,
+      "presence_2k_6k": 21.68,
+      "air_6k_20k": 0.17
+    },
+    "sections": [
+      {
+        "name": "INTRO",
+        "start_sec": 0.0,
+        "end_sec": 23.684,
+        "rms_db": -31.66,
+        "peak_db": -9.05,
+        "bands": {
+          "sub_20_60": 0.0,
+          "bass_60_180": 1.37,
+          "lowmid_180_500": 50.54,
+          "mid_500_2k": 29.86,
+          "presence_2k_6k": 18.21,
+          "air_6k_20k": 0.01
+        }
+      },
+      {
+        "name": "VERSE",
+        "start_sec": 23.684,
+        "end_sec": 69.983,
+        "rms_db": -30.4,
+        "peak_db": -13.07,
+        "bands": {
+          "sub_20_60": 0.0,
+          "bass_60_180": 9.57,
+          "lowmid_180_500": 63.36,
+          "mid_500_2k": 22.73,
+          "presence_2k_6k": 4.33,
+          "air_6k_20k": 0.0
+        }
+      },
+      {
+        "name": "BUILD-UP INTRO",
+        "start_sec": 69.983,
+        "end_sec": 80.993,
+        "rms_db": -24.87,
+        "peak_db": -7.29,
+        "bands": {
+          "sub_20_60": 0.0,
+          "bass_60_180": 13.9,
+          "lowmid_180_500": 20.84,
+          "mid_500_2k": 29.87,
+          "presence_2k_6k": 35.34,
+          "air_6k_20k": 0.04
+        }
+      },
+      {
+        "name": "BUILD-UP",
+        "start_sec": 80.993,
+        "end_sec": 124.613,
+        "rms_db": -19.92,
+        "peak_db": -1.6,
+        "bands": {
+          "sub_20_60": 0.07,
+          "bass_60_180": 10.57,
+          "lowmid_180_500": 34.92,
+          "mid_500_2k": 34.72,
+          "presence_2k_6k": 19.69,
+          "air_6k_20k": 0.03
+        }
+      },
+      {
+        "name": "PRE-CLIMAX",
+        "start_sec": 124.613,
+        "end_sec": 166.976,
+        "rms_db": -15.5,
+        "peak_db": -1.0,
+        "bands": {
+          "sub_20_60": 0.04,
+          "bass_60_180": 9.5,
+          "lowmid_180_500": 35.99,
+          "mid_500_2k": 42.25,
+          "presence_2k_6k": 12.18,
+          "air_6k_20k": 0.04
+        }
+      },
+      {
+        "name": "CLIMAX BUILD",
+        "start_sec": 166.976,
+        "end_sec": 177.247,
+        "rms_db": -13.95,
+        "peak_db": -1.0,
+        "bands": {
+          "sub_20_60": 0.09,
+          "bass_60_180": 20.64,
+          "lowmid_180_500": 26.84,
+          "mid_500_2k": 36.27,
+          "presence_2k_6k": 16.11,
+          "air_6k_20k": 0.06
+        }
+      },
+      {
+        "name": "CLIMAX",
+        "start_sec": 177.247,
+        "end_sec": 220.419,
+        "rms_db": -11.94,
+        "peak_db": -1.0,
+        "bands": {
+          "sub_20_60": 0.03,
+          "bass_60_180": 7.66,
+          "lowmid_180_500": 30.88,
+          "mid_500_2k": 39.57,
+          "presence_2k_6k": 21.68,
+          "air_6k_20k": 0.17
+        }
+      },
+      {
+        "name": "ENDING",
+        "start_sec": 220.419,
+        "end_sec": 257.784,
+        "rms_db": -20.95,
+        "peak_db": -1.0,
+        "bands": {
+          "sub_20_60": 0.02,
+          "bass_60_180": 13.57,
+          "lowmid_180_500": 24.54,
+          "mid_500_2k": 40.48,
+          "presence_2k_6k": 21.05,
+          "air_6k_20k": 0.33
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,26 @@
+// Auto-generated SFZ for trumpet_sus (VSCO-2-CE CC0 Public Domain)
+<group>
+ampeg_attack=0.0450
+ampeg_release=0.3200
+loop_mode=no_loop
+
+<region> sample=../vsco2_ce/Brass/Trumpet/sus/Sum_SHTrumpet_sus_F2_v1_rr1.wav pitch_keycenter=53 lokey=52 hikey=55 lovel=1 hivel=64
+<region> sample=../vsco2_ce/Brass/Trumpet/sus/Sum_SHTrumpet_sus_F2_v3_rr1.wav pitch_keycenter=53 lokey=52 hikey=55 lovel=65 hivel=127
+<region> sample=../vsco2_ce/Brass/Trumpet/sus/Sum_SHTrumpet_sus_A2_v1_rr1.wav pitch_keycenter=57 lokey=56 hikey=58 lovel=1 hivel=64
+<region> sample=../vsco2_ce/Brass/Trumpet/sus/Sum_SHTrumpet_sus_A2_v3_rr1.wav pitch_keycenter=57 lokey=56 hikey=58 lovel=65 hivel=127
+<region> sample=../vsco2_ce/Brass/Trumpet/sus/Sum_SHTrumpet_sus_C3_v1_rr1.wav pitch_keycenter=60 lokey=59 hikey=61 lovel=1 hivel=64
+<region> sample=../vsco2_ce/Brass/Trumpet/sus/Sum_SHTrumpet_sus_C3_v3_rr1.wav pitch_keycenter=60 lokey=59 hikey=61 lovel=65 hivel=127
+<region> sample=../vsco2_ce/Brass/Trumpet/sus/Sum_SHTrumpet_sus_D#3_v1_rr1.wav pitch_keycenter=63 lokey=62 hikey=65 lovel=1 hivel=64
+<region> sample=../vsco2_ce/Brass/Trumpet/sus/Sum_SHTrumpet_sus_D#3_v3_rr1.wav pitch_keycenter=63 lokey=62 hikey=65 lovel=65 hivel=127
+<region> sample=../vsco2_ce/Brass/Trumpet/sus/Sum_SHTrumpet_sus_G3_v1_rr1.wav pitch_keycenter=67 lokey=66 hikey=68 lovel=1 hivel=64
+<region> sample=../vsco2_ce/Brass/Trumpet/sus/Sum_SHTrumpet_sus_G3_v3_rr1.wav pitch_keycenter=67 lokey=66 hikey=68 lovel=65 hivel=127
+<region> sample=../vsco2_ce/Brass/Trumpet/sus/Sum_SHTrumpet_sus_A#3_v1_rr1.wav pitch_keycenter=70 lokey=69 hikey=72 lovel=1 hivel=64
+<region> sample=../vsco2_ce/Brass/Trumpet/sus/Sum_SHTrumpet_sus_A#3_v3_rr1.wav pitch_keycenter=70 lokey=69 hikey=72 lovel=65 hivel=127
+<region> sample=../vsco2_ce/Brass/Trumpet/sus/Sum_SHTrumpet_sus_D4_v1_rr1.wav pitch_keycenter=74 lokey=73 hikey=75 lovel=1 hivel=64
+<region> sample=../vsco2_ce/Brass/Trumpet/sus/Sum_SHTrumpet_sus_D4_v3_rr1.wav pitch_keycenter=74 lokey=73 hikey=75 lovel=65 hivel=127
+<region> sample=../vsco2_ce/Brass/Trumpet/sus/Sum_SHTrumpet_sus_F4_v1_rr1.wav pitch_keycenter=77 lokey=76 hikey=79 lovel=1 hivel=64
+<region> sample=../vsco2_ce/Brass/Trumpet/sus/Sum_SHTrumpet_sus_F4_v3_rr1.wav pitch_keycenter=77 lokey=76 hikey=79 lovel=65 hivel=127
+<region> sample=../vsco2_ce/Brass/Trumpet/sus/Sum_SHTrumpet_sus_A4_v1_rr1.wav pitch_keycenter=81 lokey=80 hikey=82 lovel=1 hivel=64
+<region> sample=../vsco2_ce/Brass/Trumpet/sus/Sum_SHTrumpet_sus_A4_v3_rr1.wav pitch_keycenter=81 lokey=80 hikey=82 lovel=65 hivel=127
+<region> sample=../vsco2_ce/Brass/Trumpet/sus/Sum_SHTrumpet_sus_C5_v1_rr1.wav pitch_keycenter=84 lokey=83 hikey=86 lovel=1 hivel=64
+<region> sample=../vsco2_ce/Brass/Trumpet/sus/Sum_SHTrumpet_sus_C5_v3_rr1.wav pitch_keycenter=84 lokey=83 hikey=86 lovel=65 hivel=127

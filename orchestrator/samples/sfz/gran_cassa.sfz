@@ -1,0 +1,20 @@
+// VSCO-2-CE CC0 Concert Bass Drum (Gran Cassa) - 7 Velocity Layers x 2 Round-Robins
+<group>
+ampeg_attack=0.0010
+ampeg_release=3.5000
+loop_mode=one_shot
+
+<region> sample=../vsco2_ce/Percussion/BDrumNewhit_v1_rr1_Sum.wav pitch_keycenter=36 lokey=24 hikey=60 lovel=1 hivel=18 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Percussion/BDrumNewhit_v1_rr2_Sum.wav pitch_keycenter=36 lokey=24 hikey=60 lovel=1 hivel=18 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Percussion/BDrumNewhit_v2_rr1_Sum.wav pitch_keycenter=36 lokey=24 hikey=60 lovel=19 hivel=36 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Percussion/BDrumNewhit_v2_rr2_Sum.wav pitch_keycenter=36 lokey=24 hikey=60 lovel=19 hivel=36 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Percussion/BDrumNewhit_v3_rr1_Sum.wav pitch_keycenter=36 lokey=24 hikey=60 lovel=37 hivel=54 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Percussion/BDrumNewhit_v3_rr2_Sum.wav pitch_keycenter=36 lokey=24 hikey=60 lovel=37 hivel=54 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Percussion/BDrumNewhit_v4_rr1_Sum.wav pitch_keycenter=36 lokey=24 hikey=60 lovel=55 hivel=73 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Percussion/BDrumNewhit_v4_rr2_Sum.wav pitch_keycenter=36 lokey=24 hikey=60 lovel=55 hivel=73 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Percussion/BDrumNewhit_v5_rr1_Sum.wav pitch_keycenter=36 lokey=24 hikey=60 lovel=74 hivel=91 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Percussion/BDrumNewhit_v5_rr2_Sum.wav pitch_keycenter=36 lokey=24 hikey=60 lovel=74 hivel=91 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Percussion/BDrumNewhit_v6_rr1_Sum.wav pitch_keycenter=36 lokey=24 hikey=60 lovel=92 hivel=109 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Percussion/BDrumNewhit_v6_rr2_Sum.wav pitch_keycenter=36 lokey=24 hikey=60 lovel=92 hivel=109 seq_length=2 seq_position=2
+<region> sample=../vsco2_ce/Percussion/BDrumNewhit_v7_rr1_Sum.wav pitch_keycenter=36 lokey=24 hikey=60 lovel=110 hivel=127 seq_length=2 seq_position=1
+<region> sample=../vsco2_ce/Percussion/BDrumNewhit_v7_rr2_Sum.wav pitch_keycenter=36 lokey=24 hikey=60 lovel=110 hivel=127 seq_length=2 seq_position=2
