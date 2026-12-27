@@ -257,11 +257,18 @@ export function mergeChurchFeedIntoHubData(currentData, feed) {
     curr.sermons,
     feed.sermons,
     'seed_saenuri_sermon_',
-    (prev, inc) => ({
-      notes: prev.notes && prev.notes.trim() ? prev.notes : inc.notes || '',
-      passageRef: prev.passageRef && prev.passageRef.trim() ? prev.passageRef : inc.passageRef || '',
-      summary: inc.summary || prev.summary || null,
-    })
+    (prev, inc) => {
+      const keepPrevSummary =
+        prev.summary &&
+        (prev.summary.source === 'user_paste' ||
+          prev.summary.source === 'gemini_ai' ||
+          prev.summary.source === 'youtube_caption');
+      return {
+        notes: prev.notes && prev.notes.trim() ? prev.notes : inc.notes || '',
+        passageRef: prev.passageRef && prev.passageRef.trim() ? prev.passageRef : inc.passageRef || '',
+        summary: inc.summary || (keepPrevSummary ? prev.summary : null),
+      };
+    }
   );
 
   const nextPrograms = mergeList(

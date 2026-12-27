@@ -4930,6 +4930,28 @@ a.church-summary-ts:hover {
   color: var(--text-muted);
 }
 
+.church-paste-summary-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  background-color: var(--bg-subtle);
+}
+
+.church-paste-summary-hint {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.church-paste-summary-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .church-dday-badge {
   display: inline-flex;
   align-items: center;

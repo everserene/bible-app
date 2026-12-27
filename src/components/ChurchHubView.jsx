@@ -42,6 +42,7 @@ import {
   resolveProfileChurch,
   saveChurchHubData,
 } from '../utils/churchStore';
+import { summarizePastedSermonText } from '../utils/sermonSummary';
 
 function safeExternalUrl(raw) {
   const s = String(raw || '').trim();
@@ -327,6 +328,27 @@ export default function ChurchHubView({
   }, [hubData.sermons, bibleData]);
 
   const [summaryExpandedMap, setSummaryExpandedMap] = useState({});
+  const [pasteSummaryTargetId, setPasteSummaryTargetId] = useState('');
+  const [pasteSummaryInput, setPasteSummaryInput] = useState('');
+
+  const handleGeneratePastedSummary = (sermon) => {
+    const sum = summarizePastedSermonText(pasteSummaryInput, {
+      title: sermon.title,
+      passageRef: sermon.passageRef,
+    });
+    if (!sum || !sum.points?.length) {
+      onNotify?.('요약할 설교 자막이나 메모를 조금 더 입력해 주세요 (20자 이상).');
+      return;
+    }
+    commitHubData((prev) => ({
+      ...prev,
+      sermons: prev.sermons.map((s) => (s.id === sermon.id ? { ...s, summary: sum } : s)),
+    }));
+    setSummaryExpandedMap((prev) => ({ ...prev, [sermon.id]: true }));
+    setPasteSummaryTargetId('');
+    setPasteSummaryInput('');
+    onNotify?.(`설교 핵심 요약 ${sum.points.length}개 포인트를 정리했습니다.`);
+  };
 
   // Filtered & sorted sermons
   const filteredSermons = useMemo(() => {
@@ -1277,7 +1299,60 @@ export default function ChurchHubView({
                           <ExternalLink size={12} />
                         </a>
                       )}
+
+                      <button
+                        type="button"
+                        className={`church-ghost-btn ${pasteSummaryTargetId === item.id ? 'active' : ''}`}
+                        onClick={() => {
+                          if (pasteSummaryTargetId === item.id) {
+                            setPasteSummaryTargetId('');
+                            setPasteSummaryInput('');
+                          } else {
+                            setPasteSummaryTargetId(item.id);
+                            setPasteSummaryInput('');
+                          }
+                        }}
+                        title="유튜브 스크립트나 설교 필기를 붙여넣어 핵심 요약을 자동 생성합니다"
+                      >
+                        <Sparkles size={13} />
+                        <span>{summaryPoints.length > 0 ? '요약 다시 정리' : '설교 요약 만들기'}</span>
+                      </button>
                     </div>
+
+                    {pasteSummaryTargetId === item.id && (
+                      <div className="church-paste-summary-box">
+                        <div className="church-paste-summary-hint">
+                          유튜브 영상의 <strong>「스크립트 표시」</strong> 내용을 복사해 붙여넣거나 설교 필기를 입력하면 핵심 포인트를 자동 정리합니다.
+                        </div>
+                        <textarea
+                          className="text-input church-textarea"
+                          rows={4}
+                          placeholder="예: 유튜브 스크립트(시간 포함) 또는 들은 설교 내용을 붙여넣으세요..."
+                          value={pasteSummaryInput}
+                          onChange={(e) => setPasteSummaryInput(e.target.value)}
+                        />
+                        <div className="church-paste-summary-actions">
+                          <button
+                            type="button"
+                            className="church-ghost-btn"
+                            onClick={() => {
+                              setPasteSummaryTargetId('');
+                              setPasteSummaryInput('');
+                            }}
+                          >
+                            취소
+                          </button>
+                          <button
+                            type="button"
+                            className="church-primary-btn"
+                            onClick={() => handleGeneratePastedSummary(item)}
+                          >
+                            <Sparkles size={14} />
+                            <span>핵심 요약 생성</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
                     {versePreview && (
                       <blockquote className="church-verse-preview">
