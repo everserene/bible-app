@@ -87,13 +87,21 @@ export default function SearchView({
         {activeTranslationName}에서 구절 주소(예: 요 3:16, 시편 23)로 바로 이동하거나 단어를 검색합니다.
       </p>
 
-      <div className="search-input-wrap">
+      <form
+        className="search-input-wrap"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (parsedRef) {
+            onJumpToVerse(parsedRef.bookId, parsedRef.chapter, parsedRef.verse);
+          }
+        }}
+      >
         <Search size={18} />
         <input
           id="bible-search-input"
           type="text"
           className="search-input"
-          placeholder="검색어 또는 구절 입력 (예: 사랑, 평안, 요 3:16)"
+          placeholder="검색어 또는 구절 입력 (예: 사랑, 느헤미야 10장, 요 3:16)"
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
@@ -111,7 +119,7 @@ export default function SearchView({
             <X size={16} />
           </button>
         )}
-      </div>
+      </form>
 
       {/* Direct Reference Jump Card */}
       {parsedRef && (
@@ -127,8 +135,12 @@ export default function SearchView({
         >
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 }}>
             <span className="search-result-ref" style={{ marginBottom: 0 }}>
-              구절 바로가기 · {formatChapterLabel(parsedRef.bookId, parsedRef.chapter)}{' '}
-              {parsedRef.verse}절
+              구절 바로가기 · {formatChapterLabel(parsedRef.bookId, parsedRef.chapter)}
+              {parsedRef.hasExplicitVerse
+                ? parsedRef.endVerse
+                  ? ` ${parsedRef.verse}-${parsedRef.endVerse}절`
+                  : ` ${parsedRef.verse}절`
+                : ' 1절'}
             </span>
             <ArrowRight size={16} style={{ color: 'var(--accent)' }} />
           </div>
