@@ -70,8 +70,8 @@ export function stripOverlapPrefix(prevText, nextText) {
     return '';
   }
 
-  // Find longest suffix of prevCompact matching a prefix of nextCompact (min 2 chars, max 16 chars)
-  const maxOverlap = Math.min(16, prevCompact.length, nextCompact.length);
+  // Find longest suffix of prevCompact matching a prefix of nextCompact (min 2 chars, max 40 chars for English/Korean)
+  const maxOverlap = Math.min(40, prevCompact.length, nextCompact.length);
   let bestOverlap = 0;
   for (let len = maxOverlap; len >= 2; len -= 1) {
     if (prevCompact.endsWith(nextCompact.slice(0, len))) {

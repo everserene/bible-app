@@ -15,6 +15,7 @@ import {
   Highlighter,
   History,
   Loader2,
+  Maximize2,
   Mic,
   MicOff,
   Music2,
@@ -26,6 +27,7 @@ import {
   Trash2,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { BOOKS_META } from '../data/booksMeta';
 import {
@@ -139,13 +141,18 @@ export default function TodayMeditationFlow({
   const [qtSyncLoading, setQtSyncLoading] = useState(false);
   const [qtSyncError, setQtSyncError] = useState('');
 
-  // Step 1: Highlighter Mode (scroll disabled) vs Scroll Mode (1-finger scroll anywhere)
-  const [hlModeActive, setHlModeActive] = useState(true);
+  // Step 1: Highlighter Mode (full-screen window + 2-finger scroll) vs Scroll Mode (1-finger scroll anywhere)
+  const [hlModeActive, setHlModeActive] = useState(false);
+  const [hlFullscreen, setHlFullscreen] = useState(false);
   const [hlColor, setHlColor] = useState('amber');
   const [eraserMode, setEraserMode] = useState(false);
   const [paintedChars, setPaintedChars] = useState({}); // { "verse:charIdx": colorId }
   const dragActiveRef = useRef(false);
   const lastDragPosRef = useRef(null); // { verse, idx }
+  const hlFullscreenScrollRef = useRef(null);
+  const activeTouchPointersRef = useRef(new Set());
+  const twoFingerScrollRef = useRef({ active: false, lastMidY: 0, cooldownUntil: 0 });
+  const strokeUndoRef = useRef({ ts: 0, snapshot: null });
 
   // Step 2: Interpretation
   const [interpLoading, setInterpLoading] = useState(false);
@@ -281,31 +288,114 @@ export default function TodayMeditationFlow({
     }
   }, []);
 
-  // Disable page scrolling strictly while inside Step 1 Highlighter Mode;
-  // when exiting Highlighter Mode (Scroll Mode) or on any other step, 1-finger scroll works everywhere!
+  // Inside Step 1 Highlighter Mode (both full-screen window and inline):
+  // - 1-finger / S-Pen drags highlight continuously without drifting the screen
+  // - 2-finger drags ANYWHERE scroll smoothly up/down (reverting any stray 1-char dot if 2nd finger lands within 140ms!)
+  // - Mouse wheel scrolls smoothly inside the full-screen passage window
   useEffect(() => {
-    if (step !== 1 || !hlModeActive) return undefined;
+    if (step !== 1 || (!hlModeActive && !hlFullscreen)) return undefined;
+
+    const getMidY = (touches) => (touches[0].clientY + touches[1].clientY) / 2;
+
+    const onTouchStart = (e) => {
+      if (e.touches && e.touches.length >= 2) {
+        twoFingerScrollRef.current.active = true;
+        twoFingerScrollRef.current.lastMidY = getMidY(e.touches);
+        dragActiveRef.current = false;
+        lastDragPosRef.current = null;
+        // Revert accidental 1-char paint if 1st finger touched < 140ms before 2nd finger landed
+        if (
+          strokeUndoRef.current.snapshot &&
+          performance.now() - strokeUndoRef.current.ts <= 140
+        ) {
+          const snap = strokeUndoRef.current.snapshot;
+          strokeUndoRef.current = { ts: 0, snapshot: null };
+          setPaintedChars(snap);
+        }
+      }
+    };
 
     const onTouchMove = (e) => {
-      // Still allow dragging the BGM volume range slider in the top bar
-      if (e.target?.closest?.('input[type="range"]')) return;
+      if (e.touches && e.touches.length >= 2) {
+        e.preventDefault();
+        const midY = getMidY(e.touches);
+        if (!twoFingerScrollRef.current.active) {
+          twoFingerScrollRef.current.active = true;
+          twoFingerScrollRef.current.lastMidY = midY;
+          dragActiveRef.current = false;
+          lastDragPosRef.current = null;
+          return;
+        }
+        const dy = midY - twoFingerScrollRef.current.lastMidY;
+        twoFingerScrollRef.current.lastMidY = midY;
+        if (Math.abs(dy) > 0.25) {
+          if (hlFullscreen && hlFullscreenScrollRef.current) {
+            hlFullscreenScrollRef.current.scrollTop -= dy;
+          } else {
+            window.scrollBy({ top: -dy, left: 0, behavior: 'auto' });
+          }
+        }
+        return;
+      }
+      // 1-finger move in Highlighter Mode: block native scroll (except buttons/range slider) so highlighting never drifts
+      if (e.target?.closest?.('input[type="range"], button')) return;
       e.preventDefault();
     };
+
+    const onTouchEnd = (e) => {
+      if (!e.touches || e.touches.length < 2) {
+        if (twoFingerScrollRef.current.active && (!e.touches || e.touches.length === 0)) {
+          twoFingerScrollRef.current.active = false;
+          twoFingerScrollRef.current.cooldownUntil = performance.now() + 90;
+        } else if (twoFingerScrollRef.current.active) {
+          // One finger lifted while other still touching: keep guard active until all fingers lift
+          dragActiveRef.current = false;
+          lastDragPosRef.current = null;
+        }
+      }
+    };
+
     const onWheel = (e) => {
+      if (hlFullscreen && e.target?.closest?.('.med-hl-fs-body')) {
+        return; // Allow native desktop wheel/trackpad scrolling inside full-screen passage window
+      }
       e.preventDefault();
+    };
+
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && hlFullscreen) {
+        dragActiveRef.current = false;
+        lastDragPosRef.current = null;
+        setHlFullscreen(false);
+        setHlModeActive(false);
+      }
     };
 
     const prevOverscroll = document.body.style.overscrollBehaviorY;
+    const prevOverflow = document.body.style.overflow;
     document.body.style.overscrollBehaviorY = 'none';
+    if (hlFullscreen) {
+      document.body.style.overflow = 'hidden';
+    }
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
     window.addEventListener('touchmove', onTouchMove, { passive: false });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
+    window.addEventListener('touchcancel', onTouchEnd, { passive: true });
     window.addEventListener('wheel', onWheel, { passive: false });
+    window.addEventListener('keydown', onKeyDown);
 
     return () => {
       document.body.style.overscrollBehaviorY = prevOverscroll;
+      document.body.style.overflow = prevOverflow;
+      twoFingerScrollRef.current = { active: false, lastMidY: 0, cooldownUntil: 0 };
+      window.removeEventListener('touchstart', onTouchStart);
       window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchEnd);
       window.removeEventListener('wheel', onWheel);
+      window.removeEventListener('keydown', onKeyDown);
     };
-  }, [step, hlModeActive]);
+  }, [step, hlModeActive, hlFullscreen]);
 
   useEffect(
     () => () => {
@@ -580,6 +670,8 @@ export default function TodayMeditationFlow({
     setConfession('');
     setInterimVoice('');
     setSavedEntryId('');
+    setHlFullscreen(false);
+    setHlModeActive(false);
     setStep(1);
     if (bgmTrack === 'none') {
       audioRef.current?.fadeOutAndStop();
@@ -595,6 +687,19 @@ export default function TodayMeditationFlow({
     setPreviewTrackId('');
     startTrackWithCallbacks(bgmTrack);
   };
+
+  const openHighlighterFullscreen = useCallback(() => {
+    setHlModeActive(true);
+    setHlFullscreen(true);
+  }, []);
+
+  const closeHighlighterFullscreen = useCallback(() => {
+    dragActiveRef.current = false;
+    lastDragPosRef.current = null;
+    activeTouchPointersRef.current.clear();
+    setHlFullscreen(false);
+    setHlModeActive(false);
+  }, []);
 
   const handleSwitchPassage = () => {
     stopVoiceConfession();
@@ -656,19 +761,50 @@ export default function TodayMeditationFlow({
   );
 
   const handleScripturePointerDown = (e) => {
-    if (!hlModeActive) return;
+    if (!hlModeActive && !hlFullscreen) return;
     if (e.button !== undefined && e.button !== 0 && e.pointerType === 'mouse') return;
+
+    if (e.pointerType === 'touch') {
+      activeTouchPointersRef.current.add(e.pointerId);
+      if (
+        activeTouchPointersRef.current.size >= 2 ||
+        twoFingerScrollRef.current.active ||
+        performance.now() < twoFingerScrollRef.current.cooldownUntil
+      ) {
+        dragActiveRef.current = false;
+        lastDragPosRef.current = null;
+        return;
+      }
+      // Save lightweight snapshot so if a 2nd finger lands within 140ms for 2-finger scroll, no stray dot remains
+      strokeUndoRef.current = { ts: performance.now(), snapshot: { ...paintedChars } };
+    }
+
     dragActiveRef.current = true;
     lastDragPosRef.current = null;
     paintAtPoint(e.clientX, e.clientY);
   };
 
   const handleScripturePointerMove = (e) => {
-    if (!hlModeActive || !dragActiveRef.current) return;
+    if ((!hlModeActive && !hlFullscreen) || !dragActiveRef.current) return;
+    if (
+      e.pointerType === 'touch' &&
+      (activeTouchPointersRef.current.size >= 2 ||
+        twoFingerScrollRef.current.active ||
+        performance.now() < twoFingerScrollRef.current.cooldownUntil)
+    ) {
+      dragActiveRef.current = false;
+      lastDragPosRef.current = null;
+      return;
+    }
     paintAtPoint(e.clientX, e.clientY);
   };
 
-  const handleScripturePointerUp = () => {
+  const handleScripturePointerUp = (e) => {
+    if (e?.pointerType === 'touch' && e.pointerId !== undefined) {
+      activeTouchPointersRef.current.delete(e.pointerId);
+    } else if (!e || e.type === 'pointerleave') {
+      activeTouchPointersRef.current.clear();
+    }
     dragActiveRef.current = false;
     lastDragPosRef.current = null;
   };
@@ -1512,8 +1648,8 @@ export default function TodayMeditationFlow({
             )}
             <span>
               {hlModeActive
-                ? '형광펜 모드 (스크롤 잠금): 화면이 움직이지 않고 손가락·S펜으로 바로 칠해집니다. 스크롤하려면 [스크롤 모드]를 누르세요.'
-                : '스크롤 모드: 한 손가락으로 화면 어디서든 자유롭게 스크롤할 수 있습니다. 형광펜을 칠하려면 [형광펜 모드]를 누르세요.'}
+                ? '형광펜 모드: 한 손가락·S펜으로 칠하고, 두 손가락으로 위/아래 스크롤할 수 있습니다.'
+                : '스크롤 모드: 한 손가락으로 화면 어디서든 자유롭게 스크롤할 수 있습니다. [형광펜 모드]를 누르면 본문이 전체 화면 창으로 열립니다.'}
             </span>
           </p>
 
@@ -1524,20 +1660,17 @@ export default function TodayMeditationFlow({
                 id="med-mode-highlighter-btn"
                 type="button"
                 className={`med-mode-btn ${hlModeActive ? 'active' : ''}`}
-                onClick={() => setHlModeActive(true)}
+                onClick={openHighlighterFullscreen}
               >
                 <Highlighter size={13} />
                 형광펜 모드
+                <Maximize2 size={11} style={{ opacity: 0.85 }} />
               </button>
               <button
                 id="med-mode-scroll-btn"
                 type="button"
                 className={`med-mode-btn ${!hlModeActive ? 'active' : ''}`}
-                onClick={() => {
-                  dragActiveRef.current = false;
-                  lastDragPosRef.current = null;
-                  setHlModeActive(false);
-                }}
+                onClick={closeHighlighterFullscreen}
               >
                 <Hand size={13} />
                 스크롤 모드
@@ -1552,12 +1685,12 @@ export default function TodayMeditationFlow({
                     type="button"
                     className={`med-hl-swatch ${hlModeActive && !eraserMode && hlColor === c.id ? 'active' : ''}`}
                     style={{ backgroundColor: c.swatch }}
-                    title={`${c.label} 형광펜`}
+                    title={`${c.label} 형광펜 (전체 화면)`}
                     aria-label={`${c.label} 형광펜`}
                     onClick={() => {
-                      setHlModeActive(true);
                       setEraserMode(false);
                       setHlColor(c.id);
+                      openHighlighterFullscreen();
                     }}
                   />
                 ))}
@@ -1566,8 +1699,8 @@ export default function TodayMeditationFlow({
                   className={`pill-btn ${hlModeActive && eraserMode ? 'active' : ''}`}
                   style={{ padding: '4px 10px', fontSize: 12 }}
                   onClick={() => {
-                    setHlModeActive(true);
-                    setEraserMode((v) => !v);
+                    setEraserMode(true);
+                    openHighlighterFullscreen();
                   }}
                 >
                   <Eraser size={13} /> 지우개
@@ -1584,7 +1717,7 @@ export default function TodayMeditationFlow({
             </div>
           </div>
 
-          {/* Interactive Finger-Drag Scripture Surface (touch-action:none in Highlighter mode, pan-y in Scroll mode) */}
+          {/* Interactive Finger-Drag Scripture Surface */}
           <div
             id="meditation-scripture-surface"
             className={`med-scripture-surface font-serif ${hlModeActive ? 'hl-mode' : 'scroll-mode'}`}
@@ -1652,6 +1785,139 @@ export default function TodayMeditationFlow({
               <ArrowRight size={16} />
             </button>
           </div>
+
+          {/* Full-Screen Passage Highlighter Window (1-finger/S-Pen paint + 2-finger scroll) */}
+          {hlFullscreen && (
+            <div
+              id="med-highlighter-fullscreen-modal"
+              className="med-hl-fs-overlay"
+              role="dialog"
+              aria-modal="true"
+              aria-label={`${passageRef} 전체 화면 형광펜 묵상`}
+            >
+              <div className="med-hl-fs-header">
+                <div className="med-hl-fs-title-wrap">
+                  <Highlighter size={16} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+                  <h3 className="med-hl-fs-title">{passageRef}</h3>
+                  <span className="med-hl-fs-pct">{highlightPct}%</span>
+                </div>
+                <button
+                  id="med-hl-fs-close-btn"
+                  type="button"
+                  className="btn-secondary"
+                  style={{ padding: '6px 11px', fontSize: 12.5, flexShrink: 0 }}
+                  onClick={closeHighlighterFullscreen}
+                >
+                  <X size={14} /> 닫기
+                </button>
+              </div>
+
+              <div className="med-hl-fs-tools">
+                <div className="med-hl-tools-row">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    {HL_COLORS.map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        className={`med-hl-swatch ${!eraserMode && hlColor === c.id ? 'active' : ''}`}
+                        style={{ backgroundColor: c.swatch }}
+                        title={`${c.label} 형광펜`}
+                        aria-label={`${c.label} 형광펜`}
+                        onClick={() => {
+                          setEraserMode(false);
+                          setHlColor(c.id);
+                        }}
+                      />
+                    ))}
+                    <button
+                      type="button"
+                      className={`pill-btn ${eraserMode ? 'active' : ''}`}
+                      style={{ padding: '4px 10px', fontSize: 12 }}
+                      onClick={() => setEraserMode((v) => !v)}
+                    >
+                      <Eraser size={13} /> 지우개
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    style={{ fontSize: 12, padding: '4px 8px' }}
+                    onClick={() => setPaintedChars({})}
+                  >
+                    <RotateCcw size={12} /> 초기화
+                  </button>
+                </div>
+                <div className="med-hl-fs-tip">
+                  <Hand size={12} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+                  <span>한 손가락·S펜: 형광펜 칠하기 · 두 손가락 드래그: 위/아래 스크롤</span>
+                </div>
+              </div>
+
+              <div ref={hlFullscreenScrollRef} className="med-hl-fs-body">
+                <div
+                  id="meditation-scripture-fullscreen-surface"
+                  className="med-hl-fs-surface font-serif"
+                  onPointerDown={handleScripturePointerDown}
+                  onPointerMove={handleScripturePointerMove}
+                  onPointerUp={handleScripturePointerUp}
+                  onPointerCancel={handleScripturePointerUp}
+                  onPointerLeave={handleScripturePointerUp}
+                >
+                  {verses.map(({ verse, text }) => (
+                    <p key={verse} className="med-scripture-verse">
+                      <span className="med-verse-num">{verse}</span>
+                      <span className="med-verse-chars">
+                        {Array.from(text).map((ch, idx) => {
+                          const colorId = paintedChars[`${verse}:${idx}`];
+                          const colorObj = colorId
+                            ? HL_COLORS.find((c) => c.id === colorId)
+                            : null;
+                          return (
+                            <span
+                              key={idx}
+                              data-med-char={`${verse}:${idx}`}
+                              className={`med-char ${colorObj ? 'painted' : ''}`}
+                              style={
+                                colorObj
+                                  ? { backgroundColor: colorObj.bg || activeColorBg }
+                                  : undefined
+                              }
+                            >
+                              {ch}
+                            </span>
+                          );
+                        })}
+                      </span>
+                    </p>
+                  ))}
+                </div>
+              </div>
+
+              <div className="med-hl-fs-footer">
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  style={{ fontSize: 13 }}
+                  onClick={closeHighlighterFullscreen}
+                >
+                  <Hand size={14} /> 스크롤 모드로 닫기
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  style={{ fontSize: 13 }}
+                  onClick={() => {
+                    setHlFullscreen(false);
+                    setHlModeActive(false);
+                    handleProceedToInterpretation();
+                  }}
+                >
+                  해석 보기
+                  <ArrowRight size={15} />
+                </button>
+              </div>
+            </div>
+          )}
         </section>
       )}
 

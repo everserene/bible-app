@@ -1,7 +1,13 @@
 {
-  "latestVersion": "v52",
-  "latestSummary": "실시간 따라읽기·녹음 글자 하이라이트/Bold ON·OFF 설정(꺼도 속도 맞춤 자동 스크롤 유지) + 무료 프로 오케스트라 외부 엔진 통합(MuseScore 4 MuseSounds 13파트 MusicXML · BBC SO Discover 24트랙 CC1+CC11 MIDI · REAPER 템플릿 · 로컬 자동 렌더링/마스터링 브리지 · 성경 앱 WAV/MP3 업로드)",
+  "latestVersion": "v53",
+  "latestSummary": "영어 실시간 따라읽기 인식 정확도·영문 줄 타겟 스크롤 대폭 개선 + 오늘의 묵상 형광펜 모드 전체 화면 창 열기 및 형광펜 모드 두 손가락 스크롤 지원",
   "archived": [
+    {
+      "id": "v52",
+      "commit": "3d39a8e",
+      "label": "v52",
+      "summary": "실시간 따라읽기·녹음 글자 하이라이트/Bold ON·OFF 설정(꺼도 속도 맞춤 자동 스크롤 유지) + 무료 프로 오케스트라 외부 엔진 통합(MuseScore 4 MuseSounds 13파트 MusicXML · BBC SO Discover 24트랙 CC1+CC11 MIDI · REAPER 템플릿 · 로컬 자동 렌더링/마스터링 브리지 · 성경 앱 WAV/MP3 업로드)"
+    },
     {
       "id": "v51",
       "commit": "b86c03b",

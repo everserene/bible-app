@@ -66,7 +66,11 @@ import {
 import { fetchChapterFromApi } from './utils/bibleApi';
 import { fetchEnglishChapterMap } from './utils/studyApi';
 import { pickSupportedAudioMime } from './utils/audioRecording';
-import { ChapterReadingTracker, snapCompletedWordEnd } from './utils/readingTracker';
+import {
+  ChapterReadingTracker,
+  isEnglishVerseList,
+  snapCompletedWordEnd,
+} from './utils/readingTracker';
 import { OfflineFollowSttSession } from './utils/offlineFollowStt';
 import { getRunningVersionId, verifyAndLaunchVersion } from './utils/versionManager';
 import {
@@ -92,6 +96,22 @@ import {
   ActiveRecordingBar,
   SaveRecordingModal,
 } from './components/RecordingBarAndModal';
+
+/**
+ * Resolve the exact DOM bounding box of the currently-read text block:
+ * - When reading parallel English (`readingLang === 'en'`), targets `.verse-english-line`
+ *   so auto-scrolling tracks and guards the actual English lines (not the Korean text above!).
+ * - Otherwise targets the full `#verse-N` row.
+ */
+function getReadingTargetRect(verseNum, readingLang = 'ko') {
+  const el = document.getElementById(`verse-${verseNum}`);
+  if (!el) return null;
+  if (readingLang === 'en') {
+    const engEl = el.querySelector('.verse-english-line');
+    if (engEl) return engEl.getBoundingClientRect();
+  }
+  return el.getBoundingClientRect();
+}
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('read'); // 'read' | 'search' | 'hymns' | 'praise' | 'library' | 'plan' | 'today' | 'church'
@@ -415,13 +435,12 @@ export default function App() {
     }
   }, []);
 
-  // One-shot smooth scroll used ONLY when user manually taps a verse to reposition
-  const scrollToReadingVerseOnce = useCallback((verseNum) => {
-    const el = document.getElementById(`verse-${verseNum}`);
-    if (!el) return;
+  // One-shot smooth scroll used when user manually taps a verse or relocates to a new verse
+  const scrollToReadingVerseOnce = useCallback((verseNum, readingLang = 'ko') => {
+    const rect = getReadingTargetRect(verseNum, readingLang);
+    if (!rect) return;
     const vh = window.innerHeight || 780;
-    const rect = el.getBoundingClientRect();
-    const desiredTop = Math.max(162, Math.round(vh * 0.30));
+    const desiredTop = Math.max(150, Math.round(vh * 0.30));
     const maxScroll = Math.max(0, document.documentElement.scrollHeight - vh);
     const nextTarget = Math.max(
       0,
@@ -451,8 +470,8 @@ export default function App() {
         cameraRafRef.current = 0;
         return;
       }
-      const maxStep = 260 * dt;
-      const step = Math.max(-maxStep, Math.min(maxStep, diff * Math.min(0.16, dt * 4.5)));
+      const maxStep = 280 * dt;
+      const step = Math.max(-maxStep, Math.min(maxStep, diff * Math.min(0.18, dt * 4.8)));
       carry += step;
       const whole = Math.trunc(carry);
       if (whole !== 0) {
@@ -467,8 +486,8 @@ export default function App() {
 
   // Continuous 60fps Anti-Surge Teleprompter for Follow-Reading mode:
   // - Keeps scrolling gently little by little while reading so it NEVER pauses-then-surges!
-  // - Uses gentle proportional sync (0.65x), strict speed cap (<= 92 px/s), and acceleration slew limit
-  //   so speed adapts smoothly to fast/slow reading with zero sudden jumps.
+  // - Targets `.verse-english-line` when reading parallel English so the Korean lines above
+  //   can scroll past the top bar naturally without ever freezing the English lines!
   useEffect(() => {
     if (!followReading || activeTab !== 'read') return undefined;
 
@@ -507,22 +526,27 @@ export default function App() {
       lastTs = now;
 
       const tp = followTeleprompterRef.current;
+      const activeTracker = followTrackerRef.current;
+      const isEnText = Boolean(
+        activeTracker?.isActiveEnglishText?.() || tp.lastEmittedLang === 'en'
+      );
 
       // Strict Zero-Premature-Bold 60fps Character Sweep:
       // - Sweeps visualGlobalChar smoothly character-by-character RIGHT UP TO STT-confirmed position
       //   (`confirmedGlobalChar`) so unread words or next verses NEVER turn bold before you read them!
-      // - Word confirmation already triggers at 42% of each word (~200-300ms natural offset), so brisk
-      //   character-level sweeping feels immediate without ever overtaking your voice.
-      const activeTracker = followTrackerRef.current;
+      // - Scales sweep pace for English (~17.5–42 chars/sec) vs Korean (~6.4–18 chars/sec).
       if (
         activeTracker &&
         activeTracker.isLockedOn() &&
         tp.confirmedGlobalChar > 0 &&
         tp.visualGlobalChar < tp.confirmedGlobalChar
       ) {
-        const cps = Math.max(4.5, Math.min(18.0, tp.charsPerSec || 6.4));
+        const cps = isEnText
+          ? Math.max(10.0, Math.min(42.0, tp.charsPerSec || 17.5))
+          : Math.max(4.5, Math.min(18.0, tp.charsPerSec || 6.4));
         const behind = tp.confirmedGlobalChar - tp.visualGlobalChar;
-        const sweepCps = Math.min(54, cps * 2.2 + behind * 8.5);
+        const maxSweep = isEnText ? 140 : 54;
+        const sweepCps = Math.min(maxSweep, cps * 2.4 + behind * 9.0);
         tp.visualGlobalChar = Math.min(
           tp.confirmedGlobalChar,
           tp.visualGlobalChar + sweepCps * dtSec
@@ -556,53 +580,62 @@ export default function App() {
         now >= userPauseUntil &&
         cameraTargetYRef.current === null
       ) {
-        const el = document.getElementById(`verse-${tp.verse}`);
-        if (el) {
+        const rect = getReadingTargetRect(tp.verse, tp.lastEmittedLang);
+        if (rect) {
           const vh = window.innerHeight || 780;
-          const rect = el.getBoundingClientRect();
           const stickyEl =
             document.querySelector('.recording-sticky-bar') ||
             document.querySelector('.top-bar');
           const safeTopY = (stickyEl ? stickyEl.getBoundingClientRect().bottom : 62) + 14;
           const focalY = Math.max(safeTopY + 48, Math.round(vh * 0.34));
           const clampedProg = Math.max(0, Math.min(1, tp.progress));
-          const intraOffset = clampedProg * Math.max(0, rect.height - 28);
+          const intraOffset = clampedProg * Math.max(0, rect.height - 24);
           const lineY = rect.top + intraOffset;
           const errorPx = lineY - focalY;
 
-          // Hold scroll before an unfinished verse scrolls off the top of the screen
-          const verseUnfinished = clampedProg < 0.95;
-          const guardTop = rect.height > vh * 0.48 ? Math.max(rect.top, lineY - 32) : rect.top;
+          // Hold scroll before an unfinished verse scrolls off the top of the screen,
+          // while allowing tall multi-line English/parallel verses to keep the active line in view!
+          const verseUnfinished = clampedProg < (isEnText ? 0.88 : 0.94);
+          const guardTop =
+            rect.height > vh * 0.25 ? Math.max(rect.top, lineY - 36) : rect.top;
           const headroomPx = guardTop - safeTopY;
 
           const silenceMs = tp.lastSpeechTs ? now - tp.lastSpeechTs : 9999;
-          // Keep scrolling steadily across normal Android STT 1~2s packet gaps while reading
+          const stillSpeakingWindow = tp.isSpeakingNow ? (isEnText ? 3400 : 2800) : 2200;
+          // Keep scrolling steadily across normal Android STT 1~3s packet gaps while actively reading
           let coastFactor = 1;
-          if (silenceMs > 2200) {
-            coastFactor = Math.max(0, 1 - (silenceMs - 2200) / 800);
+          if (silenceMs > stillSpeakingWindow) {
+            coastFactor = Math.max(0, 1 - (silenceMs - stillSpeakingWindow) / 850);
           }
 
           let targetVel = 0;
-          if (verseUnfinished && headroomPx <= 2) {
+          if (verseUnfinished && headroomPx <= 2 && errorPx <= 24) {
             // Hard stop: never let an unfinished verse disappear past the top bar
             targetVel = 0;
             tp.smoothVelPxSec = 0;
             carryPx = 0;
-          } else if (coastFactor > 0) {
+          } else if (coastFactor > 0 || errorPx > 56) {
             // Pure speed-synced continuous scrolling while headroom remains
-            const baseFeed = Math.max(12, Math.min(68, tp.liveVelPxSec)) * coastFactor;
-            const speedSyncAdj = Math.max(-baseFeed * 0.42, Math.min(28, errorPx * 0.45));
-            targetVel = Math.max(8 * coastFactor, baseFeed + speedSyncAdj);
-            targetVel = Math.min(88, targetVel);
+            const effCoast = Math.max(coastFactor, errorPx > 56 ? 0.65 : 0);
+            const maxFeed = isEnText ? 86 : 68;
+            const maxCap = isEnText ? 116 : 88;
+            const baseFeed = Math.max(14, Math.min(maxFeed, tp.liveVelPxSec)) * effCoast;
+            const speedSyncAdj = Math.max(
+              -baseFeed * 0.42,
+              Math.min(isEnText ? 46 : 28, errorPx * (isEnText ? 0.52 : 0.45))
+            );
+            targetVel = Math.max(8 * effCoast, baseFeed + speedSyncAdj);
+            targetVel = Math.min(maxCap, targetVel);
             // Smoothly brake to 0 as unfinished verse approaches safeTopY
-            if (verseUnfinished && headroomPx < 56) {
+            if (verseUnfinished && headroomPx < 56 && errorPx <= 24) {
               targetVel *= Math.max(0, headroomPx / 56);
             }
           }
 
           // Slew-rate limited velocity change -> pure gradual speed sync, zero sudden lurches!
-          const maxUp = 36 * dtSec;
-          const maxDown = verseUnfinished && headroomPx < 56 ? 140 * dtSec : 48 * dtSec;
+          const maxUp = (isEnText ? 48 : 36) * dtSec;
+          const maxDown =
+            verseUnfinished && headroomPx < 56 && errorPx <= 24 ? 140 * dtSec : 48 * dtSec;
           const vDiff = targetVel - tp.smoothVelPxSec;
           if (vDiff > 0) {
             tp.smoothVelPxSec += Math.min(maxUp, vDiff);
@@ -614,12 +647,13 @@ export default function App() {
           if (tp.smoothVelPxSec > 0.35 && window.scrollY < maxScroll - 0.5) {
             carryPx += tp.smoothVelPxSec * dtSec;
             const wholePx = Math.trunc(carryPx);
-            const maxStep = verseUnfinished ? Math.max(0, Math.floor(headroomPx)) : wholePx;
+            const maxStep =
+              verseUnfinished && errorPx <= 24 ? Math.max(0, Math.floor(headroomPx)) : wholePx;
             const stepPx = Math.min(wholePx, maxStep);
             if (stepPx >= 1) {
               carryPx -= stepPx;
               window.scrollBy({ top: stepPx, left: 0, behavior: 'auto' });
-            } else if (verseUnfinished && headroomPx <= 2) {
+            } else if (verseUnfinished && headroomPx <= 2 && errorPx <= 24) {
               carryPx = 0;
             }
           }
@@ -664,6 +698,7 @@ export default function App() {
     if (englishVersesListRef.current.length > 0) {
       tracker.setEnglishVerses(englishVersesListRef.current);
     }
+    tracker.setPreferredLang(followLangRef.current);
     followTrackerRef.current = tracker;
     followTrackerChapterRef.current = `${bookId}:${chapter}:${versesList.length}`;
     if (nextChapterVersesRef.current.length > 0) {
@@ -671,12 +706,15 @@ export default function App() {
       if (nextEnglishVersesListRef.current.length > 0) {
         nextTr.setEnglishVerses(nextEnglishVersesListRef.current);
       }
+      nextTr.setPreferredLang(followLangRef.current);
       nextChapterTrackerRef.current = nextTr;
     } else {
       nextChapterTrackerRef.current = null;
     }
     followActiveRef.current = true;
     followOfflineModeRef.current = false;
+    const initialIsEn = tracker.isActiveEnglishText() || followLangRef.current === 'en';
+    const hasParallelEng = englishVersesListRef.current.length > 0;
     followTeleprompterRef.current = {
       verse: 0,
       progress: 0,
@@ -685,14 +723,14 @@ export default function App() {
       lastSttEventTs: 0,
       isSpeakingNow: false,
       speechEndTs: 0,
-      liveVelPxSec: 22,
+      liveVelPxSec: hasParallelEng ? 34 : 22,
       smoothVelPxSec: 0,
-      charsPerSec: 6.4,
+      charsPerSec: initialIsEn ? 17.5 : 6.4,
       confirmedGlobalChar: 0,
       visualGlobalChar: 0,
       lastEmittedVerse: 0,
       lastEmittedCharEnd: 0,
-      lastEmittedLang: 'ko',
+      lastEmittedLang: followLangRef.current === 'en' && hasParallelEng ? 'en' : 'ko',
     };
     trackedVerseRef.current = 0;
     setReadingSync(tracker.getSnapshot());
@@ -701,7 +739,7 @@ export default function App() {
     let cloudNetworkErrors = 0;
     let lastCloudNetworkErrTs = 0;
 
-    function applyFollowSpeechUpdate(newFinalText, interimText) {
+    function applyFollowSpeechUpdate(newFinalText, interimText, alternatives = []) {
       if (!followActiveRef.current) return;
       const activeTracker = followTrackerRef.current;
       if (!activeTracker) return;
@@ -718,12 +756,10 @@ export default function App() {
       const res = activeTracker.processSpeechUpdate({
         newFinalText: trimmedFinal,
         interimText: trimmedInterim,
+        alternatives,
       });
 
       // Voice-triggered seamless transition into the continuous NEXT chapter!
-      // When the reader finishes the last verses of the current chapter (or scrolls the next
-      // chapter into view) and keeps reading straight into Chapter N+1 without tapping anything,
-      // match Chapter N+1 immediately, adopt its tracker with zero lost words, and pixel-lock scroll!
       if (
         !res.changed &&
         nextChapterTrackerRef.current &&
@@ -741,8 +777,9 @@ export default function App() {
 
         if (nearChapterEnd || nextVisible) {
           const nextTracker = nextChapterTrackerRef.current;
+          nextTracker.setPreferredLang(followLangRef.current);
           const nextRes = nextTracker.matchSequentialStart(
-            { newFinalText: trimmedFinal, interimText: trimmedInterim },
+            { newFinalText: trimmedFinal, interimText: trimmedInterim, alternatives },
             nearChapterEnd
           );
           if (nextRes.changed && nextRes.confirmedVerse > 0) {
@@ -830,21 +867,39 @@ export default function App() {
       }
 
       if (res.changed && res.confirmedVerse > 0) {
+        const resLang = res.readingLang || 'ko';
+        const isResEnglish = Boolean(res.isEnglishText || resLang === 'en');
+
+        // If the user started reading English aloud while parallel English is active (even without tapping EN),
+        // seamlessly remember 'en' so subsequent STT restarts / offline Whisper use native en-US!
+        if (resLang === 'en' && followLangRef.current !== 'en') {
+          followLangRef.current = 'en';
+          activeTracker.setPreferredLang('en');
+          setFollowLangPref('en');
+          if (followOfflineModeRef.current && followOfflineSttRef.current) {
+            followOfflineSttRef.current.setLanguage('english');
+          }
+        }
+
         const nextGlobalChar = activeTracker.getGlobalCharOffset(
           res.confirmedVerse,
           res.confirmedCharEnd
         );
 
-        // Auto-calibrate live speaking pace (chars/sec) from real STT progression
+        // Auto-calibrate live speaking pace (chars/sec) scaled accurately for English vs Korean
         if (!res.relocated && tp.lastSpeechTs > 0 && nextGlobalChar > tp.confirmedGlobalChar) {
           const dt = (now - tp.lastSpeechTs) / 1000;
-          if (dt >= 0.08 && dt <= 3.5) {
-            const instCps = Math.max(
-              3.8,
-              Math.min(18.0, (nextGlobalChar - tp.confirmedGlobalChar) / dt)
-            );
-            tp.charsPerSec = (tp.charsPerSec || 6.4) * 0.65 + instCps * 0.35;
+          if (dt >= 0.08 && dt <= 3.8) {
+            const instCps = isResEnglish
+              ? Math.max(8.0, Math.min(42.0, (nextGlobalChar - tp.confirmedGlobalChar) / dt))
+              : Math.max(3.8, Math.min(18.0, (nextGlobalChar - tp.confirmedGlobalChar) / dt));
+            const fallbackCps = isResEnglish ? 17.5 : 6.4;
+            tp.charsPerSec = (tp.charsPerSec || fallbackCps) * 0.65 + instCps * 0.35;
           }
+        } else if (res.relocated) {
+          // Ensure charsPerSec is in a healthy initial range when switching languages
+          if (isResEnglish && (tp.charsPerSec || 0) < 11) tp.charsPerSec = 17.5;
+          if (!isResEnglish && (tp.charsPerSec || 0) > 16) tp.charsPerSec = 6.4;
         }
 
         tp.confirmedGlobalChar = nextGlobalChar;
@@ -853,9 +908,10 @@ export default function App() {
           // Snap strictly to the confirmed word (never ahead into unread characters!)
           tp.visualGlobalChar = nextGlobalChar;
           const snap = activeTracker.snapshotAtGlobalChar(nextGlobalChar);
+          const snapLang = snap.readingLang || resLang;
           tp.lastEmittedVerse = snap.confirmedVerse;
           tp.lastEmittedCharEnd = snap.confirmedCharEnd;
-          tp.lastEmittedLang = snap.readingLang || res.readingLang || 'ko';
+          tp.lastEmittedLang = snapLang;
           tp.lastDocY = null;
           tp.verse = snap.confirmedVerse;
           tp.progress = snap.progressInVerse;
@@ -866,31 +922,29 @@ export default function App() {
             confirmedVerse: snap.confirmedVerse,
             confirmedCharEnd: snap.confirmedCharEnd,
             confidence: snap.confidence,
-            readingLang: snap.readingLang || res.readingLang || 'ko',
+            readingLang: snapLang,
           });
-          const el = document.getElementById(`verse-${snap.confirmedVerse}`);
-          if (el) {
-            const r = el.getBoundingClientRect();
+          const r = getReadingTargetRect(snap.confirmedVerse, snapLang);
+          if (r) {
             const vh = window.innerHeight || 780;
-            if (r.top < 110 || r.bottom > vh - 50) {
+            if (r.top < 110 || r.bottom > vh - 56) {
               tp.smoothVelPxSec = 0;
-              scrollToReadingVerseOnce(snap.confirmedVerse);
+              scrollToReadingVerseOnce(snap.confirmedVerse, snapLang);
             }
           }
           return;
         }
 
-        // Let 60fps loop sweep smoothly from current visualGlobalChar up to confirmedGlobalChar
-        const el = document.getElementById(`verse-${res.confirmedVerse}`);
-        if (el) {
-          const rect = el.getBoundingClientRect();
-          const intra = Math.max(0, Math.min(1, res.progressInVerse)) * Math.max(0, rect.height - 28);
+        // Measure vertical progression on the exact active text box (`.verse-english-line` for English!)
+        const rect = getReadingTargetRect(res.confirmedVerse, resLang);
+        if (rect) {
+          const intra = Math.max(0, Math.min(1, res.progressInVerse)) * Math.max(0, rect.height - 24);
           const docY = window.scrollY + rect.top + intra;
           if (tp.lastDocY !== null && tp.lastSpeechTs > 0) {
             const dt = (now - tp.lastSpeechTs) / 1000;
             const dy = docY - tp.lastDocY;
-            if (dt >= 0.1 && dt <= 4.0 && dy >= 0) {
-              const instVel = Math.max(6, Math.min(190, dy / dt));
+            if (dt >= 0.1 && dt <= 4.5 && dy >= 0) {
+              const instVel = Math.max(8, Math.min(220, dy / dt));
               tp.liveVelPxSec = tp.liveVelPxSec * 0.58 + instVel * 0.42;
             }
           }
@@ -998,7 +1052,7 @@ export default function App() {
         rec.lang = followLangRef.current === 'en' ? 'en-US' : 'ko-KR';
         rec.continuous = true;
         rec.interimResults = true;
-        rec.maxAlternatives = 1;
+        rec.maxAlternatives = 3;
 
         let lastConsumedFinalIdx = -1;
         let minResultIdx = 0;
@@ -1044,20 +1098,30 @@ export default function App() {
 
           let newFinalText = '';
           let interimText = '';
+          const altSet = new Set();
           const startIdx = Math.max(minResultIdx, ev.resultIndex);
           for (let i = startIdx; i < ev.results.length; i += 1) {
-            const txt = ev.results[i]?.[0]?.transcript || '';
-            if (ev.results[i].isFinal) {
+            const resItem = ev.results[i];
+            const txt = resItem?.[0]?.transcript || '';
+            if (resItem?.isFinal) {
               if (i > lastConsumedFinalIdx) {
                 lastConsumedFinalIdx = i;
                 newFinalText += ` ${txt}`;
+                for (let a = 1; a < Math.min(3, resItem.length || 0); a += 1) {
+                  const altTxt = String(resItem[a]?.transcript || '').trim();
+                  if (altTxt && altTxt !== txt.trim()) altSet.add(altTxt);
+                }
               }
             } else {
               interimText += ` ${txt}`;
+              for (let a = 1; a < Math.min(3, resItem?.length || 0); a += 1) {
+                const altTxt = String(resItem[a]?.transcript || '').trim();
+                if (altTxt && altTxt !== txt.trim()) altSet.add(altTxt);
+              }
             }
           }
 
-          applyFollowSpeechUpdate(newFinalText, interimText);
+          applyFollowSpeechUpdate(newFinalText, interimText, Array.from(altSet).slice(0, 2));
         };
 
         rec.onerror = (ev) => {
@@ -1130,7 +1194,11 @@ export default function App() {
       );
     } else {
       launchFollowSession();
-      showToast('실시간 따라읽기 시작! (읽는 절을 바로 탭하면 0.04초 만에 글자 단위로 따라갑니다)');
+      showToast(
+        followLangRef.current === 'en'
+          ? '영문 실시간 따라읽기 시작! (영어로 읽으면 바로 위치 추적·자동 스크롤됩니다)'
+          : '실시간 따라읽기 시작! (읽는 절을 바로 탭하면 0.04초 만에 글자 단위로 따라갑니다)'
+      );
     }
   }, [bookId, chapter, recState, cancelCameraScroll, stopFollowReading, scrollToReadingVerseOnce, showToast]);
 
@@ -1146,6 +1214,14 @@ export default function App() {
         pauseRemainSec: 0,
         hasSpoken: false,
       };
+      if (followTrackerRef.current) {
+        followTrackerRef.current.setPreferredLang(followLangRef.current);
+      }
+      const targetLang =
+        followLangRef.current === 'en' && englishVersesListRef.current.length > 0 ? 'en' : 'ko';
+      const isEnText = Boolean(
+        followTrackerRef.current?.isActiveEnglishText?.() || followLangRef.current === 'en'
+      );
       const startGlobal = followTrackerRef.current
         ? followTrackerRef.current.getGlobalCharOffset(vNum, 0)
         : 0;
@@ -1157,13 +1233,16 @@ export default function App() {
         lastSttEventTs: 0,
         isSpeakingNow: false,
         speechEndTs: 0,
-        liveVelPxSec: followTeleprompterRef.current.liveVelPxSec || 22,
+        liveVelPxSec:
+          followTeleprompterRef.current.liveVelPxSec ||
+          (englishVersesListRef.current.length > 0 ? 34 : 22),
         smoothVelPxSec: 0,
-        charsPerSec: followTeleprompterRef.current.charsPerSec || 6.4,
+        charsPerSec: followTeleprompterRef.current.charsPerSec || (isEnText ? 17.5 : 6.4),
         confirmedGlobalChar: startGlobal,
         visualGlobalChar: startGlobal,
         lastEmittedVerse: 0,
         lastEmittedCharEnd: 0,
+        lastEmittedLang: targetLang,
       };
       trackedVerseRef.current = vNum;
       if (followTrackerRef.current) {
@@ -1185,9 +1264,10 @@ export default function App() {
           confirmedVerse: 0,
           confirmedCharEnd: 0,
           confidence: 0,
+          readingLang: targetLang,
         });
       }
-      scrollToReadingVerseOnce(vNum);
+      scrollToReadingVerseOnce(vNum, targetLang);
       showToast(`${vNum}절부터 이어서 추적합니다.`);
     },
     [bookId, chapter, scrollToReadingVerseOnce, showToast]
@@ -1883,10 +1963,28 @@ export default function App() {
     nextEnglishOverlayData,
   ]);
 
-  const effectiveFollowLang = activeEnglishSpec && activeEnglishSpec !== 'none' ? followLangPref : 'ko';
+  const isPrimaryEnglishBible = useMemo(() => {
+    const sample =
+      resolvedSourceId === 'api'
+        ? apiChapterCache[currentChapterKey] || []
+        : activeLocalTranslation?.books?.[bookId]?.chapters?.[chapter - 1] || [];
+    return isEnglishVerseList(sample);
+  }, [resolvedSourceId, apiChapterCache, currentChapterKey, activeLocalTranslation, bookId, chapter]);
+
+  const effectiveFollowLang = isPrimaryEnglishBible
+    ? 'en'
+    : activeEnglishSpec && activeEnglishSpec !== 'none'
+      ? followLangPref
+      : 'ko';
 
   useEffect(() => {
     followLangRef.current = effectiveFollowLang;
+    if (followTrackerRef.current) {
+      followTrackerRef.current.setPreferredLang(effectiveFollowLang);
+    }
+    if (nextChapterTrackerRef.current) {
+      nextChapterTrackerRef.current.setPreferredLang(effectiveFollowLang);
+    }
   }, [effectiveFollowLang]);
 
   useEffect(() => {
@@ -1903,6 +2001,7 @@ export default function App() {
     englishVersesListRef.current = arr;
     if (followTrackerRef.current) {
       followTrackerRef.current.setEnglishVerses(arr);
+      followTrackerRef.current.setPreferredLang(followLangRef.current);
     }
   }, [englishVerseMap]);
 
@@ -1928,6 +2027,7 @@ export default function App() {
       if (nextEngArr.length > 0) {
         nextTr.setEnglishVerses(nextEngArr);
       }
+      nextTr.setPreferredLang(followLangRef.current);
       nextChapterTrackerRef.current = nextTr;
     } else {
       nextChapterTrackerRef.current = null;
@@ -1939,6 +2039,17 @@ export default function App() {
     const nextLang = effectiveFollowLang === 'en' ? 'ko' : 'en';
     followLangRef.current = nextLang;
     setFollowLangPref(nextLang);
+    if (followTrackerRef.current) {
+      followTrackerRef.current.setPreferredLang(nextLang);
+    }
+    if (nextChapterTrackerRef.current) {
+      nextChapterTrackerRef.current.setPreferredLang(nextLang);
+    }
+    if (nextLang === 'en' && (followTeleprompterRef.current.charsPerSec || 0) < 11) {
+      followTeleprompterRef.current.charsPerSec = 17.5;
+    } else if (nextLang === 'ko' && (followTeleprompterRef.current.charsPerSec || 0) > 15) {
+      followTeleprompterRef.current.charsPerSec = 6.4;
+    }
 
     // If Follow-Reading is already active, seamlessly switch STT language right inside this tap gesture!
     if (followActiveRef.current) {
@@ -1951,7 +2062,7 @@ export default function App() {
     }
     showToast(
       nextLang === 'en'
-        ? '영문 따라읽기 모드 (영어로 읽으면 영문 구절을 실시간 추적·Bold합니다)'
+        ? '영문 따라읽기 모드 (en-US 전용 인식 · 영문 줄 자동 스크롤)'
         : '한글 따라읽기 모드 (한글·영문 자동 추적)'
     );
   }, [activeEnglishSpec, effectiveFollowLang, showToast]);
@@ -2092,7 +2203,9 @@ export default function App() {
       if (engList.length > 0) {
         tracker.setEnglishVerses(engList);
       }
+      tracker.setPreferredLang(followLangRef.current);
       followTrackerRef.current = tracker;
+      const isEnText = tracker.isActiveEnglishText() || followLangRef.current === 'en';
       followTeleprompterRef.current = {
         verse: 0,
         progress: 0,
@@ -2101,14 +2214,15 @@ export default function App() {
         lastSttEventTs: 0,
         isSpeakingNow: false,
         speechEndTs: 0,
-        liveVelPxSec: followTeleprompterRef.current.liveVelPxSec || 22,
+        liveVelPxSec:
+          followTeleprompterRef.current.liveVelPxSec || (engList.length > 0 ? 34 : 22),
         smoothVelPxSec: 0,
-        charsPerSec: followTeleprompterRef.current.charsPerSec || 6.4,
+        charsPerSec: followTeleprompterRef.current.charsPerSec || (isEnText ? 17.5 : 6.4),
         confirmedGlobalChar: 0,
         visualGlobalChar: 0,
         lastEmittedVerse: 0,
         lastEmittedCharEnd: 0,
-        lastEmittedLang: followLangRef.current || 'ko',
+        lastEmittedLang: followLangRef.current === 'en' && engList.length > 0 ? 'en' : 'ko',
       };
       trackedVerseRef.current = 0;
       setReadingSync(tracker.getSnapshot());
@@ -2142,7 +2256,13 @@ export default function App() {
           nextChapterTargetRef.current &&
           nextChapterTargetRef.current.bookId === nextBookId &&
           nextChapterTargetRef.current.chapter === nextChapter;
-        const targetEngVerses = isPreloadedNext ? nextEnglishVersesListRef.current : [];
+        const localEngNext =
+          localEnglishTranslation?.books?.[nextBookId]?.chapters?.[nextChapter - 1] || [];
+        const targetEngVerses = isPreloadedNext
+          ? nextEnglishVersesListRef.current
+          : Array.isArray(localEngNext)
+            ? localEngNext
+            : [];
         currentVersesRef.current = nextVerses;
         englishVersesListRef.current = targetEngVerses;
         resetFollowTrackerForChapter(nextBookId, nextChapter, nextVerses, targetEngVerses);
@@ -2185,6 +2305,7 @@ export default function App() {
       resolvedSourceId,
       apiChapterCache,
       activeLocalTranslation,
+      localEnglishTranslation,
       resetFollowTrackerForChapter,
     ]
   );

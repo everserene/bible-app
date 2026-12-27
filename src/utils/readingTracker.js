@@ -65,8 +65,29 @@ const VOWEL_GROUPS = [
   new Set(['ㅣ', 'ㅔ', 'ㅖ', 'ㅟ']),
 ];
 
+// English phonetic similarity groups for soft substitution cost in sequence alignment
+const EN_VOWELS = new Set(['a', 'e', 'i', 'o', 'u', 'y']);
+const EN_CONSONANT_GROUPS = [
+  new Set(['c', 's', 'z', 'x']),
+  new Set(['c', 'k', 'q', 'g']),
+  new Set(['b', 'p', 'f', 'v', 'w']),
+  new Set(['d', 't']),
+  new Set(['l', 'r']),
+  new Set(['m', 'n']),
+];
+
 function jamoSubCost(a, b) {
   if (a === b) return 0;
+  // Fast path for Latin/English letters
+  const ca = a.charCodeAt(0);
+  const cb = b.charCodeAt(0);
+  if (ca >= 97 && ca <= 122 && cb >= 97 && cb <= 122) {
+    if (EN_VOWELS.has(a) && EN_VOWELS.has(b)) return 0.3;
+    for (let i = 0; i < EN_CONSONANT_GROUPS.length; i += 1) {
+      if (EN_CONSONANT_GROUPS[i].has(a) && EN_CONSONANT_GROUPS[i].has(b)) return 0.34;
+    }
+    return 1.0;
+  }
   for (let i = 0; i < CONSONANT_GROUPS.length; i += 1) {
     if (CONSONANT_GROUPS[i].has(a) && CONSONANT_GROUPS[i].has(b)) return 0.35;
   }
@@ -76,13 +97,152 @@ function jamoSubCost(a, b) {
   return 1.0;
 }
 
+const EN_ORDINALS = {
+  '1st': 'first',
+  '2nd': 'second',
+  '3rd': 'third',
+  '4th': 'fourth',
+  '5th': 'fifth',
+  '6th': 'sixth',
+  '7th': 'seventh',
+  '8th': 'eighth',
+  '9th': 'ninth',
+  '10th': 'tenth',
+  '11th': 'eleventh',
+  '12th': 'twelfth',
+  '13th': 'thirteenth',
+  '14th': 'fourteenth',
+  '15th': 'fifteenth',
+  '16th': 'sixteenth',
+  '17th': 'seventeenth',
+  '18th': 'eighteenth',
+  '19th': 'nineteenth',
+  '20th': 'twentieth',
+  '30th': 'thirtieth',
+  '40th': 'fortieth',
+  '50th': 'fiftieth',
+};
+
+const EN_ONES = [
+  'zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine',
+  'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen',
+  'seventeen', 'eighteen', 'nineteen',
+];
+const EN_TENS = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
+
+function numberTokenToEnglishWords(numStr) {
+  const n = Number(numStr);
+  if (!Number.isFinite(n) || n < 0 || n > 9999) return numStr;
+  if (n < 20) return EN_ONES[n];
+  if (n < 100) {
+    const t = Math.floor(n / 10);
+    const r = n % 10;
+    return r ? `${EN_TENS[t]} ${EN_ONES[r]}` : EN_TENS[t];
+  }
+  if (n < 1000) {
+    const h = Math.floor(n / 100);
+    const r = n % 100;
+    return r ? `${EN_ONES[h]} hundred ${numberTokenToEnglishWords(String(r))}` : `${EN_ONES[h]} hundred`;
+  }
+  const th = Math.floor(n / 1000);
+  const r = n % 1000;
+  return r ? `${EN_ONES[th]} thousand ${numberTokenToEnglishWords(String(r))}` : `${EN_ONES[th]} thousand`;
+}
+
+const EN_CONTRACTIONS = [
+  [/\b(?:don't|dont)\b/g, 'do not'],
+  [/\b(?:didn't|didnt)\b/g, 'did not'],
+  [/\b(?:doesn't|doesnt)\b/g, 'does not'],
+  [/\b(?:won't|wont)\b/g, 'will not'],
+  [/\b(?:can't|cant)\b/g, 'cannot'],
+  [/\b(?:isn't|isnt)\b/g, 'is not'],
+  [/\b(?:aren't|arent)\b/g, 'are not'],
+  [/\b(?:wasn't|wasnt)\b/g, 'was not'],
+  [/\b(?:weren't|werent)\b/g, 'were not'],
+  [/\b(?:hasn't|hasnt)\b/g, 'has not'],
+  [/\b(?:haven't|havent)\b/g, 'have not'],
+  [/\b(?:hadn't|hadnt)\b/g, 'had not'],
+  [/\b(?:couldn't|couldnt)\b/g, 'could not'],
+  [/\b(?:wouldn't|wouldnt)\b/g, 'would not'],
+  [/\b(?:shouldn't|shouldnt)\b/g, 'should not'],
+  [/\b(?:let's)\b/g, 'let us'],
+  [/\b(?:it's)\b/g, 'it is'],
+  [/\b(?:he's)\b/g, 'he is'],
+  [/\b(?:she's)\b/g, 'she is'],
+  [/\b(?:that's)\b/g, 'that is'],
+  [/\b(?:there's)\b/g, 'there is'],
+  [/\b(?:what's)\b/g, 'what is'],
+  [/\b(?:who's)\b/g, 'who is'],
+  [/\b(?:i'm)\b/g, 'i am'],
+  [/\b(?:i've)\b/g, 'i have'],
+  [/\b(?:i'll)\b/g, 'i will'],
+  [/\b(?:you're)\b/g, 'you are'],
+  [/\b(?:you've)\b/g, 'you have'],
+  [/\b(?:you'll)\b/g, 'you will'],
+  [/\b(?:we're)\b/g, 'we are'],
+  [/\b(?:we've)\b/g, 'we have'],
+  [/\b(?:we'll)\b/g, 'we will'],
+  [/\b(?:they're)\b/g, 'they are'],
+  [/\b(?:they've)\b/g, 'they have'],
+  [/\b(?:they'll)\b/g, 'they will'],
+];
+
 /**
- * Convert Korean / alphanumeric text into a space-free phonetic Jamo sequence.
- * Handles punctuation stripping, vowel folding, coda simplification, and Korean liaison (연음)
- * so e.g. "흑암이" == "흐감이", "빛이" == "비치", "창조 하시니라" == "창조하시니라".
+ * Normalize English text phonetically so Google/Android en-US STT quirks
+ * (e.g. "1st" vs "first", "40" vs "forty", "don't" vs "do not", "ph" vs "f",
+ * double letters, archaic spellings) align cleanly with Bible text.
+ */
+function normalizeEnglishPhonetic(raw) {
+  let s = String(raw || '')
+    .toLowerCase()
+    .replace(/[\u2018\u2019\u2032`]/g, "'");
+
+  // Expand ordinals & digits when Latin text is present
+  s = s.replace(/\b(\d+(?:st|nd|rd|th))\b/g, (m) => EN_ORDINALS[m] || m);
+  s = s.replace(/\b(\d{1,4})\b/g, (m) => numberTokenToEnglishWords(m));
+
+  // Expand contractions
+  for (let i = 0; i < EN_CONTRACTIONS.length; i += 1) {
+    s = s.replace(EN_CONTRACTIONS[i][0], EN_CONTRACTIONS[i][1]);
+  }
+
+  // Strip possessive apostrophe-s variation smoothly & simplify common English digraphs
+  s = s
+    .replace(/'/g, '')
+    .replace(/tion\b/g, 'shun')
+    .replace(/sion\b/g, 'shun')
+    .replace(/ph/g, 'f')
+    .replace(/ck/g, 'k')
+    .replace(/qu/g, 'kw')
+    .replace(/\bkn/g, 'n')
+    .replace(/\bwr/g, 'r')
+    .replace(/\bwh/g, 'w')
+    .replace(/ght/g, 't')
+    .replace(/([a-z])\1+/g, '$1');
+
+  return s;
+}
+
+/**
+ * Detect whether a list of verses is predominantly English/Latin text.
+ */
+export function isEnglishVerseList(verses) {
+  if (!Array.isArray(verses) || verses.length === 0) return false;
+  const sample = verses.slice(0, 6).join(' ');
+  const latin = (sample.match(/[a-zA-Z]/g) || []).length;
+  const hangul = (sample.match(/[가-힣]/g) || []).length;
+  return latin >= 12 && latin > hangul * 2;
+}
+
+/**
+ * Convert Korean / English alphanumeric text into a space-free phonetic symbol sequence.
+ * - Korean Hangul: phonetic Jamo with vowel folding, coda simplification, and liaison (연음).
+ * - English Latin: number/ordinal/contraction normalization + phonetic digraph/double-letter folding.
  */
 export function toPhoneticJamo(text) {
-  const src = String(text || '').toLowerCase();
+  const raw = String(text || '');
+  const hasLatin = /[a-zA-Z]/.test(raw);
+  const src = hasLatin ? normalizeEnglishPhonetic(raw) : raw.toLowerCase();
   const out = [];
   let prevHadCoda = false;
 
@@ -102,7 +262,6 @@ export function toPhoneticJamo(text) {
 
       // Liaison (연음): drop silent onset 'ㅇ' when immediately following a consonant coda
       if (!(cho === 'ㅇ' && prevHadCoda)) {
-        // Also collapse initial silent 'ㅇ' at syllable starts only after vowels? Keep it for vowel-vowel boundaries
         out.push(cho);
       }
       out.push(jung);
@@ -116,7 +275,7 @@ export function toPhoneticJamo(text) {
       out.push(src[i]);
       prevHadCoda = false;
     }
-    // Whitespace & punctuation are intentionally ignored (do not break liaison across Korean word boundaries)
+    // Whitespace & punctuation are intentionally ignored (do not break liaison across boundaries)
   }
 
   return out;
@@ -471,6 +630,7 @@ function findUniqueVerseMatchInChapter(hyp, allTokens) {
 export class ChapterReadingTracker {
   constructor(verses, startVerse = 1) {
     this.verses = Array.isArray(verses) ? verses : [];
+    this.isEnglish = isEnglishVerseList(this.verses);
     this.tokens = tokenizeChapterVerses(this.verses);
     // Cumulative chapter-wide character offsets (with 2-char breath pause between verses)
     this.verseCharStarts = [];
@@ -491,21 +651,54 @@ export class ChapterReadingTracker {
     this.finalJamoTail = [];
     this.lastConfidence = 0;
     this.englishTracker = null;
+    this.englishVersesFingerprint = '';
     this.activeLang = 'ko';
+    this.preferredLang = this.isEnglish ? 'en' : 'ko';
+  }
+
+  /**
+   * Tell the tracker whether the user explicitly chose English or Korean follow-reading
+   * so short English words (e.g. "in", "to", "he") never flip activeLang back to Korean.
+   */
+  setPreferredLang(lang) {
+    this.preferredLang = lang === 'en' ? 'en' : 'ko';
+    if (this.preferredLang === 'en' && this.englishTracker) {
+      this.activeLang = 'en';
+    } else if (this.preferredLang === 'ko' && !this.isEnglish) {
+      this.activeLang = 'ko';
+    }
+  }
+
+  /**
+   * Returns true if the currently tracked text stream is English (either parallel English
+   * overlay OR a primary English Bible translation).
+   */
+  isActiveEnglishText() {
+    return Boolean(this.isEnglish || (this.activeLang === 'en' && this.englishTracker));
   }
 
   /**
    * Attach or clear parallel English verses (1-indexed array matching chapter verses)
    * so the user can read aloud in English while parallel view is enabled.
+   * Skips rebuilding if the exact same English verse texts are already attached.
    */
   setEnglishVerses(englishVerses) {
     if (Array.isArray(englishVerses) && englishVerses.some((v) => Boolean(v && String(v).trim()))) {
+      const fp = `${englishVerses.length}:${englishVerses[0] || ''}|${englishVerses[englishVerses.length - 1] || ''}`;
+      if (this.englishTracker && this.englishVersesFingerprint === fp) {
+        return;
+      }
+      this.englishVersesFingerprint = fp;
       this.englishTracker = new ChapterReadingTracker(englishVerses, this.anchorVerse);
       if (this.lockedOn) {
         this.englishTracker.setAnchorVerse(this.anchorVerse);
       }
+      if (this.preferredLang === 'en') {
+        this.activeLang = 'en';
+      }
     } else {
       this.englishTracker = null;
+      this.englishVersesFingerprint = '';
       this.activeLang = 'ko';
     }
   }
@@ -530,6 +723,7 @@ export class ChapterReadingTracker {
       return {
         ...this.englishTracker.snapshotAtGlobalChar(globalChar),
         readingLang: 'en',
+        isEnglishText: true,
       };
     }
     if (this.verses.length === 0) {
@@ -541,6 +735,7 @@ export class ChapterReadingTracker {
         confidence: this.lastConfidence,
         progressInVerse: 0,
         readingLang: 'ko',
+        isEnglishText: this.isEnglish,
       };
     }
     const clamped = Math.max(0, Math.min(this.totalChapterChars, Math.floor(globalChar || 0)));
@@ -563,6 +758,7 @@ export class ChapterReadingTracker {
       confidence: this.lastConfidence,
       progressInVerse: vText.length > 0 ? Math.min(1, localChar / vText.length) : 0,
       readingLang: 'ko',
+      isEnglishText: this.isEnglish,
     };
   }
 
@@ -586,6 +782,9 @@ export class ChapterReadingTracker {
     this.lastConfidence = 0;
     if (this.englishTracker) {
       this.englishTracker.setAnchorVerse(this.anchorVerse);
+      if (this.preferredLang === 'en') {
+        this.activeLang = 'en';
+      }
     }
     return this.getSnapshot();
   }
@@ -596,7 +795,7 @@ export class ChapterReadingTracker {
    */
   onRecognitionRestart() {
     this.pendingCandidateIdx = -1;
-    this.finalJamoTail = this.finalJamoTail.slice(-6);
+    this.finalJamoTail = this.finalJamoTail.slice(this.isEnglish ? -18 : -6);
     if (this.englishTracker) {
       this.englishTracker.onRecognitionRestart();
     }
@@ -605,16 +804,26 @@ export class ChapterReadingTracker {
   /**
    * Feed newly finalized and/or current interim transcript text from SpeechRecognition.
    * Automatically routes Latin/English transcripts to `englishTracker` when parallel English is loaded.
-   * Returns `{ changed: boolean, relocated: boolean, readingLang: 'ko' | 'en', ...snapshot }`.
+   * Supports optional `alternatives` array (e.g. SpeechRecognition maxAlternatives = 3) for Bible words.
+   * Returns `{ changed: boolean, relocated: boolean, readingLang: 'ko' | 'en', isEnglishText: boolean, ...snapshot }`.
    */
-  processSpeechUpdate({ newFinalText = '', interimText = '' }) {
+  processSpeechUpdate({ newFinalText = '', interimText = '', alternatives = [] }) {
     if (this.englishTracker) {
       const sample = `${newFinalText || ''} ${interimText || ''}`;
       const latinCount = (sample.match(/[a-zA-Z]/g) || []).length;
       const hangulCount = (sample.match(/[가-힣]/g) || []).length;
-      if (latinCount >= 3 && latinCount > hangulCount) {
+      const shouldRouteEnglish =
+        (latinCount >= 1 && hangulCount === 0) ||
+        (latinCount >= 3 && latinCount > hangulCount) ||
+        (this.preferredLang === 'en' && hangulCount < 2);
+
+      if (shouldRouteEnglish) {
         const prevLang = this.activeLang;
-        const engRes = this.englishTracker.processSpeechUpdate({ newFinalText, interimText });
+        const engRes = this.englishTracker.processSpeechUpdate({
+          newFinalText,
+          interimText,
+          alternatives,
+        });
         if (engRes.changed && engRes.confirmedVerse > 0) {
           this.activeLang = 'en';
           this.anchorVerse = engRes.anchorVerse;
@@ -622,8 +831,10 @@ export class ChapterReadingTracker {
             ...engRes,
             relocated: Boolean(engRes.relocated || prevLang !== 'en'),
             readingLang: 'en',
+            isEnglishText: true,
           };
         }
+        // Keep activeLang intact while awaiting more English syllables
         return { changed: false, relocated: false, ...this.getSnapshot() };
       }
     }
@@ -632,18 +843,23 @@ export class ChapterReadingTracker {
       return { changed: false, relocated: false, ...this.getSnapshot() };
     }
 
-    const switchedBackToKo = this.activeLang === 'en';
+    const isEn = this.isEnglish;
+    const sample = `${newFinalText || ''} ${interimText || ''}`;
+    const hangulCount = (sample.match(/[가-힣]/g) || []).length;
+    const switchedBackToKo = !isEn && this.activeLang === 'en' && hangulCount >= 2;
+
+    const tailCap = isEn ? 96 : 32;
     const isFinalUpdate = Boolean(newFinalText && newFinalText.trim());
     if (isFinalUpdate) {
       const finalJamo = toPhoneticJamo(newFinalText);
       if (finalJamo.length > 0) {
-        this.finalJamoTail = [...this.finalJamoTail, ...finalJamo].slice(-32);
+        this.finalJamoTail = [...this.finalJamoTail, ...finalJamo].slice(-tailCap);
       }
     }
 
     const interimJamo = interimText ? toPhoneticJamo(interimText) : [];
     const combined = [...this.finalJamoTail, ...interimJamo];
-    const minNeeded = this.lockedOn ? 2 : 5;
+    const minNeeded = this.lockedOn ? 2 : isEn ? 8 : 5;
     if (combined.length < minNeeded && interimJamo.length < minNeeded) {
       return { changed: false, relocated: false, ...this.getSnapshot() };
     }
@@ -652,38 +868,75 @@ export class ChapterReadingTracker {
       this.activeLang = 'ko';
     }
 
+    // Build multi-length hypothesis tails (longer spans for English since 1 English word = 4~8 phonetic chars)
     const tails = [];
-    if (interimJamo.length >= 2) {
-      tails.push(interimJamo.slice(-26));
-    }
-    if (combined.length >= 2) {
-      tails.push(combined.slice(-18));
-    }
-    if (combined.length >= 20) {
-      tails.push(combined.slice(-32));
+    const pushTail = (arr, maxLen) => {
+      if (arr.length < 2) return;
+      const slice = arr.length > maxLen ? arr.slice(-maxLen) : arr;
+      const key = slice.join('');
+      if (!tails.some((t) => t.key === key)) {
+        tails.push({ hyp: slice, key });
+      }
+    };
+
+    if (isEn) {
+      pushTail(interimJamo, 24);
+      pushTail(interimJamo, 48);
+      pushTail(combined, 24);
+      pushTail(combined, 48);
+      pushTail(combined, 80);
+      // Include up to 2 STT alternatives for tricky archaic/biblical English words
+      if (Array.isArray(alternatives) && alternatives.length > 0) {
+        for (let a = 0; a < Math.min(2, alternatives.length); a += 1) {
+          const altJamo = toPhoneticJamo(alternatives[a]);
+          if (altJamo.length >= 4) {
+            pushTail(altJamo, 48);
+            if (this.finalJamoTail.length > 0) {
+              pushTail([...this.finalJamoTail.slice(-36), ...altJamo], 64);
+            }
+          }
+        }
+      }
+    } else {
+      pushTail(interimJamo, 26);
+      pushTail(combined, 18);
+      if (combined.length >= 20) pushTail(combined, 32);
     }
 
     // Phase 1: Zero-bias full-chapter initial lock-on (before first confirmed word)
-    // - Allows starting from ANY verse in the chapter (1절, 5절, 15절, 30절)
-    // - Tests multiple fresh tail lengths (12, 18, 28 Jamo) so continuous speech crossing from
-    //   the previous chapter into this chapter immediately isolates the new chapter's words
-    //   without prior-chapter trailing words dragging down confidence!
     if (!this.lockedOn) {
       const lockCandidates = [];
+      const minLockLen = isEn ? 10 : 6;
       const pushCand = (arr, maxLen) => {
-        if (arr.length < 6) return;
+        if (arr.length < minLockLen) return;
         const slice = arr.length > maxLen ? arr.slice(-maxLen) : arr;
         const key = slice.join('');
         if (!lockCandidates.some((c) => c.key === key)) {
           lockCandidates.push({ hyp: slice, key });
         }
       };
-      pushCand(interimJamo, 12);
-      pushCand(interimJamo, 18);
-      pushCand(interimJamo, 28);
-      pushCand(combined, 12);
-      pushCand(combined, 18);
-      pushCand(combined, 28);
+
+      if (isEn) {
+        pushCand(interimJamo, 18);
+        pushCand(interimJamo, 30);
+        pushCand(interimJamo, 48);
+        pushCand(interimJamo, 68);
+        pushCand(combined, 18);
+        pushCand(combined, 30);
+        pushCand(combined, 48);
+        pushCand(combined, 68);
+        if (Array.isArray(alternatives) && alternatives.length > 0) {
+          const altJamo = toPhoneticJamo(alternatives[0]);
+          pushCand(altJamo, 48);
+        }
+      } else {
+        pushCand(interimJamo, 12);
+        pushCand(interimJamo, 18);
+        pushCand(interimJamo, 28);
+        pushCand(combined, 12);
+        pushCand(combined, 18);
+        pushCand(combined, 28);
+      }
 
       if (lockCandidates.length === 0) {
         return { changed: false, relocated: false, ...this.getSnapshot() };
@@ -693,13 +946,18 @@ export class ChapterReadingTracker {
       for (let i = 0; i < lockCandidates.length; i += 1) {
         const hit = findUniqueVerseMatchInChapter(lockCandidates[i].hyp, this.tokens);
         if (!hit || hit.wordIdx < 0) continue;
-        const isDistinctiveShort =
-          hit.matchedJamoLen >= 6 && hit.confidence >= 0.84 && hit.margin >= 0.22;
-        const isSolidPhrase =
-          hit.matchedJamoLen >= 8 && hit.confidence >= 0.74 && hit.margin >= 0.09;
+        const isDistinctiveShort = isEn
+          ? hit.matchedJamoLen >= 10 && hit.confidence >= 0.8 && hit.margin >= 0.16
+          : hit.matchedJamoLen >= 6 && hit.confidence >= 0.84 && hit.margin >= 0.22;
+        const isSolidPhrase = isEn
+          ? hit.matchedJamoLen >= 14 && hit.confidence >= 0.7 && hit.margin >= 0.07
+          : hit.matchedJamoLen >= 8 && hit.confidence >= 0.74 && hit.margin >= 0.09;
         if (!isDistinctiveShort && !isSolidPhrase) continue;
 
-        const score = hit.confidence * 100 + Math.min(20, hit.matchedJamoLen) * 0.6 + hit.margin * 20;
+        const score =
+          hit.confidence * 100 +
+          Math.min(isEn ? 40 : 20, hit.matchedJamoLen) * (isEn ? 0.45 : 0.6) +
+          hit.margin * 20;
         if (!bestHit || score > bestHit.score) {
           bestHit = { hit, score };
         }
@@ -720,25 +978,47 @@ export class ChapterReadingTracker {
       return { changed: true, relocated: true, ...this.getSnapshot() };
     }
 
-    // Phase 2: Fast sequential forward tracking from last confirmed word (< 0.5ms per update)
+    // Phase 2: Fast sequential forward tracking from last confirmed word
+    // English verses have ~2.5x more words than Korean verses (many short function words: "the", "of", "and"),
+    // so English uses a wider forward window (38 words) and gentler per-word skip penalty (0.14).
     const expectedNextIdx = Math.max(this.anchorWordIdx, this.confirmedWordIdx + 1);
-    const winStart = Math.max(this.anchorWordIdx, expectedNextIdx - 2);
-    const winEnd = Math.min(this.tokens.length, expectedNextIdx + 16);
+    const winBack = isEn ? 3 : 2;
+    const winAhead = isEn ? 38 : 16;
+    const skipPenalty = isEn ? 0.14 : 0.28;
+    const winStart = Math.max(this.anchorWordIdx, expectedNextIdx - winBack);
+    const winEnd = Math.min(this.tokens.length, expectedNextIdx + winAhead);
     const windowTokens = expectedNextIdx < this.tokens.length ? this.tokens.slice(winStart, winEnd) : [];
 
     let bestAlign = null;
     if (windowTokens.length > 0) {
       for (let i = 0; i < tails.length; i += 1) {
-        const hyp = tails[i];
+        const hyp = tails[i].hyp;
         if (hyp.length < 2) continue;
-        const aligned = alignJamoTailToWindow(hyp, windowTokens, expectedNextIdx);
+        const aligned = alignJamoTailToWindow(hyp, windowTokens, expectedNextIdx, skipPenalty);
         if (!aligned) continue;
         if (aligned.wordIdx <= this.confirmedWordIdx) continue;
 
         const skipWords = aligned.wordIdx - this.confirmedWordIdx;
-        let minConf = 0.62;
+        let minConf = isEn ? 0.56 : 0.62;
         let minJamo = 4;
-        if (skipWords === 1 && aligned.matchedJamoLen >= 3 && aligned.matchedJamoLen < 4) {
+
+        if (isEn) {
+          if (skipWords === 1 && aligned.matchedJamoLen >= 3 && aligned.matchedJamoLen < 4) {
+            minConf = 0.74;
+            minJamo = 3;
+          } else if (skipWords >= 5 && skipWords <= 10) {
+            minConf = 0.62;
+            minJamo = 8;
+          } else if (skipWords >= 11 && skipWords <= 22) {
+            minConf = 0.68;
+            minJamo = 12;
+          } else if (skipWords >= 23 && skipWords <= 36) {
+            minConf = 0.74;
+            minJamo = 16;
+          } else if (skipWords > 36) {
+            continue;
+          }
+        } else if (skipWords === 1 && aligned.matchedJamoLen >= 3 && aligned.matchedJamoLen < 4) {
           // Allow single-syllable next adjacent word with coda (e.g. "땅", "빛", "물") to confirm cleanly
           minConf = 0.78;
           minJamo = 3;
@@ -771,6 +1051,20 @@ export class ChapterReadingTracker {
 
       if (isFinalUpdate) {
         shouldCommit = true;
+      } else if (isEn) {
+        if (bestAlign.confidence >= 0.58 && skipWords <= 8) {
+          shouldCommit = true;
+        } else if (bestAlign.confidence >= 0.68 && skipWords <= 24) {
+          shouldCommit = true;
+        } else if (
+          this.pendingCandidateIdx >= 0 &&
+          bestAlign.wordIdx >= this.pendingCandidateIdx &&
+          bestAlign.wordIdx <= this.pendingCandidateIdx + 8
+        ) {
+          shouldCommit = true;
+        } else {
+          this.pendingCandidateIdx = bestAlign.wordIdx;
+        }
       } else if (bestAlign.confidence >= 0.6 && skipWords <= 4) {
         // Zero-wait immediate commit on first interim tick for sequential words
         shouldCommit = true;
@@ -795,27 +1089,43 @@ export class ChapterReadingTracker {
       return { changed: false, relocated: false, ...this.getSnapshot() };
     }
 
-    // Phase 3: Safe intentional jump relocation!
-    // If local sequential window did NOT match, and the user spoke a long, unmistakable phrase
-    // (>= 15 Jamo, confidence >= 0.85, clear uniqueness margin >= 0.14 over runner-up verse)
-    // from another verse (e.g. testing from the middle of a chapter), relocate cleanly there!
-    const relocHyp =
-      interimJamo.length >= 15
-        ? interimJamo.slice(-28)
-        : isFinalUpdate && combined.length >= 15
-          ? combined.slice(-28)
-          : null;
+    // Phase 3: Safe intentional jump / recovery relocation!
+    // If local sequential window did NOT match (e.g. reader skipped ahead or STT paused and resumed 2 verses later),
+    // recover cleanly when the spoken phrase matches another verse with high confidence & clear uniqueness margin.
+    const relocCandidates = [];
+    if (isEn) {
+      if (interimJamo.length >= 18) {
+        relocCandidates.push(interimJamo.slice(-40));
+        if (interimJamo.length >= 42) relocCandidates.push(interimJamo.slice(-64));
+      }
+      if (combined.length >= 20) {
+        relocCandidates.push(combined.slice(-48));
+        if (combined.length >= 50) relocCandidates.push(combined.slice(-72));
+      }
+    } else {
+      const relocHyp =
+        interimJamo.length >= 15
+          ? interimJamo.slice(-28)
+          : isFinalUpdate && combined.length >= 15
+            ? combined.slice(-28)
+            : null;
+      if (relocHyp) relocCandidates.push(relocHyp);
+    }
 
-    if (relocHyp) {
-      const uniqueHit = findUniqueVerseMatchInChapter(relocHyp, this.tokens);
-      const curSnap = this.getSnapshot();
+    const curSnap = this.getSnapshot();
+    const relocMinConf = isEn ? 0.75 : 0.85;
+    const relocMinLen = isEn ? 18 : 15;
+    const relocMinMargin = isEn ? 0.09 : 0.14;
+
+    for (let r = 0; r < relocCandidates.length; r += 1) {
+      const uniqueHit = findUniqueVerseMatchInChapter(relocCandidates[r], this.tokens);
       if (
         uniqueHit &&
         uniqueHit.wordIdx >= 0 &&
         uniqueHit.verse !== curSnap.confirmedVerse &&
-        uniqueHit.confidence >= 0.85 &&
-        uniqueHit.matchedJamoLen >= 15 &&
-        uniqueHit.margin >= 0.14
+        uniqueHit.confidence >= relocMinConf &&
+        uniqueHit.matchedJamoLen >= relocMinLen &&
+        uniqueHit.margin >= relocMinMargin
       ) {
         const startTok = this.tokens[uniqueHit.startWordIdx] || this.tokens[uniqueHit.wordIdx];
         this.anchorVerse = startTok.verse;
@@ -833,15 +1143,15 @@ export class ChapterReadingTracker {
   /**
    * Lookahead matcher for seamlessly entering the NEXT chapter when the reader continues
    * reading past the end of the current chapter (or scrolls next chapter into view).
-   * 1) Runs standard full-chapter multi-tail lock-on (catches any verse 1..N in next chapter).
-   * 2) If `allowOpeningBias` is true (reader reached the end of the previous chapter) and
-   *    full-chapter uniqueness margin was low (e.g. a psalm with repeated refrain), matches
-   *    strictly against the opening 2 verses of the next chapter with a high confidence bar.
    */
-  matchSequentialStart({ newFinalText = '', interimText = '' }, allowOpeningBias = true, _skipDirect = false) {
+  matchSequentialStart(
+    { newFinalText = '', interimText = '', alternatives = [] },
+    allowOpeningBias = true,
+    _skipDirect = false
+  ) {
     const direct = _skipDirect
       ? { changed: false, relocated: false, ...this.getSnapshot() }
-      : this.processSpeechUpdate({ newFinalText, interimText });
+      : this.processSpeechUpdate({ newFinalText, interimText, alternatives });
     if (direct.changed && direct.confirmedVerse > 0) {
       return direct;
     }
@@ -855,9 +1165,13 @@ export class ChapterReadingTracker {
       const sample = `${newFinalText || ''} ${interimText || ''}`;
       const latinCount = (sample.match(/[a-zA-Z]/g) || []).length;
       const hangulCount = (sample.match(/[가-힣]/g) || []).length;
-      if (latinCount >= 3 && latinCount > hangulCount) {
+      if (
+        (latinCount >= 1 && hangulCount === 0) ||
+        (latinCount >= 3 && latinCount > hangulCount) ||
+        (this.preferredLang === 'en' && hangulCount < 2)
+      ) {
         const engHit = this.englishTracker.matchSequentialStart(
-          { newFinalText: '', interimText },
+          { newFinalText, interimText, alternatives },
           true,
           true
         );
@@ -865,7 +1179,7 @@ export class ChapterReadingTracker {
           this.activeLang = 'en';
           this.anchorVerse = engHit.anchorVerse;
           this.lockedOn = true;
-          return { ...engHit, relocated: true, readingLang: 'en' };
+          return { ...engHit, relocated: true, readingLang: 'en', isEnglishText: true };
         }
         return direct;
       }
@@ -873,25 +1187,38 @@ export class ChapterReadingTracker {
 
     if (this.tokens.length === 0) return direct;
 
-    const openingTokens = this.tokens.filter((t) => t.verse <= 2).slice(0, 26);
+    const isEn = this.isEnglish;
+    const openingTokens = this.tokens.filter((t) => t.verse <= 2).slice(0, isEn ? 56 : 26);
     if (openingTokens.length === 0) return direct;
 
+    const finalJamo = newFinalText ? toPhoneticJamo(newFinalText) : [];
     const interimJamo = interimText ? toPhoneticJamo(interimText) : [];
-    const combined = [...this.finalJamoTail, ...interimJamo];
+    const combined = [...this.finalJamoTail, ...finalJamo, ...interimJamo];
     const tails = [];
-    if (interimJamo.length >= 8) tails.push(interimJamo.slice(-14));
-    if (interimJamo.length >= 14) tails.push(interimJamo.slice(-24));
-    if (combined.length >= 8) tails.push(combined.slice(-14));
-    if (combined.length >= 14) tails.push(combined.slice(-24));
+    if (isEn) {
+      if (interimJamo.length >= 12) tails.push(interimJamo.slice(-24));
+      if (interimJamo.length >= 22) tails.push(interimJamo.slice(-44));
+      if (combined.length >= 12) tails.push(combined.slice(-24));
+      if (combined.length >= 22) tails.push(combined.slice(-44));
+    } else {
+      if (interimJamo.length >= 8) tails.push(interimJamo.slice(-14));
+      if (interimJamo.length >= 14) tails.push(interimJamo.slice(-24));
+      if (combined.length >= 8) tails.push(combined.slice(-14));
+      if (combined.length >= 14) tails.push(combined.slice(-24));
+    }
+
+    const minMatchLen = isEn ? 12 : 8;
+    const minMatchConf = isEn ? 0.72 : 0.8;
+    const openSkipPen = isEn ? 0.14 : 0.22;
 
     let best = null;
     for (let i = 0; i < tails.length; i += 1) {
-      const aligned = alignJamoTailToWindow(tails[i], openingTokens, 0, 0.22);
+      const aligned = alignJamoTailToWindow(tails[i], openingTokens, 0, openSkipPen);
       if (
         aligned &&
         aligned.wordIdx >= 0 &&
-        aligned.matchedJamoLen >= 8 &&
-        aligned.confidence >= 0.8
+        aligned.matchedJamoLen >= minMatchLen &&
+        aligned.confidence >= minMatchConf
       ) {
         if (!best || aligned.confidence > best.confidence) {
           best = aligned;
@@ -916,6 +1243,7 @@ export class ChapterReadingTracker {
       return {
         ...this.englishTracker.getSnapshot(),
         readingLang: 'en',
+        isEnglishText: true,
       };
     }
     if (this.confirmedWordIdx < this.anchorWordIdx || this.confirmedWordIdx < 0) {
@@ -927,6 +1255,7 @@ export class ChapterReadingTracker {
         confidence: this.lastConfidence,
         progressInVerse: 0,
         readingLang: 'ko',
+        isEnglishText: this.isEnglish,
       };
     }
     const tok = this.tokens[Math.min(this.confirmedWordIdx, this.tokens.length - 1)];
@@ -939,6 +1268,7 @@ export class ChapterReadingTracker {
       confidence: this.lastConfidence,
       progressInVerse: vText.length > 0 ? Math.min(1, tok.charEnd / vText.length) : 0,
       readingLang: 'ko',
+      isEnglishText: this.isEnglish,
     };
   }
 
