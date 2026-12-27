@@ -619,14 +619,15 @@ export default function HymnLibraryView({ activeProfileId = 'default', onNotify 
               id="hymn-add-recording-btn"
               type="button"
               className="hymn-arr-chip"
+              title="MuseScore 4(MuseSounds)·BBC SO Discover·실연 WAV/MP3/AAC 음원을 기기에 영구 저장"
               onClick={() => customRecordingInputRef.current?.click()}
             >
-              <FileUp size={12} /> + 내 녹음 MP3/AAC
+              <FileUp size={12} /> + 내 음원 (WAV/MP3)
             </button>
             <input
               ref={customRecordingInputRef}
               type="file"
-              accept="audio/mpeg,audio/mp4,audio/aac,audio/x-m4a,.mp3,.m4a,.aac"
+              accept="audio/wav,audio/x-wav,audio/mpeg,audio/mp4,audio/aac,audio/x-m4a,.wav,.mp3,.m4a,.aac"
               style={{ display: 'none' }}
               onChange={handleAddCustomRecording}
             />
@@ -1088,6 +1089,51 @@ export default function HymnLibraryView({ activeProfileId = 'default', onNotify 
                 <dd>{activeAudioTrack.audio_copyright_source}</dd>
               </div>
             </dl>
+            {selectedHymn.hymn_id === 'pd-amazing-grace' && (
+              <div
+                style={{
+                  marginTop: 12,
+                  paddingTop: 10,
+                  borderTop: '1px dashed var(--border)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 6,
+                }}
+              >
+                <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--text-primary)' }}>
+                  무료 영화음악급 외부 엔진 연동 파일 (PC 렌더링 후 위 [+ 내 음원]으로 탑재)
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  <a
+                    href="./audio/hymns/pro/amazing_grace_musescore4.musicxml"
+                    download="amazing_grace_musescore4.musicxml"
+                    className="hymn-arr-chip"
+                    style={{ textDecoration: 'none' }}
+                    title="MuseScore Studio 4 + MuseSounds 무료 True-Legato 13파트 풀 스코어"
+                  >
+                    <Download size={12} /> MuseScore 4 (MuseSounds) MusicXML
+                  </a>
+                  <a
+                    href="./audio/hymns/pro/amazing_grace_daw_bbcsod.mid"
+                    download="amazing_grace_daw_bbcsod.mid"
+                    className="hymn-arr-chip"
+                    style={{ textDecoration: 'none' }}
+                    title="Spitfire BBC SO Discover / Berlin Free Orchestra용 24트랙 CC1+CC11 MIDI"
+                  >
+                    <Download size={12} /> BBC SO / DAW MIDI (CC1+CC11)
+                  </a>
+                  <a
+                    href="./audio/hymns/pro/amazing_grace_reaper_bbcsod.rpp"
+                    download="amazing_grace_reaper_bbcsod.rpp"
+                    className="hymn-arr-chip"
+                    style={{ textDecoration: 'none' }}
+                    title="REAPER 1-클릭 오케스트라 프로젝트 템플릿"
+                  >
+                    <Download size={12} /> REAPER 프로젝트 (.rpp)
+                  </a>
+                </div>
+              </div>
+            )}
           </section>
         )}
 

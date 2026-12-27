@@ -57,6 +57,7 @@ export const DEFAULT_SETTINGS = {
   englishOverlay: 'none', // 'none' | 'BSB' | 'WEB' | 'KJV' | 'local:<id>'
   activeSourceId: '', // custom translation ID or 'api'
   keepScreenAwake: true, // prevent screen auto-sleep while reading scripture or sheet music
+  readingTextHighlight: true, // highlight & bold verses during live follow-reading and recording (scroll stays active even when off)
   recordAutoScroll: true, // auto-scroll scripture while recording aloud
   recordAutoScrollSpeed: 1.0, // 0.3x ~ 2.0x
   recordAutoScrollVoiceSync: true, // scroll smoothly when voice is detected, pause on silence

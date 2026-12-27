@@ -1,7 +1,13 @@
 {
-  "latestVersion": "v51",
-  "latestSummary": "성경 읽기 상단 스크롤 업(당기기·마우스 휠 업) 시 이전 장 마지막 절로 자연스럽게 이동 + 삼성 인터넷 새로고침 충돌 방지",
+  "latestVersion": "v52",
+  "latestSummary": "실시간 따라읽기·녹음 글자 하이라이트/Bold ON·OFF 설정(꺼도 속도 맞춤 자동 스크롤 유지) + 무료 프로 오케스트라 외부 엔진 통합(MuseScore 4 MuseSounds 13파트 MusicXML · BBC SO Discover 24트랙 CC1+CC11 MIDI · REAPER 템플릿 · 로컬 자동 렌더링/마스터링 브리지 · 성경 앱 WAV/MP3 업로드)",
   "archived": [
+    {
+      "id": "v51",
+      "commit": "b86c03b",
+      "label": "v51",
+      "summary": "성경 읽기 상단 스크롤 업(당기기·마우스 휠 업) 시 이전 장 마지막 절로 자연스럽게 이동 + 삼성 인터넷 새로고침 충돌 방지"
+    },
     {
       "id": "v50",
       "commit": "a0892c4",

@@ -1024,7 +1024,10 @@ export default function ReaderView({
                       ...markClasses,
                       isSelected ? 'selected' : '',
                       isPulse ? 'pulse-target' : '',
-                      readingSync?.confirmedVerse === vNum ? 'reading-live-verse' : '',
+                      settings.readingTextHighlight !== false && readingSync?.confirmedVerse === vNum
+                        ? 'reading-live-verse'
+                        : '',
+                      settings.readingTextHighlight !== false &&
                       readingSync &&
                       readingSync.confirmedVerse === 0 &&
                       readingSync.anchorVerse === vNum
@@ -1049,6 +1052,7 @@ export default function ReaderView({
                         {(() => {
                           if (!text) return '—';
                           if (
+                            settings.readingTextHighlight === false ||
                             !readingSync ||
                             readingSync.confirmedVerse <= 0 ||
                             readingSync.readingLang === 'en'
@@ -1079,6 +1083,7 @@ export default function ReaderView({
                             {(() => {
                               const engText = englishVerseMap.get(vNum);
                               if (
+                                settings.readingTextHighlight === false ||
                                 !readingSync ||
                                 readingSync.confirmedVerse <= 0 ||
                                 readingSync.readingLang !== 'en'

@@ -326,6 +326,34 @@ export default function SettingsPopover({
         )}
       </div>
 
+      {/* Live Reading & Recording Text Highlight / Bold Toggle */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 8,
+          paddingTop: 12,
+          borderTop: '1px solid var(--border)',
+        }}
+      >
+        <div>
+          <div style={{ fontSize: 13.5, fontWeight: 600 }}>읽기 중 글자 하이라이트 · 굵게(Bold)</div>
+          <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+            따라읽기·녹음 시 읽은 글자 강조 (꺼도 속도 맞춤 스크롤 유지)
+          </div>
+        </div>
+        <button
+          id="settings-reading-highlight-toggle"
+          type="button"
+          className={settings.readingTextHighlight !== false ? 'btn-primary' : 'btn-secondary'}
+          style={{ padding: '5px 12px', fontSize: 12.5, flexShrink: 0 }}
+          onClick={() => update({ readingTextHighlight: settings.readingTextHighlight === false })}
+        >
+          {settings.readingTextHighlight !== false ? '켜짐' : '꺼짐'}
+        </button>
+      </div>
+
       {/* Keep Screen Awake (Screen Wake Lock API) */}
       <div
         style={{

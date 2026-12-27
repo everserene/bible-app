@@ -230,6 +230,16 @@
 
       <h2 style="margin-top:8px">8. 결과 파일 저장 및 성경 앱 연동</h2>
       <div id="download-links" class="row"></div>
+
+      <h2 style="margin-top:10px">9. 초고음질 무료 외부 엔진 연동 (MuseScore 4 MuseSounds · BBC SO Discover · Berlin Free)</h2>
+      <div id="ext-engine-info" class="status-bar">
+        True Legato 실황 뉘앙스를 원하시면 아래 전용 파일을 로컬 PC의 무료 MuseScore 4(MuseSounds) 또는 REAPER(BBC SO Discover / Berlin Free Orchestra)로 렌더링한 뒤, 결과 WAV를 바로 업로드해 자동 마스터링 후 성경 앱으로 보낼 수 있습니다.
+      </div>
+      <div id="ext-engine-actions" class="row"></div>
+      <div class="row" style="margin-top:4px">
+        <label class="muted">MuseSounds / BBC SO Discover 렌더링 결과(WAV/FLAC/MP3) 불러오기 → 자동 마스터링:</label>
+        <input id="ext-master-input" type="file" accept=".wav,.flac,.mp3,.m4a,.aif,.aiff" />
+      </div>
     </section>
   </main>
 
@@ -248,8 +258,10 @@
     async function init() {
       const res = await fetch('/api/info');
       studioInfo = await res.json();
+      const sfzTag = studioInfo.vsco2_sfz_ready ? ' · VSCO-2-CE 24-bit SFZ 활성' : '';
+      const msTag = studioInfo.musescore4?.installed ? ' · MuseScore 4 감지됨 ✓' : ' · MuseScore 4 미설치 (수동 내보내기 가능)';
       document.getElementById('sf-info').textContent =
-        `음원 엔진: FluidSynth + ${studioInfo.soundfont.name} (${studioInfo.soundfont.license})`;
+        `음원 엔진: ${studioInfo.soundfont.name}${sfzTag}${msTag}`;
       renderPresets();
       renderInstruments(studioInfo.styles[0].default_instruments);
     }
@@ -348,7 +360,7 @@
       if (!activePieceId) return;
       const status = document.getElementById('run-status');
       status.style.display = 'block';
-      status.textContent = '10개 악기 파트 편곡 · FluidSynth 개별 스템 렌더링 · 콘서트홀 리버브 믹싱 · EBU R128 마스터링 진행 중... (약 20~40초 소요)';
+      status.textContent = '24-bit SFZ 22개 오케스트라 아티큘레이션 렌더링 · 3-Depth 콘서트홀 믹싱 · MuseScore 4 & BBC SO Discover 전용 파일 동시 생성 중...';
       document.getElementById('btn-run').disabled = true;
       try {
         const res = await fetch('/api/orchestrate', {
@@ -364,7 +376,7 @@
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || '편곡 실패');
         activeJob = data;
-        status.textContent = `완료! 연주 길이 ${Math.floor(data.duration_sec / 60)}:${String(Math.floor(data.duration_sec % 60)).padStart(2, '0')} · ${data.stems.length}개 악기 스템 생성 및 마스터링 완료`;
+        status.textContent = `완료! 연주 길이 ${Math.floor(data.duration_sec / 60)}:${String(Math.floor(data.duration_sec % 60)).padStart(2, '0')} · ${data.stems.length}개 스템 + MuseScore 4 / BBC SO Discover 파일 생성 완료`;
         renderJobResult(data);
       } catch (err) {
         status.textContent = '오류: ' + err.message;
@@ -422,8 +434,8 @@
       dl.innerHTML = `
         <a class="btn-link" href="${job.files.wav}" download>WAV 저장 (44.1kHz / 16-bit)</a>
         <a class="btn-link" href="${job.files.mp3}" download>MP3 저장 (320kbps)</a>
-        <a class="btn-link" href="${job.files.midi}" download>MIDI 저장</a>
-        <a class="btn-link" href="${job.files.musicxml}" download>MusicXML 총보 저장</a>
+        <a class="btn-link" href="${job.files.midi}" download>DAW MIDI 저장 (CC1+CC11)</a>
+        <a class="btn-link" href="${job.files.musicxml}" download>MuseScore 4 총보 (.musicxml)</a>
         <button id="btn-export-app" class="primary" type="button">성경 앱 찬송가 라이브러리에 내보내기</button>
       `;
       document.getElementById('btn-export-app').onclick = async () => {
@@ -431,7 +443,47 @@
         const out = await res.json();
         alert(out.ok ? `성경 앱에 저장되었습니다: ${out.bible_app_url}` : '내보내기 실패');
       };
+
+      const extActions = document.getElementById('ext-engine-actions');
+      extActions.innerHTML = `
+        <button id="btn-ms4-render" class="primary" type="button" ${studioInfo.musescore4?.installed ? '' : 'title="로컬 PC에 MuseScore 4 설치 시 바로 실행됩니다"'}>
+          MuseScore 4 (MuseSounds) 자동 렌더링 실행
+        </button>
+        <a class="btn-link" href="${job.files.musicxml}" download>1. MuseScore 4용 MusicXML 받기</a>
+        <a class="btn-link" href="${job.files.midi}" download>2. BBC SO Discover / Berlin Free용 MIDI 받기</a>
+        ${job.files.reaper_rpp ? `<a class="btn-link" href="${job.files.reaper_rpp}" download>3. REAPER 오케스트라 프로젝트(.rpp) 받기</a>` : ''}
+      `;
+      document.getElementById('btn-ms4-render').onclick = async () => {
+        const btn = document.getElementById('btn-ms4-render');
+        btn.disabled = true;
+        btn.textContent = 'MuseScore 4 (MuseSounds) 렌더링 중...';
+        try {
+          const res = await fetch(`/api/jobs/${job.job_id}/render-musescore4`, { method: 'POST' });
+          const out = await res.json();
+          if (!res.ok) throw new Error(out.detail || 'MuseScore 4 실행 실패');
+          document.getElementById('mix-audio').src = out.mp3;
+          alert('MuseScore 4 (MuseSounds) 렌더링 및 마스터링 완료! 플레이어에서 바로 들어보세요.');
+        } catch (err) {
+          alert(err.message);
+        } finally {
+          btn.disabled = false;
+          btn.textContent = 'MuseScore 4 (MuseSounds) 자동 렌더링 실행';
+        }
+      };
     }
+
+    document.getElementById('ext-master-input').onchange = async (e) => {
+      const f = e.target.files?.[0];
+      e.target.value = '';
+      if (!f || !activeJob) return alert('먼저 편곡 작업을 1회 생성해 주세요.');
+      const fd = new FormData();
+      fd.append('file', f);
+      const res = await fetch(`/api/jobs/${activeJob.job_id}/import-external-master`, { method: 'POST', body: fd });
+      const out = await res.json();
+      if (!res.ok) return alert(out.detail || '마스터링 실패');
+      document.getElementById('mix-audio').src = out.mp3;
+      alert(`외부 렌더링 음원 자동 마스터링 완료! (${out.duration_sec}초, Peak ${out.peak_dbfs} dBFS). 이제 [성경 앱 내보내기]를 눌러 바로 적용하세요.`);
+    };
 
     function stopStems() {
       stemSources.forEach((s) => { try { s.stop(); } catch {} });

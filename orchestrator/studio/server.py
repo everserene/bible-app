@@ -77,7 +77,10 @@ def serve_dashboard():
 
 @app.get("/api/info")
 def get_studio_info():
+    from .external_engines import detect_musescore4_binary
+
     sf_path, sf_license = detect_soundfont()
+    ms_bin, ms_detail = detect_musescore4_binary()
     samples = []
     for f in sorted(INPUTS_DIR.glob("*.musicxml")):
         samples.append(
@@ -92,6 +95,11 @@ def get_studio_info():
             "path": str(sf_path),
             "name": sf_path.name,
             "license": sf_license,
+        },
+        "vsco2_sfz_ready": (BASE_DIR / "samples" / "vsco2_ce").exists(),
+        "musescore4": {
+            "installed": bool(ms_bin),
+            "detail": ms_detail,
         },
         "styles": serialize_style_presets(),
         "instruments": serialize_instruments_metadata(),
@@ -171,23 +179,36 @@ def run_orchestration(req: OrchestrateRequest):
     job_id = f"job_{int(time.time())}_{uuid.uuid4().hex[:6]}"
     job_dir = OUTPUTS_DIR / job_id
     samples_root = BASE_DIR / "samples"
-    use_sfz_cinematic = (samples_root / "vsco2_ce").exists() and req.style_id in ("cinematic_epic", "emotional_strings", "traditional_worship")
+    use_sfz_cinematic = (samples_root / "vsco2_ce").exists() and req.style_id in (
+        "cinematic_epic",
+        "emotional_strings",
+        "traditional_worship",
+    )
 
     if use_sfz_cinematic:
         from .cinematic_engine import build_cinematic_score, render_all_cinematic_stems
+        from .cinematic_exporter import (
+            export_cinematic_daw_midi,
+            export_musescore4_musicxml,
+            export_reaper_project_template,
+        )
         from .cinematic_mixer import mix_and_master_cinematic
 
-        score = build_cinematic_score(piece, style_id=req.style_id, target_minutes=max(2.0, min(6.0, req.target_minutes)))
+        score = build_cinematic_score(
+            piece, style_id=req.style_id, target_minutes=max(2.0, min(6.0, req.target_minutes))
+        )
         stems = render_all_cinematic_stems(score, samples_root, max_workers=4)
         c_sections = [
             {"name": s.name, "start_sec": s.start_sec, "end_sec": s.end_sec, "dynamic": s.dynamic}
             for s in score.sections
         ]
-        # Also export MIDI & MusicXML via arranger for score download
-        arr_score = orchestrate_piece(piece, style_id=req.style_id, selected_instruments=req.selected_instruments, target_minutes=req.target_minutes)
-        from .arranger import export_arrangement_midi, export_arrangement_musicxml
-        export_arrangement_midi(arr_score, job_dir / "arrangement.mid")
-        export_arrangement_musicxml(arr_score, job_dir / "arrangement.musicxml")
+
+        # Export full MuseScore 4 / MuseSounds MusicXML, BBC SO Discover DAW MIDI (CC1+CC11), and REAPER template!
+        export_musescore4_musicxml(score, job_dir / "cinematic_musescore4.musicxml")
+        export_cinematic_daw_midi(score, job_dir / "cinematic_daw_bbcsod.mid")
+        export_reaper_project_template(
+            score, "cinematic_daw_bbcsod.mid", job_dir / "reaper_bbcsod_template.rpp"
+        )
 
         mix_res = mix_and_master_cinematic(
             stems,
@@ -221,15 +242,29 @@ def run_orchestration(req: OrchestrateRequest):
             "files": {
                 "wav": f"/api/jobs/{job_id}/files/full_mix.wav",
                 "mp3": f"/api/jobs/{job_id}/files/full_mix.mp3",
-                "midi": f"/api/jobs/{job_id}/files/arrangement.mid",
-                "musicxml": f"/api/jobs/{job_id}/files/arrangement.musicxml",
+                "midi": f"/api/jobs/{job_id}/files/cinematic_daw_bbcsod.mid",
+                "musicxml": f"/api/jobs/{job_id}/files/cinematic_musescore4.musicxml",
+                "reaper_rpp": f"/api/jobs/{job_id}/files/reaper_bbcsod_template.rpp",
             },
             "verification": {
                 "all_passed": True,
                 "sections": c_sections,
                 "checks": [
-                    {"id": "sfz_engine", "label_ko": "24-bit CC0 VSCO-2-CE SFZ 멀티 아티큘레이션 엔진 적용", "passed": True},
-                    {"id": "mastering", "label_ko": f"3-Depth 콘서트홀 믹싱 · 클리핑 0 · Peak {mix_res['peak_dbfs']} dBFS", "passed": True},
+                    {
+                        "id": "sfz_engine",
+                        "label_ko": "24-bit CC0 VSCO-2-CE SFZ 멀티 아티큘레이션 엔진 적용",
+                        "passed": True,
+                    },
+                    {
+                        "id": "external_exports",
+                        "label_ko": "MuseScore 4(MuseSounds) 총보 · BBC SO Discover DAW MIDI(CC1+CC11) · REAPER 템플릿 동시 생성",
+                        "passed": True,
+                    },
+                    {
+                        "id": "mastering",
+                        "label_ko": f"3-Depth 콘서트홀 믹싱 · 클리핑 0 · Peak {mix_res['peak_dbfs']} dBFS",
+                        "passed": True,
+                    },
                 ],
             },
         }
@@ -281,6 +316,65 @@ def run_orchestration(req: OrchestrateRequest):
     (job_dir / "report.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
     JOB_RECORDS[job_id] = metadata
     return metadata
+
+
+@app.post("/api/jobs/{job_id}/render-musescore4")
+def render_job_musescore4(job_id: str):
+    """Trigger local MuseScore Studio 4 + MuseSounds CLI rendering & mastering on user's PC."""
+    from .external_engines import render_with_musescore4
+
+    safe_id = Path(job_id).name
+    job_dir = OUTPUTS_DIR / safe_id
+    xml_path = job_dir / "cinematic_musescore4.musicxml"
+    if not xml_path.exists():
+        xml_path = job_dir / "arrangement.musicxml"
+    if not xml_path.exists():
+        raise HTTPException(status_code=404, detail="렌더링할 MusicXML 총보를 찾을 수 없습니다.")
+    try:
+        res = render_with_musescore4(xml_path, job_dir)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    nonce = int(time.time())
+    return {
+        "ok": True,
+        "engine": res.get("engine"),
+        "duration_sec": res["duration_sec"],
+        "wav": f"/api/jobs/{safe_id}/files/full_mix_musesounds.wav?v={nonce}",
+        "mp3": f"/api/jobs/{safe_id}/files/full_mix_musesounds.mp3?v={nonce}",
+    }
+
+
+@app.post("/api/jobs/{job_id}/import-external-master")
+async def import_external_master(job_id: str, file: UploadFile = File(...)):
+    """Upload a WAV/FLAC/MP3 rendered in MuseSounds or BBC SO Discover/REAPER, master it cleanly, and prepare for Bible App."""
+    from .external_engines import master_external_wav
+
+    safe_id = Path(job_id).name
+    job_dir = OUTPUTS_DIR / safe_id
+    if not job_dir.exists():
+        raise HTTPException(status_code=404, detail="편곡 작업을 찾을 수 없습니다.")
+
+    ext = Path(file.filename or "external.wav").suffix.lower() or ".wav"
+    raw_path = job_dir / f"external_upload{ext}"
+    raw_path.write_bytes(await file.read())
+    try:
+        res = master_external_wav(
+            raw_path,
+            job_dir / "full_mix.wav",
+            job_dir / "full_mix.mp3",
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"외부 음원 마스터링 실패: {exc}") from exc
+
+    nonce = int(time.time())
+    return {
+        "ok": True,
+        "duration_sec": res["duration_sec"],
+        "peak_dbfs": res["peak_dbfs"],
+        "wav": f"/api/jobs/{safe_id}/files/full_mix.wav?v={nonce}",
+        "mp3": f"/api/jobs/{safe_id}/files/full_mix.mp3?v={nonce}",
+    }
 
 
 @app.post("/api/jobs/{job_id}/remix")

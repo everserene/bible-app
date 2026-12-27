@@ -58,24 +58,25 @@ export async function saveCustomHymnRecording({
     .replace(/[-_]+/g, ' ')
     .trim();
   const ext = (file.name?.split('.').pop() || 'mp3').toUpperCase();
+  const isWav = ext === 'WAV';
   const record = {
     track_id: `custom_perf_${hymnId}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     hymn_id: hymnId,
     category: 'hymn_performance',
     arrangement_id: 'custom_recording',
     label_ko: cleanName || '직접 등록한 녹음 음원',
-    short_label: cleanName.slice(0, 12) || '내 녹음',
-    instruments: '사용자 직접 녹음 / 보유 음원',
+    short_label: cleanName.slice(0, 12) || '내 음원',
+    instruments: '사용자 등록 음원 (MuseSounds · BBC SO · 실연)',
     format: ext,
     sample_rate_hz: 44100,
-    bit_depth: 16,
+    bit_depth: isWav ? 24 : 16,
     channels: 2,
     size_bytes: file.size || 0,
-    mime_type: file.type || 'audio/mpeg',
+    mime_type: file.type || (isWav ? 'audio/wav' : 'audio/mpeg'),
     blob: file,
     is_custom: true,
     audio_copyright_status: 'user_owned_local',
-    audio_license: '사용자 본인 소유/직접 녹음 파일 (기기 내부 전용)',
+    audio_license: '사용자 본인 소유/직접 렌더링 음원 (기기 내부 전용)',
     audio_copyright_source: sourceNote,
     addedAt: Date.now(),
   };

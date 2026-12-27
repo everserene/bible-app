@@ -1,0 +1,149 @@
+<REAPER_PROJECT 0.1 "7.0" 1735200000
+  TEMPO 60.8 3 4
+  SAMPLERATE 44100 0 0
+  <NOTES 0 2
+    |AI Christian Worship Orchestration Studio v2 — 305. 놀라운 은혜 (나 같은 죄인 살리신) (Amazing Grace)
+    |1. Drag & drop 'cinematic_daw_bbcsod.mid' onto Track 1 (choose 'Expand MIDI tracks' or route each track).
+    |2. Insert free VST3: Spitfire BBC Symphony Orchestra Discover or Berlin Free Orchestra on each labeled track.
+    |3. Every track already contains CC1 (ModWheel Dynamics) + CC11 (Expression) curves!
+    |4. Render Master -> 44.1kHz / 16-bit WAV or 320kbps MP3 -> Import into Bible App!
+  >
+  <TRACK
+    NAME "01_Grand_Piano [Grand Piano / LABS Soft Piano]"
+    VOLPAN 0.85 -0.141 -1 -1 1
+    MUTESOLO 0 0 0
+    ISBUS 0 0
+  >
+  <TRACK
+    NAME "02_Solo_Violin [BBC SO Discover: Violins 1 (Long) / Solo Violin]"
+    VOLPAN 0.85 -0.281 -1 -1 1
+    MUTESOLO 0 0 0
+    ISBUS 0 0
+  >
+  <TRACK
+    NAME "03_Violins_I_Long [BBC SO Discover: Violins 1 — Long (CC1 Dynamics)]"
+    VOLPAN 0.85 -0.594 -1 -1 1
+    MUTESOLO 0 0 0
+    ISBUS 0 0
+  >
+  <TRACK
+    NAME "04_Violins_I_Divisi [BBC SO Discover: Violins 1 — Long (Divisi Octave)]"
+    VOLPAN 0.85 -0.469 -1 -1 1
+    MUTESOLO 0 0 0
+    ISBUS 0 0
+  >
+  <TRACK
+    NAME "05_Violins_I_Tremolo [BBC SO Discover: Violins 1 — Tremolo]"
+    VOLPAN 0.85 -0.531 -1 -1 1
+    MUTESOLO 0 0 0
+    ISBUS 0 0
+  >
+  <TRACK
+    NAME "06_Violins_II_Long [BBC SO Discover: Violins 2 — Long]"
+    VOLPAN 0.85 -0.297 -1 -1 1
+    MUTESOLO 0 0 0
+    ISBUS 0 0
+  >
+  <TRACK
+    NAME "07_Violins_Spiccato [BBC SO Discover: Violins 2 — Spiccato]"
+    VOLPAN 0.85 -0.375 -1 -1 1
+    MUTESOLO 0 0 0
+    ISBUS 0 0
+  >
+  <TRACK
+    NAME "08_Violas_Spiccato [BBC SO Discover: Violas — Spiccato]"
+    VOLPAN 0.85 0.031 -1 -1 1
+    MUTESOLO 0 0 0
+    ISBUS 0 0
+  >
+  <TRACK
+    NAME "09_Celli_Spiccato [BBC SO Discover: Celli — Spiccato]"
+    VOLPAN 0.85 0.344 -1 -1 1
+    MUTESOLO 0 0 0
+    ISBUS 0 0
+  >
+  <TRACK
+    NAME "10_Violas_Long [BBC SO Discover: Violas — Long]"
+    VOLPAN 0.85 -0.062 -1 -1 1
+    MUTESOLO 0 0 0
+    ISBUS 0 0
+  >
+  <TRACK
+    NAME "11_Celli_Long [BBC SO Discover: Celli — Long]"
+    VOLPAN 0.85 0.375 -1 -1 1
+    MUTESOLO 0 0 0
+    ISBUS 0 0
+  >
+  <TRACK
+    NAME "12_Basses_Long [BBC SO Discover: Basses — Long]"
+    VOLPAN 0.85 0.594 -1 -1 1
+    MUTESOLO 0 0 0
+    ISBUS 0 0
+  >
+  <TRACK
+    NAME "13_Concert_Harp [BBC SO Discover: Harp]"
+    VOLPAN 0.85 -0.438 -1 -1 1
+    MUTESOLO 0 0 0
+    ISBUS 0 0
+  >
+  <TRACK
+    NAME "14_Flute_Long [BBC SO Discover: Flutes a3 — Long]"
+    VOLPAN 0.85 -0.188 -1 -1 1
+    MUTESOLO 0 0 0
+    ISBUS 0 0
+  >
+  <TRACK
+    NAME "15_Horns_a4_Long [BBC SO Discover: Horns a4 — Long (CC1 Swells)]"
+    VOLPAN 0.85 -0.344 -1 -1 1
+    MUTESOLO 0 0 0
+    ISBUS 0 0
+  >
+  <TRACK
+    NAME "16_Trumpets_a3_Long [BBC SO Discover: Trumpets a3 — Long]"
+    VOLPAN 0.85 0.344 -1 -1 1
+    MUTESOLO 0 0 0
+    ISBUS 0 0
+  >
+  <TRACK
+    NAME "17_Trumpets_a3_Stacc [BBC SO Discover: Trumpets a3 — Staccatissimo]"
+    VOLPAN 0.85 0.312 -1 -1 1
+    MUTESOLO 0 0 0
+    ISBUS 0 0
+  >
+  <TRACK
+    NAME "18_Trombones_Long [BBC SO Discover: Tenor Trombones a3 — Long]"
+    VOLPAN 0.85 0.25 -1 -1 1
+    MUTESOLO 0 0 0
+    ISBUS 0 0
+  >
+  <TRACK
+    NAME "19_Bass_Trombone_Tuba [BBC SO Discover: Bass Trombones + Tuba — Long]"
+    VOLPAN 0.85 0.438 -1 -1 1
+    MUTESOLO 0 0 0
+    ISBUS 0 0
+  >
+  <TRACK
+    NAME "20_Timpani_Hits [BBC SO Discover: Timpani — Hits]"
+    VOLPAN 0.85 -0.094 -1 -1 1
+    MUTESOLO 0 0 0
+    ISBUS 0 0
+  >
+  <TRACK
+    NAME "21_Timpani_Rolls [BBC SO Discover: Timpani — Rolls (CC1 Crescendo)]"
+    VOLPAN 0.85 -0.094 -1 -1 1
+    MUTESOLO 0 0 0
+    ISBUS 0 0
+  >
+  <TRACK
+    NAME "22_Gran_Cassa_BassDrum [BBC SO Discover: Untuned Perc — Bass Drum]"
+    VOLPAN 0.85 0.062 -1 -1 1
+    MUTESOLO 0 0 0
+    ISBUS 0 0
+  >
+  <TRACK
+    NAME "23_Cymbals_Swells_Crash [BBC SO Discover: Untuned Perc — Cymbals & Tam-Tam]"
+    VOLPAN 0.85 0.156 -1 -1 1
+    MUTESOLO 0 0 0
+    ISBUS 0 0
+  >
+>
