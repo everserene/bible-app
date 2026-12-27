@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Copy,
   FileUp,
   FolderGit2,
@@ -172,9 +173,29 @@ export default function ReaderView({
   const setSelectedVerse = (v) => setSelection(v ? { chapterKey, verse: v } : null);
 
   const pendingSeamlessRestoreRef = useRef(null);
+  const pendingPrevBottomRestoreRef = useRef(null);
   const skipFocusScrollKeyRef = useRef('');
   const nextChapterFirstVerseRef = useRef(null);
   const seamlessTriggerLockRef = useRef('');
+  const prevNavCooldownUntilRef = useRef(0);
+  const [prevPullPx, setPrevPullPx] = useState(0);
+
+  const prevTarget = useMemo(() => {
+    if (chapter > 1) return { bookId, chapter: chapter - 1 };
+    if (bookId > 0) {
+      const prevBook = BOOKS_META[bookId - 1];
+      return { bookId: bookId - 1, chapter: prevBook.chapters };
+    }
+    return null;
+  }, [bookId, chapter]);
+
+  const nextTarget = useMemo(() => {
+    if (bookMeta && chapter < bookMeta.chapters) return { bookId, chapter: chapter + 1 };
+    if (bookId < BOOKS_META.length - 1) {
+      return { bookId: bookId + 1, chapter: 1 };
+    }
+    return null;
+  }, [bookId, chapter, bookMeta]);
 
   useEffect(() => {
     seamlessTriggerLockRef.current = '';
@@ -183,9 +204,27 @@ export default function ReaderView({
     };
   }, [bookId, chapter]);
 
-  // Pixel-locked zero-jump restoration right after seamlessly promoting the next chapter
-  // (works for both scroll-triggered local ref AND voice-triggered prop!)
+  // Pixel-locked zero-jump restoration right after seamlessly promoting next chapter OR landing at bottom of prev chapter
   useLayoutEffect(() => {
+    const prevPending = pendingPrevBottomRestoreRef.current;
+    if (prevPending && prevPending.targetKey === chapterKey && verses.length > 0) {
+      const lastVerseNum = verses.length;
+      const lastEl =
+        document.getElementById(`verse-${lastVerseNum}`) || verseRefs.current[lastVerseNum];
+      if (lastEl) {
+        const rect = lastEl.getBoundingClientRect();
+        const lastBottomDocY = window.scrollY + rect.bottom;
+        // Frame the last verses cleanly above the bottom bar while keeping #next-chapter-continuation safely below viewport
+        const targetScrollY = Math.max(0, lastBottomDocY - (window.innerHeight - 135));
+        window.scrollTo({ top: targetScrollY, behavior: 'auto' });
+      }
+      skipFocusScrollKeyRef.current = chapterKey;
+      pendingPrevBottomRestoreRef.current = null;
+      seamlessTriggerLockRef.current = '';
+      prevNavCooldownUntilRef.current = Date.now() + 750;
+      return;
+    }
+
     const localPending = pendingSeamlessRestoreRef.current;
     const isLocalMatch = Boolean(localPending && localPending.targetKey === chapterKey);
     const isVoiceMatch = Boolean(
@@ -205,6 +244,7 @@ export default function ReaderView({
       if (isLocalMatch) pendingSeamlessRestoreRef.current = null;
       if (isVoiceMatch) onClearVoiceSeamlessRestore?.();
       seamlessTriggerLockRef.current = '';
+      prevNavCooldownUntilRef.current = Date.now() + 600;
     }
   }, [chapterKey, verses.length, voiceSeamlessRestore, onClearVoiceSeamlessRestore]);
 
@@ -242,6 +282,148 @@ export default function ReaderView({
     },
     [nextChapterTarget, onNavigate]
   );
+
+  const promotePrevChapterSeamlessly = useCallback(() => {
+    if (!prevTarget) return;
+    if (Date.now() < prevNavCooldownUntilRef.current) return;
+    const prevKey = makeChapterKey(prevTarget.bookId, prevTarget.chapter);
+    if (seamlessTriggerLockRef.current === prevKey) return;
+    seamlessTriggerLockRef.current = prevKey;
+    prevNavCooldownUntilRef.current = Date.now() + 750;
+    pendingPrevBottomRestoreRef.current = { targetKey: prevKey };
+    setPrevPullPx(0);
+    onNavigate(prevTarget.bookId, prevTarget.chapter, 1);
+  }, [prevTarget, onNavigate]);
+
+  // Scroll-up at top of chapter (mobile touch pull-down & desktop mouse wheel/trackpad up) -> Previous Chapter
+  useEffect(() => {
+    if (!hasSource || !prevTarget || inkToolbarOpen || fingerDrawMode) return undefined;
+
+    let touchArmed = false;
+    let startX = 0;
+    let startY = 0;
+    let currentPullPx = 0;
+    let wheelUpAccum = 0;
+    let wheelDecayTimer = null;
+
+    const isInsideOverlayOrInnerScroll = (target) => {
+      if (!(target instanceof Element)) return false;
+      if (
+        target.closest(
+          '.modal-backdrop, .settings-popover, .verse-sheet, .ink-toolbar, .book-picker-modal'
+        )
+      ) {
+        return true;
+      }
+      let cur = target;
+      while (cur && cur !== document.body && cur !== document.documentElement) {
+        if (cur.scrollTop > 2) return true;
+        cur = cur.parentElement;
+      }
+      return false;
+    };
+
+    const onTouchStart = (e) => {
+      if (e.touches.length !== 1) {
+        touchArmed = false;
+        return;
+      }
+      if (window.scrollY > 4 || Date.now() < prevNavCooldownUntilRef.current) {
+        touchArmed = false;
+        return;
+      }
+      if (isInsideOverlayOrInnerScroll(e.target)) {
+        touchArmed = false;
+        return;
+      }
+      touchArmed = true;
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      currentPullPx = 0;
+    };
+
+    const onTouchMove = (e) => {
+      if (!touchArmed || e.touches.length !== 1) return;
+      if (window.scrollY > 4) {
+        touchArmed = false;
+        currentPullPx = 0;
+        setPrevPullPx(0);
+        return;
+      }
+      const dy = e.touches[0].clientY - startY;
+      const dx = Math.abs(e.touches[0].clientX - startX);
+      if (dy <= 0 || dx > dy * 1.15) {
+        touchArmed = false;
+        if (currentPullPx > 0) {
+          currentPullPx = 0;
+          setPrevPullPx(0);
+        }
+        return;
+      }
+      if (dy > 8) {
+        // Prevent Samsung Internet / Android Chrome pull-to-refresh while intentionally pulling to previous chapter
+        if (e.cancelable) e.preventDefault();
+        const damped = Math.min(92, (dy - 8) * 0.56);
+        currentPullPx = damped;
+        setPrevPullPx(damped);
+      }
+    };
+
+    const finishTouch = () => {
+      if (!touchArmed) return;
+      const shouldNavigate = currentPullPx >= 46;
+      touchArmed = false;
+      currentPullPx = 0;
+      if (shouldNavigate) {
+        promotePrevChapterSeamlessly();
+      } else {
+        setPrevPullPx(0);
+      }
+    };
+
+    const onWheel = (e) => {
+      if (isInsideOverlayOrInnerScroll(e.target)) return;
+      if (e.deltaY > 0) {
+        if (wheelUpAccum > 0) {
+          wheelUpAccum = 0;
+          setPrevPullPx(0);
+        }
+        return;
+      }
+      if (window.scrollY <= 4 && e.deltaY < -2) {
+        if (Date.now() < prevNavCooldownUntilRef.current) return;
+        wheelUpAccum = Math.min(180, wheelUpAccum + Math.min(68, Math.abs(e.deltaY)));
+        const visualPx = Math.min(68, (wheelUpAccum / 140) * 58);
+        setPrevPullPx(visualPx);
+
+        if (wheelDecayTimer) clearTimeout(wheelDecayTimer);
+        if (wheelUpAccum >= 140) {
+          wheelUpAccum = 0;
+          promotePrevChapterSeamlessly();
+        } else {
+          wheelDecayTimer = setTimeout(() => {
+            wheelUpAccum = 0;
+            setPrevPullPx(0);
+          }, 320);
+        }
+      }
+    };
+
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('touchmove', onTouchMove, { passive: false });
+    window.addEventListener('touchend', finishTouch, { passive: true });
+    window.addEventListener('touchcancel', finishTouch, { passive: true });
+    window.addEventListener('wheel', onWheel, { passive: true });
+
+    return () => {
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', finishTouch);
+      window.removeEventListener('touchcancel', finishTouch);
+      window.removeEventListener('wheel', onWheel);
+      if (wheelDecayTimer) clearTimeout(wheelDecayTimer);
+    };
+  }, [hasSource, prevTarget, inkToolbarOpen, fingerDrawMode, promotePrevChapterSeamlessly]);
 
   useEffect(() => {
     if (!hasSource || verses.length === 0) return undefined;
@@ -307,26 +489,6 @@ export default function ReaderView({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   });
-
-  function getPrevChapterTarget() {
-    if (chapter > 1) return { bookId, chapter: chapter - 1 };
-    if (bookId > 0) {
-      const prevBook = BOOKS_META[bookId - 1];
-      return { bookId: bookId - 1, chapter: prevBook.chapters };
-    }
-    return null;
-  }
-
-  function getNextChapterTarget() {
-    if (chapter < bookMeta.chapters) return { bookId, chapter: chapter + 1 };
-    if (bookId < BOOKS_META.length - 1) {
-      return { bookId: bookId + 1, chapter: 1 };
-    }
-    return null;
-  }
-
-  const prevTarget = getPrevChapterTarget();
-  const nextTarget = getNextChapterTarget();
 
   function goPrevChapter() {
     if (prevTarget) onNavigate(prevTarget.bookId, prevTarget.chapter, 1);
@@ -454,6 +616,39 @@ export default function ReaderView({
             style={{ width: 28, height: 28 }}
           >
             <X size={15} />
+          </button>
+        </div>
+      )}
+
+      {hasSource && prevTarget && (
+        <div
+          className="prev-chapter-pull-wrap"
+          style={{ paddingTop: prevPullPx > 0 ? `${Math.round(prevPullPx * 0.45)}px` : 0 }}
+        >
+          <button
+            id="prev-chapter-pull-btn"
+            type="button"
+            className={`prev-chapter-pull-btn ${
+              prevPullPx >= 46 ? 'ready' : prevPullPx > 0 ? 'pulling' : ''
+            }`}
+            onClick={promotePrevChapterSeamlessly}
+            title="위로 스크롤하거나 탭하여 이전 장 마지막 절로 이동"
+          >
+            {prevPullPx > 0 && prevPullPx < 46 && (
+              <span
+                className="prev-chapter-pull-fill"
+                style={{ width: `${Math.min(100, Math.round((prevPullPx / 46) * 100))}%` }}
+                aria-hidden="true"
+              />
+            )}
+            <ChevronUp size={14} style={{ flexShrink: 0, position: 'relative' }} />
+            <span style={{ position: 'relative' }}>
+              {prevPullPx >= 46
+                ? `놓으면 ${formatChapterLabel(prevTarget.bookId, prevTarget.chapter)}으로 이동`
+                : prevPullPx > 0
+                  ? `계속 당겨서 ${formatChapterLabel(prevTarget.bookId, prevTarget.chapter)} 열기`
+                  : `위로 스크롤 · 이전 장 (${formatChapterLabel(prevTarget.bookId, prevTarget.chapter)})`}
+            </span>
           </button>
         </div>
       )}

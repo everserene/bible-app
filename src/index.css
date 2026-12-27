@@ -4752,3 +4752,61 @@ body.spen-mode-no-select *,
     grid-template-columns: 1fr;
   }
 }
+
+/* ==========================================================================
+   Scroll-Up to Previous Chapter Pull Indicator
+   ========================================================================== */
+
+.prev-chapter-pull-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-bottom: 10px;
+  transition: padding-top 0.12s ease-out;
+}
+
+.prev-chapter-pull-btn {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background-color: var(--bg-subtle);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease, transform 0.12s ease;
+}
+
+.prev-chapter-pull-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.prev-chapter-pull-btn.pulling {
+  border-color: var(--accent);
+  color: var(--accent);
+  background-color: var(--accent-soft);
+}
+
+.prev-chapter-pull-btn.ready {
+  border-color: var(--accent);
+  background-color: var(--accent);
+  color: var(--accent-contrast);
+  transform: scale(1.03);
+}
+
+.prev-chapter-pull-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background-color: color-mix(in srgb, var(--accent) 18%, transparent);
+  pointer-events: none;
+  transition: width 0.06s linear;
+}

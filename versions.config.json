@@ -1,7 +1,13 @@
 {
-  "latestVersion": "v50",
-  "latestSummary": "시네마틱 오케스트라 엔진 v2 전면 업그레이드(VSCO-2-CE 24-bit CC0 SFZ 22개 아티큘레이션·스피카토 현악·4호른·트롬본/베이스 트롬본·팀파니 롤·콘서트 베이스 드럼·심벌 스웰·3-Depth 콘서트홀 믹싱·A/B/C 검증) + Amazing Grace 4:20 시네마틱 마스터 성경 앱 탑재",
+  "latestVersion": "v51",
+  "latestSummary": "성경 읽기 상단 스크롤 업(당기기·마우스 휠 업) 시 이전 장 마지막 절로 자연스럽게 이동 + 삼성 인터넷 새로고침 충돌 방지",
   "archived": [
+    {
+      "id": "v50",
+      "commit": "a0892c4",
+      "label": "v50",
+      "summary": "시네마틱 오케스트라 엔진 v2 전면 업그레이드(VSCO-2-CE 24-bit CC0 SFZ 22개 아티큘레이션·스피카토 현악·4호른·트롬본/베이스 트롬본·팀파니 롤·콘서트 베이스 드럼·심벌 스웰·3-Depth 콘서트홀 믹싱·A/B/C 검증) + Amazing Grace 4:20 시네마틱 마스터 성경 앱 탑재"
+    },
     {
       "id": "v49",
       "commit": "4498d90",
