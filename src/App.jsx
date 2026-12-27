@@ -107,10 +107,19 @@ function getReadingTargetRect(verseNum, readingLang = 'ko') {
   const el = document.getElementById(`verse-${verseNum}`);
   if (!el) return null;
   if (readingLang === 'en') {
-    const engEl = el.querySelector('.verse-english-line');
+    const engEl =
+      el.querySelector('.verse-english-line') || el.querySelector('.verse-parallel-second');
     if (engEl) return engEl.getBoundingClientRect();
   }
   return el.getBoundingClientRect();
+}
+
+function loadSavedFollowLang() {
+  try {
+    return window.localStorage.getItem('bible_follow_lang_pref_v1') === 'en' ? 'en' : 'ko';
+  } catch {
+    return 'ko';
+  }
 }
 
 export default function App() {
@@ -183,10 +192,10 @@ export default function App() {
 
   // Real-time Speech-to-Text Follow-Reading mode (Korean + optional English parallel)
   const [followReading, setFollowReading] = useState(false);
-  const [followLangPref, setFollowLangPref] = useState('ko'); // 'ko' | 'en'
+  const [followLangPref, setFollowLangPref] = useState(() => loadSavedFollowLang()); // 'ko' | 'en'
   const [inkToolbarOpen, setInkToolbarOpen] = useState(false);
   const [meditationActive, setMeditationActive] = useState(false);
-  const followLangRef = useRef('ko');
+  const followLangRef = useRef(loadSavedFollowLang());
   const englishVersesListRef = useRef([]);
 
   const mediaRecorderRef = useRef(null);
@@ -738,6 +747,7 @@ export default function App() {
 
     let cloudNetworkErrors = 0;
     let lastCloudNetworkErrTs = 0;
+    let consecutiveEmptyEnSessions = 0;
 
     function applyFollowSpeechUpdate(newFinalText, interimText, alternatives = []) {
       if (!followActiveRef.current) return;
@@ -871,13 +881,24 @@ export default function App() {
         const isResEnglish = Boolean(res.isEnglishText || resLang === 'en');
 
         // If the user started reading English aloud while parallel English is active (even without tapping EN),
-        // seamlessly remember 'en' so subsequent STT restarts / offline Whisper use native en-US!
+        // persist 'en' and upgrade STT to native en-US (or offline Whisper English)!
         if (resLang === 'en' && followLangRef.current !== 'en') {
           followLangRef.current = 'en';
           activeTracker.setPreferredLang('en');
           setFollowLangPref('en');
+          try {
+            window.localStorage.setItem('bible_follow_lang_pref_v1', 'en');
+          } catch {
+            // Ignore storage errors
+          }
           if (followOfflineModeRef.current && followOfflineSttRef.current) {
             followOfflineSttRef.current.setLanguage('english');
+          } else if (
+            !followOfflineModeRef.current &&
+            consecutiveEmptyEnSessions < 2 &&
+            followRecRef.current?.lang !== 'en-US'
+          ) {
+            launchFollowSession();
           }
         }
 
@@ -1022,7 +1043,7 @@ export default function App() {
       });
     }
 
-    function launchFollowSession() {
+    function launchFollowSession(delayAfterAbort = true) {
       if (!followActiveRef.current || followOfflineModeRef.current) return;
       if (!SpeechRec || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
         startOfflineFollowEngine(
@@ -1034,29 +1055,50 @@ export default function App() {
         clearTimeout(followRestartTimerRef.current);
         followRestartTimerRef.current = null;
       }
-      // Cleanly detach any old instance before starting a fresh one
+      // On Android / Samsung Internet, calling newRec.start() synchronously 0ms after oldRec.stop()
+      // fails because Android's single-instance SpeechRecognizer hasn't released the mic yet!
+      // Abort cleanly and wait 240ms before starting the new session.
       if (followRecRef.current) {
+        const oldRec = followRecRef.current;
+        followRecRef.current = null;
+        followRecRunningRef.current = false;
         try {
-          followRecRef.current.onstart = null;
-          followRecRef.current.onend = null;
-          followRecRef.current.onerror = null;
-          followRecRef.current.onresult = null;
-          followRecRef.current.stop();
+          oldRec.onstart = null;
+          oldRec.onend = null;
+          oldRec.onerror = null;
+          oldRec.onresult = null;
+          oldRec.onspeechstart = null;
+          oldRec.onspeechend = null;
+          if (typeof oldRec.abort === 'function') {
+            oldRec.abort();
+          } else {
+            oldRec.stop();
+          }
         } catch {
           // Ignore already stopped
         }
-        followRecRef.current = null;
+        if (delayAfterAbort) {
+          followRestartTimerRef.current = setTimeout(() => {
+            if (followActiveRef.current && !followOfflineModeRef.current) {
+              launchFollowSession(false);
+            }
+          }, 240);
+          return;
+        }
       }
       try {
         const rec = new SpeechRec();
-        rec.lang = followLangRef.current === 'en' ? 'en-US' : 'ko-KR';
+        const targetLang = followLangRef.current === 'en' ? 'en-US' : 'ko-KR';
+        rec.lang = targetLang;
         rec.continuous = true;
         rec.interimResults = true;
-        rec.maxAlternatives = 3;
+        rec.maxAlternatives = 1;
 
         let lastConsumedFinalIdx = -1;
         let minResultIdx = 0;
         let sessionEpoch = followChapterEpochRef.current;
+        let hadSpeechThisSession = false;
+        let gotResultThisSession = false;
 
         rec.onstart = () => {
           if (!followActiveRef.current) return;
@@ -1066,6 +1108,7 @@ export default function App() {
         // Instant (~40ms) voice onset & (~150ms) pause gating from the SAME SpeechRecognition mic!
         rec.onspeechstart = () => {
           if (!followActiveRef.current) return;
+          hadSpeechThisSession = true;
           const now = performance.now();
           const tp = followTeleprompterRef.current;
           tp.isSpeakingNow = true;
@@ -1098,7 +1141,6 @@ export default function App() {
 
           let newFinalText = '';
           let interimText = '';
-          const altSet = new Set();
           const startIdx = Math.max(minResultIdx, ev.resultIndex);
           for (let i = startIdx; i < ev.results.length; i += 1) {
             const resItem = ev.results[i];
@@ -1107,32 +1149,41 @@ export default function App() {
               if (i > lastConsumedFinalIdx) {
                 lastConsumedFinalIdx = i;
                 newFinalText += ` ${txt}`;
-                for (let a = 1; a < Math.min(3, resItem.length || 0); a += 1) {
-                  const altTxt = String(resItem[a]?.transcript || '').trim();
-                  if (altTxt && altTxt !== txt.trim()) altSet.add(altTxt);
-                }
               }
             } else {
               interimText += ` ${txt}`;
-              for (let a = 1; a < Math.min(3, resItem?.length || 0); a += 1) {
-                const altTxt = String(resItem[a]?.transcript || '').trim();
-                if (altTxt && altTxt !== txt.trim()) altSet.add(altTxt);
-              }
             }
           }
 
-          applyFollowSpeechUpdate(newFinalText, interimText, Array.from(altSet).slice(0, 2));
+          if (newFinalText.trim() || interimText.trim()) {
+            gotResultThisSession = true;
+            if (targetLang === 'en-US') {
+              consecutiveEmptyEnSessions = 0;
+            }
+          }
+
+          applyFollowSpeechUpdate(newFinalText, interimText);
         };
 
         rec.onerror = (ev) => {
           if (!followActiveRef.current) return;
           followRecRunningRef.current = false;
-          if (ev?.error === 'not-allowed' || ev?.error === 'service-not-allowed') {
+          const errCode = ev?.error || '';
+          if (errCode === 'not-allowed' || errCode === 'service-not-allowed') {
             stopFollowReading();
             showToast('마이크 권한이 거부되어 따라읽기를 시작할 수 없습니다.');
             return;
           }
-          if (ev?.error === 'network') {
+          if (errCode === 'language-not-supported') {
+            if (targetLang === 'en-US') {
+              consecutiveEmptyEnSessions = 99;
+              startOfflineFollowEngine(
+                '기기의 영문(en-US) 음성 인식이 꺼져 있어 온디바이스 AI 영문 따라읽기로 전환했습니다.'
+              );
+            }
+            return;
+          }
+          if (errCode === 'network') {
             const now = Date.now();
             if (now - lastCloudNetworkErrTs > 10000) {
               cloudNetworkErrors = 0;
@@ -1144,7 +1195,22 @@ export default function App() {
               startOfflineFollowEngine(
                 '네트워크가 끊겨 오프라인 온디바이스 따라읽기로 자동 전환했습니다.'
               );
+              return;
             }
+          }
+          // Guarantee recovery from transient Android errors (aborted / audio-capture / no-speech)
+          // even if Samsung Internet skips firing onend after onerror!
+          if (!followOfflineModeRef.current) {
+            if (followRestartTimerRef.current) clearTimeout(followRestartTimerRef.current);
+            followRestartTimerRef.current = setTimeout(() => {
+              if (
+                followActiveRef.current &&
+                !followOfflineModeRef.current &&
+                !followRecRunningRef.current
+              ) {
+                launchFollowSession(false);
+              }
+            }, 280);
           }
         };
 
@@ -1152,7 +1218,20 @@ export default function App() {
           if (!followActiveRef.current || followOfflineModeRef.current) return;
           followRecRunningRef.current = false;
           followTeleprompterRef.current.isSpeakingNow = false;
-          // Preserve exact last confirmed reading position across safe 120ms Android STT restarts
+
+          // If Samsung/Android en-US SpeechRecognizer hears speech but returns 0 transcripts twice,
+          // automatically switch to On-Device Whisper English so English reading ALWAYS works!
+          if (targetLang === 'en-US' && hadSpeechThisSession && !gotResultThisSession) {
+            consecutiveEmptyEnSessions += 1;
+            if (consecutiveEmptyEnSessions >= 2) {
+              startOfflineFollowEngine(
+                '기기 영문(en-US) 음성 인식이 응답하지 않아 온디바이스 AI 영문 인식으로 자동 전환했습니다.'
+              );
+              return;
+            }
+          }
+
+          // Preserve exact last confirmed reading position across safe 160ms Android STT restarts
           followTrackerRef.current?.onRecognitionRestart();
           if (followRestartTimerRef.current) clearTimeout(followRestartTimerRef.current);
           followRestartTimerRef.current = setTimeout(() => {
@@ -1161,9 +1240,9 @@ export default function App() {
               !followOfflineModeRef.current &&
               !followRecRunningRef.current
             ) {
-              launchFollowSession();
+              launchFollowSession(false);
             }
-          }, 120);
+          }, 160);
         };
 
         followRecRef.current = rec;
@@ -1178,9 +1257,9 @@ export default function App() {
               !followOfflineModeRef.current &&
               !followRecRunningRef.current
             ) {
-              launchFollowSession();
+              launchFollowSession(false);
             }
-          }, 220);
+          }, 260);
         }
       }
     }
@@ -1971,9 +2050,28 @@ export default function App() {
     return isEnglishVerseList(sample);
   }, [resolvedSourceId, apiChapterCache, currentChapterKey, activeLocalTranslation, bookId, chapter]);
 
+  const secondaryEnglishVerses = useMemo(() => {
+    if (!settings.parallelMode || !secondaryLocalTranslation) return [];
+    const list = secondaryLocalTranslation.books?.[bookId]?.chapters?.[chapter - 1] || [];
+    return isEnglishVerseList(list) ? list : [];
+  }, [settings.parallelMode, secondaryLocalTranslation, bookId, chapter]);
+
+  const nextSecondaryEnglishVerses = useMemo(() => {
+    if (!nextChapterTarget || !settings.parallelMode || !secondaryLocalTranslation) return [];
+    const list =
+      secondaryLocalTranslation.books?.[nextChapterTarget.bookId]?.chapters?.[
+        nextChapterTarget.chapter - 1
+      ] || [];
+    return isEnglishVerseList(list) ? list : [];
+  }, [nextChapterTarget, settings.parallelMode, secondaryLocalTranslation]);
+
+  const hasParallelEnglish = Boolean(
+    (activeEnglishSpec && activeEnglishSpec !== 'none') || secondaryEnglishVerses.length > 0
+  );
+
   const effectiveFollowLang = isPrimaryEnglishBible
     ? 'en'
-    : activeEnglishSpec && activeEnglishSpec !== 'none'
+    : hasParallelEnglish
       ? followLangPref
       : 'ko';
 
@@ -1997,13 +2095,15 @@ export default function App() {
       for (let v = 1; v <= maxV; v += 1) {
         arr.push(englishVerseMap.get(v) || '');
       }
+    } else if (secondaryEnglishVerses.length > 0) {
+      secondaryEnglishVerses.forEach((txt) => arr.push(txt || ''));
     }
     englishVersesListRef.current = arr;
     if (followTrackerRef.current) {
       followTrackerRef.current.setEnglishVerses(arr);
       followTrackerRef.current.setPreferredLang(followLangRef.current);
     }
-  }, [englishVerseMap]);
+  }, [englishVerseMap, secondaryEnglishVerses]);
 
   // Keep preloaded next-chapter lookahead tracker in sync so reading seamlessly into Chapter N+1
   // (and N+2, N+3...) automatically detects the spoken position without tapping Next Chapter!
@@ -2019,6 +2119,8 @@ export default function App() {
       for (let v = 1; v <= maxV; v += 1) {
         nextEngArr.push(nextEnglishVerseMap.get(v) || '');
       }
+    } else if (nextSecondaryEnglishVerses.length > 0) {
+      nextSecondaryEnglishVerses.forEach((txt) => nextEngArr.push(txt || ''));
     }
     nextEnglishVersesListRef.current = nextEngArr;
 
@@ -2032,13 +2134,24 @@ export default function App() {
     } else {
       nextChapterTrackerRef.current = null;
     }
-  }, [followReading, nextChapterTarget, nextChapterVerses, nextEnglishVerseMap]);
+  }, [
+    followReading,
+    nextChapterTarget,
+    nextChapterVerses,
+    nextEnglishVerseMap,
+    nextSecondaryEnglishVerses,
+  ]);
 
   const handleToggleFollowLang = useCallback(() => {
-    if (!activeEnglishSpec || activeEnglishSpec === 'none') return;
+    if (!hasParallelEnglish) return;
     const nextLang = effectiveFollowLang === 'en' ? 'ko' : 'en';
     followLangRef.current = nextLang;
     setFollowLangPref(nextLang);
+    try {
+      window.localStorage.setItem('bible_follow_lang_pref_v1', nextLang);
+    } catch {
+      // Ignore storage errors
+    }
     if (followTrackerRef.current) {
       followTrackerRef.current.setPreferredLang(nextLang);
     }
@@ -2051,21 +2164,20 @@ export default function App() {
       followTeleprompterRef.current.charsPerSec = 6.4;
     }
 
-    // If Follow-Reading is already active, seamlessly switch STT language right inside this tap gesture!
+    // If Follow-Reading is already active, seamlessly restart STT with safe 240ms mic handoff!
     if (followActiveRef.current) {
       if (followOfflineModeRef.current && followOfflineSttRef.current) {
         followOfflineSttRef.current.setLanguage(nextLang === 'en' ? 'english' : 'korean');
       } else if (followLauncherRef.current) {
-        followRecRunningRef.current = false;
-        followLauncherRef.current();
+        followLauncherRef.current(true);
       }
     }
     showToast(
       nextLang === 'en'
-        ? '영문 따라읽기 모드 (en-US 전용 인식 · 영문 줄 자동 스크롤)'
+        ? '영문 따라읽기 모드 (en-US 인식 · 영문 줄 자동 스크롤)'
         : '한글 따라읽기 모드 (한글·영문 자동 추적)'
     );
-  }, [activeEnglishSpec, effectiveFollowLang, showToast]);
+  }, [hasParallelEnglish, effectiveFollowLang, showToast]);
 
   // Screen Wake Lock: prevent Android/Samsung Internet from dimming or sleeping while reading,
   // meditating, viewing praise sheet music, follow-reading, or recording aloud.
@@ -2871,6 +2983,37 @@ export default function App() {
                 >
                   <AudioLines size={17} />
                 </button>
+
+                {hasParallelEnglish && !isPrimaryEnglishBible && (
+                  <button
+                    id="topbar-follow-lang-btn"
+                    type="button"
+                    className={`icon-btn ${effectiveFollowLang === 'en' ? 'active' : ''}`}
+                    style={{
+                      width: 'auto',
+                      padding: '0 8px',
+                      fontSize: 11.5,
+                      fontWeight: 800,
+                      letterSpacing: '0.02em',
+                    }}
+                    aria-label={
+                      effectiveFollowLang === 'en'
+                        ? '따라읽기 언어: 영어 (누르면 한글 전환)'
+                        : '따라읽기 언어: 한글 (누르면 영어 전환)'
+                    }
+                    title={
+                      effectiveFollowLang === 'en'
+                        ? '현재 영문(EN) 음성 인식 중 · 누르면 한글 전환'
+                        : '현재 한글 음성 인식 중 · 누르면 영문(EN) 전환'
+                    }
+                    onClick={() => {
+                      setSettingsOpen(false);
+                      handleToggleFollowLang();
+                    }}
+                  >
+                    {effectiveFollowLang === 'en' ? 'EN' : '한'}
+                  </button>
+                )}
 
                 <button
                   id="topbar-record-btn"

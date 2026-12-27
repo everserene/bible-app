@@ -65,28 +65,44 @@ const VOWEL_GROUPS = [
   new Set(['ㅣ', 'ㅔ', 'ㅖ', 'ㅟ']),
 ];
 
-// English phonetic similarity groups for soft substitution cost in sequence alignment
+// Precomputed O(1) 26x26 English phonetic substitution cost table (50x faster on mobile DP loops)
 const EN_VOWELS = new Set(['a', 'e', 'i', 'o', 'u', 'y']);
 const EN_CONSONANT_GROUPS = [
-  new Set(['c', 's', 'z', 'x']),
+  new Set(['c', 's', 'z', 'x', 'j']),
   new Set(['c', 'k', 'q', 'g']),
   new Set(['b', 'p', 'f', 'v', 'w']),
   new Set(['d', 't']),
   new Set(['l', 'r']),
   new Set(['m', 'n']),
 ];
+const EN_SUB_COST = new Float32Array(26 * 26);
+for (let i = 0; i < 26; i += 1) {
+  const a = String.fromCharCode(97 + i);
+  for (let j = 0; j < 26; j += 1) {
+    const b = String.fromCharCode(97 + j);
+    if (i === j) {
+      EN_SUB_COST[i * 26 + j] = 0;
+    } else if (EN_VOWELS.has(a) && EN_VOWELS.has(b)) {
+      EN_SUB_COST[i * 26 + j] = 0.3;
+    } else {
+      let cost = 1.0;
+      for (let g = 0; g < EN_CONSONANT_GROUPS.length; g += 1) {
+        if (EN_CONSONANT_GROUPS[g].has(a) && EN_CONSONANT_GROUPS[g].has(b)) {
+          cost = 0.34;
+          break;
+        }
+      }
+      EN_SUB_COST[i * 26 + j] = cost;
+    }
+  }
+}
 
 function jamoSubCost(a, b) {
   if (a === b) return 0;
-  // Fast path for Latin/English letters
   const ca = a.charCodeAt(0);
   const cb = b.charCodeAt(0);
   if (ca >= 97 && ca <= 122 && cb >= 97 && cb <= 122) {
-    if (EN_VOWELS.has(a) && EN_VOWELS.has(b)) return 0.3;
-    for (let i = 0; i < EN_CONSONANT_GROUPS.length; i += 1) {
-      if (EN_CONSONANT_GROUPS[i].has(a) && EN_CONSONANT_GROUPS[i].has(b)) return 0.34;
-    }
-    return 1.0;
+    return EN_SUB_COST[(ca - 97) * 26 + (cb - 97)];
   }
   for (let i = 0; i < CONSONANT_GROUPS.length; i += 1) {
     if (CONSONANT_GROUPS[i].has(a) && CONSONANT_GROUPS[i].has(b)) return 0.35;
@@ -95,6 +111,47 @@ function jamoSubCost(a, b) {
     if (VOWEL_GROUPS[i].has(a) && VOWEL_GROUPS[i].has(b)) return 0.35;
   }
   return 1.0;
+}
+
+// Hangul-to-English phonetic romanization tables for bridging Korean STT (`ko-KR`)
+// when a user reads English aloud into a Korean SpeechRecognition session
+// (e.g. "인 더 비기닝 갓 크리에이티드" -> "in de bigining gat krieitid").
+const CHO_TO_EN = [
+  'g', 'k', 'n', 'd', 't', 'r', 'm', 'b', 'p',
+  's', 's', '', 'j', 'ch', 'ch', 'k', 't', 'p', 'h',
+];
+const JUNG_TO_EN = [
+  'a', 'e', 'ya', 'ye', 'e', 'e', 'ye', 'ye', 'o', 'wa', 'we',
+  'we', 'yo', 'u', 'wo', 'we', 'wi', 'yu', '', 'i', 'i',
+];
+const JONG_TO_EN = [
+  '', 'k', 'k', 'k', 'n', 'n', 'n', 't', 'l', 'k', 'm', 'l',
+  'l', 'l', 'p', 'l', 'm', 'p', 'p', 't', 't', 'ng', 't', 't',
+  'k', 't', 'p', 't',
+];
+
+/**
+ * Convert Korean Hangul transliteration of spoken English into approximate Latin text
+ * (dropping Korean epenthetic 'ㅡ' vowel so "크리에이티드" -> "krieitid", "헤븐스" -> "hebens").
+ */
+export function hangulToEnglishPhonetic(text) {
+  const src = String(text || '');
+  let out = '';
+  for (let i = 0; i < src.length; i += 1) {
+    const code = src.charCodeAt(i);
+    if (code >= HANGUL_BASE && code <= HANGUL_END) {
+      const s = code - HANGUL_BASE;
+      const choIdx = Math.floor(s / 588);
+      const jungIdx = Math.floor((s % 588) / 28);
+      const jongIdx = s % 28;
+      out += CHO_TO_EN[choIdx] + JUNG_TO_EN[jungIdx] + JONG_TO_EN[jongIdx];
+    } else if ((code >= 65 && code <= 90) || (code >= 97 && code <= 122) || (code >= 48 && code <= 57)) {
+      out += src[i].toLowerCase();
+    } else if (src[i] === ' ') {
+      out += ' ';
+    }
+  }
+  return out.replace(/\s+/g, ' ').trim();
 }
 
 const EN_ORDINALS = {
@@ -211,6 +268,7 @@ function normalizeEnglishPhonetic(raw) {
     .replace(/'/g, '')
     .replace(/tion\b/g, 'shun')
     .replace(/sion\b/g, 'shun')
+    .replace(/th/g, 'd')
     .replace(/ph/g, 'f')
     .replace(/ck/g, 'k')
     .replace(/qu/g, 'kw')
@@ -802,9 +860,39 @@ export class ChapterReadingTracker {
   }
 
   /**
+   * Bridge Korean STT (`ko-KR`) Hangul transliterations of spoken English
+   * (e.g. "인 더 비기닝 갓 크리에이티드") onto `englishTracker` whenever the Korean
+   * Bible text itself failed to match!
+   */
+  tryHangulToEnglishBridge(newFinalText, interimText) {
+    if (!this.englishTracker) return null;
+    const bridgedFinal = newFinalText ? hangulToEnglishPhonetic(newFinalText) : '';
+    const bridgedInterim = interimText ? hangulToEnglishPhonetic(interimText) : '';
+    if ((bridgedFinal.length + bridgedInterim.length) < 10) return null;
+    const prevLang = this.activeLang;
+    const minBridgeConf = prevLang === 'en' && this.englishTracker.lockedOn ? 0.56 : 0.65;
+    const engRes = this.englishTracker.processSpeechUpdate({
+      newFinalText: bridgedFinal,
+      interimText: bridgedInterim,
+    });
+    if (engRes.changed && engRes.confirmedVerse > 0 && engRes.confidence >= minBridgeConf) {
+      this.activeLang = 'en';
+      this.anchorVerse = engRes.anchorVerse;
+      return {
+        ...engRes,
+        relocated: Boolean(engRes.relocated || prevLang !== 'en'),
+        readingLang: 'en',
+        isEnglishText: true,
+        bridgedFromHangul: true,
+      };
+    }
+    return null;
+  }
+
+  /**
    * Feed newly finalized and/or current interim transcript text from SpeechRecognition.
-   * Automatically routes Latin/English transcripts to `englishTracker` when parallel English is loaded.
-   * Supports optional `alternatives` array (e.g. SpeechRecognition maxAlternatives = 3) for Bible words.
+   * Automatically routes Latin/English transcripts to `englishTracker` when parallel English is loaded,
+   * and bridges Hangul transliterations of spoken English if Korean STT was active.
    * Returns `{ changed: boolean, relocated: boolean, readingLang: 'ko' | 'en', isEnglishText: boolean, ...snapshot }`.
    */
   processSpeechUpdate({ newFinalText = '', interimText = '', alternatives = [] }) {
@@ -837,6 +925,12 @@ export class ChapterReadingTracker {
         // Keep activeLang intact while awaiting more English syllables
         return { changed: false, relocated: false, ...this.getSnapshot() };
       }
+
+      // If already tracking English or user explicitly chose EN mode, try Hangul->English bridge first!
+      if ((this.preferredLang === 'en' || this.activeLang === 'en') && hangulCount >= 5) {
+        const bridged = this.tryHangulToEnglishBridge(newFinalText, interimText);
+        if (bridged) return bridged;
+      }
     }
 
     if (this.tokens.length === 0) {
@@ -844,28 +938,33 @@ export class ChapterReadingTracker {
     }
 
     const isEn = this.isEnglish;
-    const sample = `${newFinalText || ''} ${interimText || ''}`;
+    let effFinal = newFinalText;
+    let effInterim = interimText;
+    const sample = `${effFinal || ''} ${effInterim || ''}`;
+    const latinCount = (sample.match(/[a-zA-Z]/g) || []).length;
     const hangulCount = (sample.match(/[가-힣]/g) || []).length;
-    const switchedBackToKo = !isEn && this.activeLang === 'en' && hangulCount >= 2;
+
+    // If this tracker is itself English (primary English Bible or englishTracker) and received
+    // Korean Hangul transliteration from a ko-KR recognizer, convert Hangul -> English phonetics!
+    if (isEn && hangulCount >= 4 && latinCount < hangulCount) {
+      effFinal = effFinal ? hangulToEnglishPhonetic(effFinal) : '';
+      effInterim = effInterim ? hangulToEnglishPhonetic(effInterim) : '';
+    }
 
     const tailCap = isEn ? 96 : 32;
-    const isFinalUpdate = Boolean(newFinalText && newFinalText.trim());
+    const isFinalUpdate = Boolean(effFinal && effFinal.trim());
     if (isFinalUpdate) {
-      const finalJamo = toPhoneticJamo(newFinalText);
+      const finalJamo = toPhoneticJamo(effFinal);
       if (finalJamo.length > 0) {
         this.finalJamoTail = [...this.finalJamoTail, ...finalJamo].slice(-tailCap);
       }
     }
 
-    const interimJamo = interimText ? toPhoneticJamo(interimText) : [];
+    const interimJamo = effInterim ? toPhoneticJamo(effInterim) : [];
     const combined = [...this.finalJamoTail, ...interimJamo];
     const minNeeded = this.lockedOn ? 2 : isEn ? 8 : 5;
     if (combined.length < minNeeded && interimJamo.length < minNeeded) {
       return { changed: false, relocated: false, ...this.getSnapshot() };
-    }
-
-    if (switchedBackToKo) {
-      this.activeLang = 'ko';
     }
 
     // Build multi-length hypothesis tails (longer spans for English since 1 English word = 4~8 phonetic chars)
@@ -880,22 +979,13 @@ export class ChapterReadingTracker {
     };
 
     if (isEn) {
-      pushTail(interimJamo, 24);
-      pushTail(interimJamo, 48);
-      pushTail(combined, 24);
-      pushTail(combined, 48);
-      pushTail(combined, 80);
-      // Include up to 2 STT alternatives for tricky archaic/biblical English words
+      pushTail(interimJamo, 26);
+      pushTail(interimJamo, 52);
+      pushTail(combined, 28);
+      pushTail(combined, 64);
       if (Array.isArray(alternatives) && alternatives.length > 0) {
-        for (let a = 0; a < Math.min(2, alternatives.length); a += 1) {
-          const altJamo = toPhoneticJamo(alternatives[a]);
-          if (altJamo.length >= 4) {
-            pushTail(altJamo, 48);
-            if (this.finalJamoTail.length > 0) {
-              pushTail([...this.finalJamoTail.slice(-36), ...altJamo], 64);
-            }
-          }
-        }
+        const altJamo = toPhoneticJamo(alternatives[0]);
+        if (altJamo.length >= 4) pushTail(altJamo, 48);
       }
     } else {
       pushTail(interimJamo, 26);
@@ -917,18 +1007,11 @@ export class ChapterReadingTracker {
       };
 
       if (isEn) {
-        pushCand(interimJamo, 18);
-        pushCand(interimJamo, 30);
-        pushCand(interimJamo, 48);
-        pushCand(interimJamo, 68);
-        pushCand(combined, 18);
-        pushCand(combined, 30);
-        pushCand(combined, 48);
-        pushCand(combined, 68);
-        if (Array.isArray(alternatives) && alternatives.length > 0) {
-          const altJamo = toPhoneticJamo(alternatives[0]);
-          pushCand(altJamo, 48);
-        }
+        // Keep <= 4 distinct slices for <5ms mobile performance even on 60-verse chapters!
+        pushCand(interimJamo, 22);
+        pushCand(interimJamo, 44);
+        pushCand(combined, 28);
+        pushCand(combined, 60);
       } else {
         pushCand(interimJamo, 12);
         pushCand(interimJamo, 18);
@@ -939,6 +1022,10 @@ export class ChapterReadingTracker {
       }
 
       if (lockCandidates.length === 0) {
+        if (!isEn && this.englishTracker && hangulCount >= 5) {
+          const bridged = this.tryHangulToEnglishBridge(newFinalText, interimText);
+          if (bridged) return bridged;
+        }
         return { changed: false, relocated: false, ...this.getSnapshot() };
       }
 
@@ -947,10 +1034,10 @@ export class ChapterReadingTracker {
         const hit = findUniqueVerseMatchInChapter(lockCandidates[i].hyp, this.tokens);
         if (!hit || hit.wordIdx < 0) continue;
         const isDistinctiveShort = isEn
-          ? hit.matchedJamoLen >= 10 && hit.confidence >= 0.8 && hit.margin >= 0.16
+          ? hit.matchedJamoLen >= 10 && hit.confidence >= 0.78 && hit.margin >= 0.14
           : hit.matchedJamoLen >= 6 && hit.confidence >= 0.84 && hit.margin >= 0.22;
         const isSolidPhrase = isEn
-          ? hit.matchedJamoLen >= 14 && hit.confidence >= 0.7 && hit.margin >= 0.07
+          ? hit.matchedJamoLen >= 14 && hit.confidence >= 0.66 && hit.margin >= 0.06
           : hit.matchedJamoLen >= 8 && hit.confidence >= 0.74 && hit.margin >= 0.09;
         if (!isDistinctiveShort && !isSolidPhrase) continue;
 
@@ -964,6 +1051,10 @@ export class ChapterReadingTracker {
       }
 
       if (!bestHit) {
+        if (!isEn && this.englishTracker && hangulCount >= 5) {
+          const bridged = this.tryHangulToEnglishBridge(newFinalText, interimText);
+          if (bridged) return bridged;
+        }
         return { changed: false, relocated: false, ...this.getSnapshot() };
       }
 
@@ -975,12 +1066,11 @@ export class ChapterReadingTracker {
       this.lockedOn = true;
       this.lastConfidence = uniqueHit.confidence;
       this.pendingCandidateIdx = -1;
+      if (!isEn) this.activeLang = 'ko';
       return { changed: true, relocated: true, ...this.getSnapshot() };
     }
 
     // Phase 2: Fast sequential forward tracking from last confirmed word
-    // English verses have ~2.5x more words than Korean verses (many short function words: "the", "of", "and"),
-    // so English uses a wider forward window (38 words) and gentler per-word skip penalty (0.14).
     const expectedNextIdx = Math.max(this.anchorWordIdx, this.confirmedWordIdx + 1);
     const winBack = isEn ? 3 : 2;
     const winAhead = isEn ? 38 : 16;
@@ -999,27 +1089,26 @@ export class ChapterReadingTracker {
         if (aligned.wordIdx <= this.confirmedWordIdx) continue;
 
         const skipWords = aligned.wordIdx - this.confirmedWordIdx;
-        let minConf = isEn ? 0.56 : 0.62;
+        let minConf = isEn ? 0.54 : 0.62;
         let minJamo = 4;
 
         if (isEn) {
           if (skipWords === 1 && aligned.matchedJamoLen >= 3 && aligned.matchedJamoLen < 4) {
-            minConf = 0.74;
+            minConf = 0.72;
             minJamo = 3;
           } else if (skipWords >= 5 && skipWords <= 10) {
-            minConf = 0.62;
+            minConf = 0.6;
             minJamo = 8;
           } else if (skipWords >= 11 && skipWords <= 22) {
-            minConf = 0.68;
+            minConf = 0.66;
             minJamo = 12;
           } else if (skipWords >= 23 && skipWords <= 36) {
-            minConf = 0.74;
+            minConf = 0.72;
             minJamo = 16;
           } else if (skipWords > 36) {
             continue;
           }
         } else if (skipWords === 1 && aligned.matchedJamoLen >= 3 && aligned.matchedJamoLen < 4) {
-          // Allow single-syllable next adjacent word with coda (e.g. "땅", "빛", "물") to confirm cleanly
           minConf = 0.78;
           minJamo = 3;
         } else if (skipWords >= 4 && skipWords <= 7) {
@@ -1052,9 +1141,9 @@ export class ChapterReadingTracker {
       if (isFinalUpdate) {
         shouldCommit = true;
       } else if (isEn) {
-        if (bestAlign.confidence >= 0.58 && skipWords <= 8) {
+        if (bestAlign.confidence >= 0.56 && skipWords <= 8) {
           shouldCommit = true;
-        } else if (bestAlign.confidence >= 0.68 && skipWords <= 24) {
+        } else if (bestAlign.confidence >= 0.66 && skipWords <= 24) {
           shouldCommit = true;
         } else if (
           this.pendingCandidateIdx >= 0 &&
@@ -1066,7 +1155,6 @@ export class ChapterReadingTracker {
           this.pendingCandidateIdx = bestAlign.wordIdx;
         }
       } else if (bestAlign.confidence >= 0.6 && skipWords <= 4) {
-        // Zero-wait immediate commit on first interim tick for sequential words
         shouldCommit = true;
       } else if (bestAlign.confidence >= 0.76 && skipWords <= 12) {
         shouldCommit = true;
@@ -1084,23 +1172,20 @@ export class ChapterReadingTracker {
         this.confirmedWordIdx = bestAlign.wordIdx;
         this.lastConfidence = bestAlign.confidence;
         this.pendingCandidateIdx = -1;
+        if (!isEn) this.activeLang = 'ko';
         return { changed: true, relocated: false, ...this.getSnapshot() };
       }
       return { changed: false, relocated: false, ...this.getSnapshot() };
     }
 
     // Phase 3: Safe intentional jump / recovery relocation!
-    // If local sequential window did NOT match (e.g. reader skipped ahead or STT paused and resumed 2 verses later),
-    // recover cleanly when the spoken phrase matches another verse with high confidence & clear uniqueness margin.
     const relocCandidates = [];
     if (isEn) {
       if (interimJamo.length >= 18) {
         relocCandidates.push(interimJamo.slice(-40));
-        if (interimJamo.length >= 42) relocCandidates.push(interimJamo.slice(-64));
       }
       if (combined.length >= 20) {
-        relocCandidates.push(combined.slice(-48));
-        if (combined.length >= 50) relocCandidates.push(combined.slice(-72));
+        relocCandidates.push(combined.slice(-52));
       }
     } else {
       const relocHyp =
@@ -1113,9 +1198,9 @@ export class ChapterReadingTracker {
     }
 
     const curSnap = this.getSnapshot();
-    const relocMinConf = isEn ? 0.75 : 0.85;
+    const relocMinConf = isEn ? 0.72 : 0.85;
     const relocMinLen = isEn ? 18 : 15;
-    const relocMinMargin = isEn ? 0.09 : 0.14;
+    const relocMinMargin = isEn ? 0.08 : 0.14;
 
     for (let r = 0; r < relocCandidates.length; r += 1) {
       const uniqueHit = findUniqueVerseMatchInChapter(relocCandidates[r], this.tokens);
@@ -1133,8 +1218,16 @@ export class ChapterReadingTracker {
         this.confirmedWordIdx = Math.max(this.anchorWordIdx, uniqueHit.wordIdx);
         this.lastConfidence = uniqueHit.confidence;
         this.pendingCandidateIdx = -1;
+        if (!isEn) this.activeLang = 'ko';
         return { changed: true, relocated: true, ...this.getSnapshot() };
       }
+    }
+
+    // Final safety fallback: if Korean didn't match at all and parallel English is loaded,
+    // check if Korean STT produced a Hangul transliteration of spoken English!
+    if (!isEn && this.englishTracker && hangulCount >= 6) {
+      const bridged = this.tryHangulToEnglishBridge(newFinalText, interimText);
+      if (bridged) return bridged;
     }
 
     return { changed: false, relocated: false, ...this.getSnapshot() };

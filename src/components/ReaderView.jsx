@@ -1116,7 +1116,36 @@ export default function ReaderView({
                       {settings.parallelMode && secText && (
                         <div className="verse-parallel-second">
                           <span className="verse-parallel-label">{secondaryTranslationName}</span>
-                          <span>{secText}</span>
+                          <span>
+                            {(() => {
+                              const useSecHighlight =
+                                (!settings.englishOverlay || settings.englishOverlay === 'none') &&
+                                settings.readingTextHighlight !== false &&
+                                readingSync &&
+                                readingSync.confirmedVerse > 0 &&
+                                readingSync.readingLang === 'en';
+                              if (!useSecHighlight) return secText;
+                              const anchorV = readingSync.anchorVerse || 1;
+                              if (vNum >= anchorV && vNum < readingSync.confirmedVerse) {
+                                return <span className="reading-confirmed-bold">{secText}</span>;
+                              }
+                              if (
+                                vNum === readingSync.confirmedVerse &&
+                                readingSync.confirmedCharEnd > 0
+                              ) {
+                                const cut = Math.min(secText.length, readingSync.confirmedCharEnd);
+                                return (
+                                  <>
+                                    <span className="reading-confirmed-bold">
+                                      {secText.slice(0, cut)}
+                                    </span>
+                                    {secText.slice(cut)}
+                                  </>
+                                );
+                              }
+                              return secText;
+                            })()}
+                          </span>
                         </div>
                       )}
 
