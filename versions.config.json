@@ -1,7 +1,13 @@
 {
-  "latestVersion": "v62",
-  "latestSummary": "Gemini API 최신 활성 Flash 모델(gemini-3.5-flash 등) 자동 탐지 및 폴백 적용으로 산호세 새누리교회 유튜브 설교 AI 자동 요약 정상화",
+  "latestVersion": "v63",
+  "latestSummary": "장시간 주일예배 설교 영상을 Gemini가 빠르고 안정적으로 요약하도록 저해상도·0.1fps 샘플링 적용 및 실시간 스트리밍 중 영상 자동 건너뛰기 개선",
   "archived": [
+    {
+      "id": "v62",
+      "commit": "0ba0574",
+      "label": "v62",
+      "summary": "Gemini API 최신 활성 Flash 모델(gemini-3.5-flash 등) 자동 탐지 및 폴백 적용으로 산호세 새누리교회 유튜브 설교 AI 자동 요약 정상화"
+    },
     {
       "id": "v61",
       "commit": "674e1a7",

@@ -410,14 +410,17 @@ export async function summarizeYouTubeWithGemini(
           contents: [
             {
               parts: [
-                { fileData: { fileUri: videoUrl } },
+                {
+                  fileData: { fileUri: videoUrl },
+                  videoMetadata: { fps: 0.1 },
+                },
                 { text: prompt },
               ],
             },
           ],
           generationConfig: {
             responseMimeType: 'application/json',
-            temperature: 0.2,
+            mediaResolution: 'MEDIA_RESOLUTION_LOW',
           },
         }),
       });
@@ -426,14 +429,18 @@ export async function summarizeYouTubeWithGemini(
         try {
           const errJson = await res.json();
           if (errJson?.error?.message) {
-            detail = `${normalizedModel} HTTP ${res.status}: ${String(errJson.error.message).slice(0, 120)}`;
+            detail = `${normalizedModel} HTTP ${res.status}: ${String(errJson.error.message).slice(0, 140)}`;
           }
         } catch {
           // Ignore parse error
         }
         lastError = detail;
-        // Try next candidate model on 404/400/429
-        if (res.status === 404 || res.status === 400 || res.status === 429) continue;
+        // Live/upcoming/untranscoded YouTube stream cannot be processed by ANY model — don't waste retries
+        if (/cannot be processed|no supported video format|not found|private/i.test(detail)) {
+          return { summary: null, error: detail, unprocessable: true };
+        }
+        // Try next candidate model on 404/429/503
+        if (res.status === 404 || res.status === 429 || res.status === 503) continue;
         return { summary: null, error: detail };
       }
       const data = await res.json();
@@ -1271,18 +1278,23 @@ async function main() {
           continue;
         }
         if (hasGeminiKey && geminiBudget > 0 && s.videoUrl) {
-          const { summary: aiSum, error: aiErr } = await summarizeYouTubeWithGemini(s.videoUrl, {
-            title: s.title,
-            passageRef: s.passageRef,
-            modelCandidates: geminiModels,
-          });
-          geminiBudget -= 1;
+          const { summary: aiSum, error: aiErr, model: usedModel, unprocessable } =
+            await summarizeYouTubeWithGemini(s.videoUrl, {
+              title: s.title,
+              passageRef: s.passageRef,
+              modelCandidates: geminiModels,
+            });
+          if (!unprocessable) geminiBudget -= 1;
           if (aiSum && aiSum.points.length > 0) {
             s.summary = aiSum;
             aiSummaryCount += 1;
+            console.log(`[Gemini] OK ${s.videoId} (${s.date}) via ${usedModel} (${aiSum.points.length} pts)`);
             continue;
           }
-          if (aiErr) failReasons.push(`${s.videoId}:gemini:${aiErr}`);
+          if (aiErr) {
+            console.log(`[Gemini] SKIP ${s.videoId} (${s.date}): ${aiErr}`);
+            failReasons.push(`${s.videoId}:${aiErr}`);
+          }
         }
         if (s.videoId && ytBlockedCount < 2) {
           const cap = await fetchYouTubeTranscript(s.videoId);
