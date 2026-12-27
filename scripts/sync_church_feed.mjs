@@ -137,7 +137,11 @@ function decodeHtmlEntities(str) {
 }
 
 function stripTags(html) {
-  return decodeHtmlEntities(String(html || '').replace(/<[^>]+>/g, ' '))
+  const withoutHiddenBlocks = String(html || '')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<(style|script|svg|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ');
+  return decodeHtmlEntities(withoutHiddenBlocks.replace(/<[^>]+>/g, ' '))
+    .replace(/(?:\.css-[a-z0-9_-]+|@media)[^{]*\{[^}]*\}/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -348,21 +352,44 @@ export function parseChurchCenterEventsHtml(html) {
   while ((m = linkRegex.exec(html)) !== null) {
     const relHref = m[1];
     const eventId = m[2];
-    const innerHtml = m[3];
+    const innerHtml = m[3]
+      .replace(/<!--[\s\S]*?-->/g, ' ')
+      .replace(/<(style|script|svg|noscript)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+      .replace(/<img[^>]*>/gi, ' ');
     if (seen.has(eventId)) continue;
 
     // Extract clean text fragments inside the anchor card
     const textChunks = innerHtml
-      .replace(/<img[^>]*>/gi, ' ')
       .split(/<\/(?:div|span|p|h1|h2|h3|h4|li)>/i)
       .map((part) => stripTags(part))
-      .filter((part) => part && !/^Featured$/i.test(part));
+      .filter(
+        (part) =>
+          part &&
+          !/^(Featured|Open|Registration\s+Open)$/i.test(part) &&
+          !/[{}]|^\.css-|^@media/i.test(part)
+      );
 
-    const title = textChunks[0] || stripTags(innerHtml);
-    if (!title || title.length < 3 || /^All Categories/i.test(title)) continue;
+    const isLikelyDateChunk = (chunk) =>
+      /^(?:\d{1,2}\s*[-–]\s*\d{1,2}\s+)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,4}/i.test(
+        chunk
+      ) ||
+      /^\d{1,2}(?:\s*[-–]\s*\d{1,2})?\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{4}$/i.test(
+        chunk
+      );
+
+    const title =
+      textChunks.find((c) => !isLikelyDateChunk(c)) || textChunks[0] || stripTags(innerHtml);
+    if (!title || title.length < 3 || /^All Categories/i.test(title) || /[{}]|^\.css-/i.test(title)) {
+      continue;
+    }
 
     seen.add(eventId);
-    const datePart = textChunks.find((c, idx) => idx > 0 && /\d{4}|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec/i.test(c)) || '';
+    const datePart =
+      textChunks.find(
+        (c) =>
+          c !== title &&
+          /\b(202\d|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/i.test(c)
+      ) || '';
     const deadlineDate = parseDateToIso(datePart);
 
     programs.push({
@@ -392,9 +419,14 @@ export function parseNcbcSundayHtml(html) {
   // Extract Squarespace page content text blocks cleanly
   const mainMatch = html.match(/<main[\s\S]*?<\/main>/i) || [html];
   const bodyHtml = mainMatch[0];
+  const plainBody = stripTags(bodyHtml);
 
-  // Extract bulletin date (e.g. "12.20.26" or "12/27/26")
-  const dateMatch = stripTags(bodyHtml).match(/\b(0?\d|1[0-2])[./](0?\d|[12]\d|3[01])[./](2\d)\b/);
+  // Prefer the bulletin date right after "Welcome to Sunday Worship" (e.g. "12.20.26")
+  const headerDateMatch = plainBody.match(
+    /Welcome to Sunday Worship[\s\S]{0,80}?\b(0?\d|1[0-2])[./](0?\d|[12]\d|3[01])[./](2\d)\b/i
+  );
+  const fallbackDateMatch = plainBody.match(/\b(0?\d|1[0-2])[./](0?\d|[12]\d|3[01])[./](2\d)\b/);
+  const dateMatch = headerDateMatch || fallbackDateMatch;
   const bulletinDate = dateMatch
     ? `20${dateMatch[3]}-${String(dateMatch[1]).padStart(2, '0')}-${String(dateMatch[2]).padStart(2, '0')}`
     : new Date().toISOString().slice(0, 10);
@@ -511,7 +543,11 @@ async function main() {
     if (ccPrograms.length > 0) {
       programs = ccPrograms;
       sources.churchCenter = { ok: true, count: ccPrograms.length, syncedAt: nowIso };
-      console.log(`[ChurchCenter] Synced ${ccPrograms.length} open programs`);
+      console.log(
+        `[ChurchCenter] Synced ${ccPrograms.length} open programs: ${ccPrograms
+          .map((p) => `${p.title} (${p.eventDate || '상시'})`)
+          .join(' | ')}`
+      );
     } else {
       sources.churchCenter = { ok: false, note: 'No event cards parsed', syncedAt: nowIso };
     }
@@ -532,7 +568,12 @@ async function main() {
         bulletinDate,
         syncedAt: nowIso,
       };
-      console.log(`[NCBC Bulletin] Synced ${ncbcNews.length} announcements (${bulletinDate})`);
+      console.log(
+        `[NCBC Bulletin] Synced ${ncbcNews.length} announcements (${bulletinDate}): ${ncbcNews
+          .slice(0, 4)
+          .map((n) => n.title)
+          .join(' | ')}`
+      );
     } else {
       sources.ncbcBulletin = { ok: false, note: 'No announcements parsed', syncedAt: nowIso };
     }

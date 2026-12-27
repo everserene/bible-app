@@ -1,7 +1,13 @@
 {
-  "latestVersion": "v57",
-  "latestSummary": "산호세 새누리교회 소식·프로그램 신청·최신 설교 자동 업데이트(GitHub Actions 매일 2회 YouTube @Saenurifamily · Church Center 행사 신청 · NCBC 주일 주보 자동 수집 + 앱 진입 시 자동 동기화·수동 새로고침 및 개인 메모/완료 상태 보존)",
+  "latestVersion": "v58",
+  "latestSummary": "Church Center 행사 카드 파싱 시 인라인 CSS(<style>) 코드가 제목·일정에 노출되던 문제 수정 및 NCBC 주일 주보 날짜 정확도 개선",
   "archived": [
+    {
+      "id": "v57",
+      "commit": "ea94e34",
+      "label": "v57",
+      "summary": "산호세 새누리교회 소식·프로그램 신청·최신 설교 자동 업데이트(GitHub Actions 매일 2회 YouTube @Saenurifamily · Church Center 행사 신청 · NCBC 주일 주보 자동 수집 + 앱 진입 시 자동 동기화·수동 새로고침 및 개인 메모/완료 상태 보존)"
+    },
     {
       "id": "v56",
       "commit": "c596792",
