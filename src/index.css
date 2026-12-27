@@ -4187,6 +4187,17 @@ body.spen-mode-no-select *,
   color: var(--text-muted);
 }
 
+.church-sync-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--accent);
+  font-weight: 600;
+  opacity: 0.9;
+}
+
 .church-hero-actions {
   display: flex;
   align-items: center;
@@ -4683,6 +4694,14 @@ body.spen-mode-no-select *,
 .church-pill.accent {
   background-color: var(--accent-soft);
   color: var(--accent);
+}
+
+.church-pill.auto {
+  background-color: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  font-size: 10.5px;
+  padding: 1px 6px;
 }
 
 .church-date {

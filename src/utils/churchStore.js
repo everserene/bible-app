@@ -136,16 +136,26 @@ export function loadChurchHubData(profileId = 'default', churchId = DEFAULT_CHUR
   try {
     const raw = window.localStorage.getItem(churchHubStorageKey(profileId));
     if (!raw) {
-      return buildInitialHubData(churchId);
+      return {
+        ...buildInitialHubData(churchId),
+        dismissedIds: [],
+        lastSyncedAt: '',
+      };
     }
     const parsed = JSON.parse(raw);
     return {
       sermons: Array.isArray(parsed.sermons) ? parsed.sermons : [],
       news: Array.isArray(parsed.news) ? parsed.news : [],
       programs: Array.isArray(parsed.programs) ? parsed.programs : [],
+      dismissedIds: Array.isArray(parsed.dismissedIds) ? parsed.dismissedIds : [],
+      lastSyncedAt: typeof parsed.lastSyncedAt === 'string' ? parsed.lastSyncedAt : '',
     };
   } catch {
-    return buildInitialHubData(churchId);
+    return {
+      ...buildInitialHubData(churchId),
+      dismissedIds: [],
+      lastSyncedAt: '',
+    };
   }
 }
 
@@ -157,12 +167,128 @@ export function saveChurchHubData(profileId = 'default', data) {
         sermons: Array.isArray(data?.sermons) ? data.sermons : [],
         news: Array.isArray(data?.news) ? data.news : [],
         programs: Array.isArray(data?.programs) ? data.programs : [],
+        dismissedIds: Array.isArray(data?.dismissedIds) ? data.dismissedIds.slice(-120) : [],
+        lastSyncedAt: typeof data?.lastSyncedAt === 'string' ? data.lastSyncedAt : '',
         updatedAt: Date.now(),
       })
     );
   } catch {
     // Ignore storage quota errors
   }
+}
+
+/**
+ * Fetch the auto-synced public church feed JSON published by GitHub Actions
+ * (e.g. `./data/church-feed-saenuri-sj.json`). Returns null if church has no auto feed or offline.
+ */
+export async function fetchChurchAutoFeed(churchId = DEFAULT_CHURCH_ID) {
+  if (!churchId || churchId === 'custom') return null;
+  const safeId = String(churchId).replace(/[^a-z0-9_-]/gi, '');
+  if (!safeId) return null;
+  try {
+    const res = await fetch(`./data/church-feed-${safeId}.json?t=${Date.now()}`, {
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    if (!json || typeof json !== 'object' || json.offline) return null;
+    return json;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Non-destructively merge an auto-synced church feed into the user's local Church Hub data:
+ * - Preserves ALL user-created items, user edits (`editedByUser`), sermon notes, program `status`
+ *   (`applied`), news `read`/`pinned` flags, and user-deleted feed items (`dismissedIds`).
+ * - Automatically retires initial `seed_saenuri_*` placeholders once live synced items arrive.
+ */
+export function mergeChurchFeedIntoHubData(currentData, feed) {
+  const curr = currentData || { sermons: [], news: [], programs: [], dismissedIds: [] };
+  if (!feed || typeof feed !== 'object') {
+    return { nextData: curr, addedCount: 0, updatedCount: 0 };
+  }
+
+  const dismissed = new Set(Array.isArray(curr.dismissedIds) ? curr.dismissedIds : []);
+  let addedCount = 0;
+  let updatedCount = 0;
+
+  const mergeList = (existingList, incomingList, seedPrefix, preserveUserFields) => {
+    const incoming = Array.isArray(incomingList) ? incomingList : [];
+    const hasRealIncoming = incoming.length > 0;
+    const byId = new Map();
+
+    // Keep user items & existing synced items (drop untouched initial placeholder seeds once real feed loads)
+    (Array.isArray(existingList) ? existingList : []).forEach((item) => {
+      if (!item?.id) return;
+      if (hasRealIncoming && item.id.startsWith(seedPrefix) && !item.editedByUser) {
+        return;
+      }
+      byId.set(item.id, item);
+    });
+
+    incoming.forEach((inc) => {
+      if (!inc?.id || dismissed.has(inc.id)) return;
+      const prev = byId.get(inc.id);
+      if (!prev) {
+        byId.set(inc.id, { ...inc, autoSynced: true });
+        addedCount += 1;
+      } else if (!prev.editedByUser) {
+        const merged = {
+          ...inc,
+          ...preserveUserFields(prev, inc),
+          autoSynced: true,
+        };
+        if (JSON.stringify(merged) !== JSON.stringify(prev)) {
+          updatedCount += 1;
+        }
+        byId.set(inc.id, merged);
+      }
+    });
+
+    return Array.from(byId.values());
+  };
+
+  const nextSermons = mergeList(
+    curr.sermons,
+    feed.sermons,
+    'seed_saenuri_sermon_',
+    (prev, inc) => ({
+      notes: prev.notes && prev.notes.trim() ? prev.notes : inc.notes || '',
+      passageRef: prev.passageRef && prev.passageRef.trim() ? prev.passageRef : inc.passageRef || '',
+    })
+  );
+
+  const nextPrograms = mergeList(
+    curr.programs,
+    feed.programs,
+    'seed_saenuri_prog_',
+    (prev, inc) => ({
+      status: prev.status || inc.status || 'planned',
+      note: prev.note && prev.note !== inc.note && prev.editedByUser ? prev.note : inc.note || prev.note || '',
+    })
+  );
+
+  const nextNews = mergeList(
+    curr.news,
+    feed.news,
+    'seed_saenuri_news_',
+    (prev, inc) => ({
+      read: Boolean(prev.read),
+      pinned: typeof prev.pinned === 'boolean' ? prev.pinned : Boolean(inc.pinned),
+    })
+  );
+
+  const nextData = {
+    sermons: nextSermons,
+    programs: nextPrograms,
+    news: nextNews,
+    dismissedIds: Array.from(dismissed),
+    lastSyncedAt: feed.syncedAt || new Date().toISOString(),
+  };
+
+  return { nextData, addedCount, updatedCount };
 }
 
 /**

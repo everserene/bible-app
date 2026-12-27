@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'bible-nkrv-shell-';
-const CACHE_NAME = 'bible-nkrv-shell-v56';
+const CACHE_NAME = 'bible-nkrv-shell-v57';
 const FONT_CACHE_NAME = 'bible-nkrv-fonts-v1';
 const HYMN_AUDIO_CACHE_NAME = 'bible-nkrv-hymn-audio-v1';
 
@@ -132,6 +132,32 @@ self.addEventListener('fetch', (event) => {
             { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
           );
         }
+      })
+    );
+    return;
+  }
+
+  // Auto-synced church feed JSON (/data/church-feed-*.json): network-first with offline cache fallback
+  if (url.pathname.includes('/data/church-feed-')) {
+    event.respondWith(
+      caches.open(CACHE_NAME).then(async (cache) => {
+        const cleanKey = `${url.origin}${url.pathname}`;
+        try {
+          const networkRes = await fetchWithTimeout(request, 3500);
+          if (networkRes && networkRes.ok) {
+            cache.put(cleanKey, networkRes.clone()).catch(() => {});
+            return networkRes;
+          }
+        } catch {
+          // Offline or timeout: fall back to cached feed below
+        }
+        return (
+          (await cache.match(cleanKey)) ||
+          new Response(JSON.stringify({ offline: true }), {
+            status: 503,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        );
       })
     );
     return;

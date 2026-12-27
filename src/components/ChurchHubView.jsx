@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -17,6 +17,7 @@ import {
   NotebookPen,
   Pin,
   Plus,
+  RefreshCw,
   Search,
   Settings,
   Trash2,
@@ -31,8 +32,10 @@ import {
   PROGRAM_CATEGORIES,
   SERVICE_TYPES,
   countUrgentProgramDeadlines,
+  fetchChurchAutoFeed,
   getDeadlineMeta,
   loadChurchHubData,
+  mergeChurchFeedIntoHubData,
   resolveProfileChurch,
   saveChurchHubData,
 } from '../utils/churchStore';
@@ -57,6 +60,14 @@ function formatParsedRef(range) {
 
 function makeId(prefix) {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function formatSyncTime(isoString) {
+  if (!isoString) return '';
+  const d = new Date(isoString);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 export default function ChurchHubView({
@@ -119,17 +130,92 @@ export default function ChurchHubView({
   const importInputRef = useRef(null);
   const programsSectionRef = useRef(null);
   const highlightTimerRef = useRef(null);
+  const hubDataRef = useRef(hubData);
+  const mountedRef = useRef(true);
   const [highlightedProgramId, setHighlightedProgramId] = useState('');
   const [scrollToProgramNonce, setScrollToProgramNonce] = useState(0);
+  const [syncingFeed, setSyncingFeed] = useState(false);
 
-  const commitHubData = (updater) => {
-    setHubData((prev) => {
-      const next = typeof updater === 'function' ? updater(prev) : updater;
-      saveChurchHubData(activeProfileId, next);
-      onUrgentCountChange?.(countUrgentProgramDeadlines(next.programs));
-      return next;
+  const hasAutoFeed = church.id !== 'custom';
+
+  useEffect(() => {
+    hubDataRef.current = hubData;
+  }, [hubData]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const commitHubData = useCallback(
+    (updater) => {
+      setHubData((prev) => {
+        const next = typeof updater === 'function' ? updater(prev) : updater;
+        hubDataRef.current = next;
+        saveChurchHubData(activeProfileId, next);
+        onUrgentCountChange?.(countUrgentProgramDeadlines(next.programs));
+        return next;
+      });
+    },
+    [activeProfileId, onUrgentCountChange]
+  );
+
+  const applyAutoFeedResult = useCallback(
+    (feed, manual) => {
+      if (!feed) {
+        if (manual) {
+          onNotify?.('오프라인 상태이거나 교회 소식 피드를 불러오지 못했습니다.');
+        }
+        return;
+      }
+      const { addedCount, updatedCount } = mergeChurchFeedIntoHubData(hubDataRef.current, feed);
+      commitHubData((prev) => mergeChurchFeedIntoHubData(prev, feed).nextData);
+      if (manual) {
+        if (addedCount > 0 || updatedCount > 0) {
+          const parts = [];
+          if (addedCount > 0) parts.push(`신규 ${addedCount}건`);
+          if (updatedCount > 0) parts.push(`갱신 ${updatedCount}건`);
+          onNotify?.(`최신 교회 소식·프로그램·설교를 동기화했습니다 (${parts.join(', ')}).`);
+        } else {
+          onNotify?.('이미 최신 교회 소식·설교 상태입니다.');
+        }
+      } else if (addedCount > 0) {
+        onNotify?.(`새 교회 소식·설교 ${addedCount}건을 자동으로 업데이트했습니다.`);
+      }
+    },
+    [commitHubData, onNotify]
+  );
+
+  const handleManualSyncFeed = useCallback(async () => {
+    if (!hasAutoFeed) {
+      onNotify?.('직접 입력한 교회는 자동 소식 동기화를 지원하지 않습니다.');
+      return;
+    }
+    setSyncingFeed(true);
+    try {
+      const feed = await fetchChurchAutoFeed(church.id);
+      if (!mountedRef.current) return;
+      applyAutoFeedResult(feed, true);
+    } finally {
+      if (mountedRef.current) {
+        setSyncingFeed(false);
+      }
+    }
+  }, [applyAutoFeedResult, church.id, hasAutoFeed, onNotify]);
+
+  useEffect(() => {
+    if (!hasAutoFeed) return undefined;
+    let cancelled = false;
+    fetchChurchAutoFeed(church.id).then((feed) => {
+      if (cancelled || !mountedRef.current) return;
+      applyAutoFeedResult(feed, false);
     });
-  };
+    return () => {
+      cancelled = true;
+    };
+  }, [applyAutoFeedResult, church.id, hasAutoFeed]);
 
   // Parsed live preview for Quick Jump & Sermon Draft
   const parsedQuickJump = useMemo(
@@ -346,7 +432,11 @@ export default function ChurchHubView({
     commitHubData((prev) => ({
       ...prev,
       sermons: editingSermonId
-        ? prev.sermons.map((s) => (s.id === editingSermonId ? { ...s, ...record } : s))
+        ? prev.sermons.map((s) =>
+            s.id === editingSermonId
+              ? { ...s, ...record, createdAt: s.createdAt || record.createdAt, editedByUser: true }
+              : s
+          )
         : [record, ...prev.sermons],
     }));
     setSermonFormOpen(false);
@@ -355,10 +445,18 @@ export default function ChurchHubView({
   };
 
   const handleDeleteSermon = (id) => {
-    commitHubData((prev) => ({
-      ...prev,
-      sermons: prev.sermons.filter((s) => s.id !== id),
-    }));
+    commitHubData((prev) => {
+      const target = prev.sermons.find((s) => s.id === id);
+      const shouldDismiss = target?.autoSynced || String(id).startsWith('auto_');
+      const nextDismissed = shouldDismiss
+        ? Array.from(new Set([...(prev.dismissedIds || []), id]))
+        : prev.dismissedIds || [];
+      return {
+        ...prev,
+        sermons: prev.sermons.filter((s) => s.id !== id),
+        dismissedIds: nextDismissed,
+      };
+    });
     onNotify?.('설교 기록을 삭제했습니다.');
   };
 
@@ -412,7 +510,11 @@ export default function ChurchHubView({
     commitHubData((prev) => ({
       ...prev,
       programs: editingProgramId
-        ? prev.programs.map((p) => (p.id === editingProgramId ? { ...p, ...record } : p))
+        ? prev.programs.map((p) =>
+            p.id === editingProgramId
+              ? { ...p, ...record, createdAt: p.createdAt || record.createdAt, editedByUser: true }
+              : p
+          )
         : [record, ...prev.programs],
     }));
     setProgramFormOpen(false);
@@ -432,10 +534,18 @@ export default function ChurchHubView({
   };
 
   const handleDeleteProgram = (id) => {
-    commitHubData((prev) => ({
-      ...prev,
-      programs: prev.programs.filter((p) => p.id !== id),
-    }));
+    commitHubData((prev) => {
+      const target = prev.programs.find((p) => p.id === id);
+      const shouldDismiss = target?.autoSynced || String(id).startsWith('auto_');
+      const nextDismissed = shouldDismiss
+        ? Array.from(new Set([...(prev.dismissedIds || []), id]))
+        : prev.dismissedIds || [];
+      return {
+        ...prev,
+        programs: prev.programs.filter((p) => p.id !== id),
+        dismissedIds: nextDismissed,
+      };
+    });
     onNotify?.('프로그램 항목을 삭제했습니다.');
   };
 
@@ -487,7 +597,11 @@ export default function ChurchHubView({
     commitHubData((prev) => ({
       ...prev,
       news: editingNewsId
-        ? prev.news.map((n) => (n.id === editingNewsId ? { ...n, ...record, read: n.read } : n))
+        ? prev.news.map((n) =>
+            n.id === editingNewsId
+              ? { ...n, ...record, read: n.read, createdAt: n.createdAt || record.createdAt, editedByUser: true }
+              : n
+          )
         : [record, ...prev.news],
     }));
     setNewsFormOpen(false);
@@ -510,10 +624,18 @@ export default function ChurchHubView({
   };
 
   const handleDeleteNews = (id) => {
-    commitHubData((prev) => ({
-      ...prev,
-      news: prev.news.filter((n) => n.id !== id),
-    }));
+    commitHubData((prev) => {
+      const target = prev.news.find((n) => n.id === id);
+      const shouldDismiss = target?.autoSynced || String(id).startsWith('auto_');
+      const nextDismissed = shouldDismiss
+        ? Array.from(new Set([...(prev.dismissedIds || []), id]))
+        : prev.dismissedIds || [];
+      return {
+        ...prev,
+        news: prev.news.filter((n) => n.id !== id),
+        dismissedIds: nextDismissed,
+      };
+    });
     onNotify?.('교회 소식을 삭제했습니다.');
   };
 
@@ -573,6 +695,7 @@ export default function ChurchHubView({
           return Array.from(map.values());
         };
         return {
+          ...prev,
           sermons: mergeById(prev.sermons, nextSermons),
           news: mergeById(prev.news, nextNews),
           programs: mergeById(prev.programs, nextPrograms),
@@ -662,9 +785,32 @@ export default function ChurchHubView({
                 <span>{church.worshipTimes}</span>
               </div>
             )}
+            {hasAutoFeed && (
+              <div className="church-sync-status">
+                <RefreshCw size={11} className={syncingFeed ? 'spin' : ''} style={{ flexShrink: 0 }} />
+                <span>
+                  {hubData.lastSyncedAt
+                    ? `자동 업데이트 · 마지막 갱신 ${formatSyncTime(hubData.lastSyncedAt)}`
+                    : '자동 업데이트 지원 · 매일 2회 최신 설교·소식·프로그램 반영'}
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="church-hero-actions">
+            {hasAutoFeed && (
+              <button
+                id="church-sync-feed-btn"
+                type="button"
+                className="church-ghost-btn"
+                onClick={handleManualSyncFeed}
+                disabled={syncingFeed}
+                title="교회 최신 설교·프로그램·소식을 지금 다시 불러옵니다"
+              >
+                <RefreshCw size={14} className={syncingFeed ? 'spin' : ''} />
+                <span>{syncingFeed ? '동기화 중...' : '소식 동기화'}</span>
+              </button>
+            )}
             <button
               id="church-change-profile-btn"
               type="button"
@@ -1024,6 +1170,11 @@ export default function ChurchHubView({
                     <div className="church-item-top">
                       <div className="church-item-badges">
                         <span className="church-pill accent">{item.serviceType || '주일예배'}</span>
+                        {item.autoSynced && (
+                          <span className="church-pill auto" title="교회 공식 채널에서 자동 업데이트된 항목입니다">
+                            자동
+                          </span>
+                        )}
                         {item.date && <span className="church-date">{item.date}</span>}
                         {item.preacher && <span className="church-meta-text">{item.preacher}</span>}
                       </div>
@@ -1263,6 +1414,11 @@ export default function ChurchHubView({
                           {isApplied ? '신청 완료' : item.meta.label}
                         </span>
                         <span className="church-pill">{item.category || '기타'}</span>
+                        {item.autoSynced && (
+                          <span className="church-pill auto" title="교회 공식 채널에서 자동 업데이트된 항목입니다">
+                            자동
+                          </span>
+                        )}
                         {item.deadlineDate && (
                           <span className="church-date">마감 {item.deadlineDate}</span>
                         )}
@@ -1483,6 +1639,11 @@ export default function ChurchHubView({
                           </span>
                         )}
                         <span className="church-pill">{item.category || '공지'}</span>
+                        {item.autoSynced && (
+                          <span className="church-pill auto" title="교회 공식 채널에서 자동 업데이트된 항목입니다">
+                            자동
+                          </span>
+                        )}
                         {item.date && <span className="church-date">{item.date}</span>}
                         {!item.read && <span className="church-unread-dot" aria-label="안 읽음" />}
                       </div>

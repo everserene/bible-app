@@ -1,7 +1,13 @@
 {
-  "latestVersion": "v56",
-  "latestSummary": "내 교회 마감 임박 [확인하기] 버튼 클릭 시 프로그램 신청 탭으로 자동 전환·필터 초기화 후 해당 마감 임박 카드 위치로 부드럽게 스크롤 및 강조 표시",
+  "latestVersion": "v57",
+  "latestSummary": "산호세 새누리교회 소식·프로그램 신청·최신 설교 자동 업데이트(GitHub Actions 매일 2회 YouTube @Saenurifamily · Church Center 행사 신청 · NCBC 주일 주보 자동 수집 + 앱 진입 시 자동 동기화·수동 새로고침 및 개인 메모/완료 상태 보존)",
   "archived": [
+    {
+      "id": "v56",
+      "commit": "c596792",
+      "label": "v56",
+      "summary": "내 교회 마감 임박 [확인하기] 버튼 클릭 시 프로그램 신청 탭으로 자동 전환·필터 초기화 후 해당 마감 임박 카드 위치로 부드럽게 스크롤 및 강조 표시"
+    },
     {
       "id": "v55",
       "commit": "757904b",
