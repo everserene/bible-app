@@ -305,10 +305,15 @@ function cleanYouTubeDescription(rawDesc) {
 }
 
 export function buildDescriptionSummary(rawDesc) {
-  const lines = cleanYouTubeDescription(rawDesc).filter((l) => l.length >= 24);
+  const raw = String(rawDesc || '');
+  // Only treat YouTube description as a summary when it explicitly contains a sermon summary/outline section
+  if (!/(?:설교\s*요약|말씀\s*요약|설교\s*개요|Sermon\s*(?:Summary|Notes|Outline))/i.test(raw)) {
+    return null;
+  }
+  const lines = cleanYouTubeDescription(raw).filter(
+    (l) => l.length >= 24 && !/@[a-z0-9.-]+\.[a-z]{2,}/i.test(l)
+  );
   if (lines.length === 0) return null;
-  const joined = lines.join(' ').trim();
-  if (joined.length < 48) return null;
   const points = lines.slice(0, 4).map((text, idx) => ({
     phase: idx === 0 ? '요약' : `핵심 ${idx}`,
     timeSec: null,
@@ -325,18 +330,18 @@ export function buildDescriptionSummary(rawDesc) {
 
 export async function summarizeYouTubeWithGemini(videoUrl, { title = '', passageRef = '' } = {}) {
   const apiKey = String(process.env.GEMINI_API_KEY || '').trim();
-  if (!apiKey || !videoUrl) return null;
+  if (!apiKey || !videoUrl) return { summary: null, error: 'no-key' };
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 45000);
+  const timer = setTimeout(() => ctrl.abort(), 90000);
   try {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
       apiKey
     )}`;
     const prompt = [
       `다음 산호세 새누리교회 설교 영상("${title}", 본문: "${passageRef || '영상 참조'}")의 실제 설교 내용을 한국어로 요약해 주세요.`,
-      '앞부분 찬양/광고/인사는 제외하고 설교 본론만 정리하세요.',
+      '앞부분 찬양/성가대/광고/인사는 제외하고 설교 본론만 정리하세요.',
       '반드시 아래 JSON 형식으로만 답하세요:',
-      '{"keywords":["키워드1","키워드2","키워드3"],"points":[{"phase":"도입","timeLabel":"mm:ss","text":"1~2문장 요약"},{"phase":"핵심 1","timeLabel":"mm:ss","text":"..."},{"phase":"핵심 2","timeLabel":"mm:ss","text":"..."},{"phase":"결론·적용","timeLabel":"mm:ss","text":"..."}]}',
+      '{"keywords":["키워드1","키워드2","키워드3"],"points":[{"phase":"도입","timeLabel":"mm:ss","text":"1~2문장 핵심 요약"},{"phase":"핵심 1","timeLabel":"mm:ss","text":"1~2문장 핵심 요약"},{"phase":"핵심 2","timeLabel":"mm:ss","text":"1~2문장 핵심 요약"},{"phase":"결론·적용","timeLabel":"mm:ss","text":"삶 적용 포함 1~2문장 요약"}]}',
     ].join('\n');
 
     const res = await fetch(endpoint, {
@@ -358,31 +363,55 @@ export async function summarizeYouTubeWithGemini(videoUrl, { title = '', passage
         },
       }),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const errJson = await res.json();
+        if (errJson?.error?.message) detail = `HTTP ${res.status}: ${String(errJson.error.message).slice(0, 120)}`;
+      } catch {
+        // Ignore parse error
+      }
+      return { summary: null, error: detail };
+    }
     const data = await res.json();
     const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    const parsed = JSON.parse(rawText);
-    if (!Array.isArray(parsed?.points) || parsed.points.length === 0) return null;
+    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+    const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : rawText);
+    if (!Array.isArray(parsed?.points) || parsed.points.length === 0) {
+      return { summary: null, error: 'empty-points' };
+    }
 
     const parseSec = (lbl) => {
       const m = String(lbl || '').match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
       if (!m) return null;
-      return m[3] ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : Number(m[1]) * 60 + Number(m[2]);
+      return m[3]
+        ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])
+        : Number(m[1]) * 60 + Number(m[2]);
     };
 
-    return {
-      source: 'gemini_ai',
-      sourceLabel: 'AI 설교 요약',
-      keywords: Array.isArray(parsed.keywords) ? parsed.keywords.slice(0, 4).map(String) : [],
-      points: parsed.points.slice(0, 4).map((p, idx) => ({
+    const points = parsed.points
+      .slice(0, 4)
+      .map((p, idx) => ({
         phase: String(p?.phase || `핵심 ${idx + 1}`),
         timeSec: parseSec(p?.timeLabel),
         timeLabel: String(p?.timeLabel || ''),
         text: String(p?.text || '').trim().slice(0, 220),
-      })).filter((p) => p.text),
+      }))
+      .filter((p) => p.text);
+
+    if (points.length === 0) return { summary: null, error: 'no-valid-points' };
+
+    return {
+      summary: {
+        source: 'gemini_ai',
+        sourceLabel: 'AI 설교 요약',
+        keywords: Array.isArray(parsed.keywords) ? parsed.keywords.slice(0, 4).map(String) : [],
+        points,
+      },
+      error: null,
     };
-  } catch {
-    return null;
+  } catch (err) {
+    return { summary: null, error: err?.name === 'AbortError' ? 'timeout-90s' : err?.message || 'error' };
   } finally {
     clearTimeout(timer);
   }
@@ -1098,7 +1127,17 @@ export function parseNcbcSundayHtml(html) {
   return { news, extraSermons, bulletinDate };
 }
 
-function readExistingFeed() {
+const LIVE_PAGES_FEED_URL = 'https://everserene.github.io/bible-app/data/church-feed-saenuri-sj.json';
+
+async function readExistingFeed() {
+  // Prefer live published feed so previously generated AI summaries are cached across cron runs
+  try {
+    const raw = await fetchTextWithTimeout(`${LIVE_PAGES_FEED_URL}?t=${Date.now()}`, 8000);
+    const parsed = JSON.parse(raw);
+    if (parsed && Array.isArray(parsed.sermons)) return parsed;
+  } catch {
+    // Fall back to committed local seed JSON
+  }
   try {
     if (!fs.existsSync(OUTPUT_PATH)) return null;
     return JSON.parse(fs.readFileSync(OUTPUT_PATH, 'utf8'));
@@ -1108,7 +1147,7 @@ function readExistingFeed() {
 }
 
 async function main() {
-  const existing = readExistingFeed() || {
+  const existing = (await readExistingFeed()) || {
     churchId: 'saenuri-sj',
     churchName: '산호세 새누리교회',
     syncedAt: null,
@@ -1124,7 +1163,7 @@ async function main() {
   const sources = { ...(existing.sources || {}) };
   const nowIso = new Date().toISOString();
 
-  // 1) YouTube Official Sermons Atom RSS + Caption-based Sermon Summaries
+  // 1) YouTube Official Sermons Atom RSS + Gemini AI / Caption Sermon Summaries
   try {
     const prevSermonMap = new Map(
       (Array.isArray(existing.sermons) ? existing.sermons : []).map((s) => [s.id, s])
@@ -1138,10 +1177,13 @@ async function main() {
       let descSummaryCount = 0;
       const failReasons = [];
       const hasGeminiKey = Boolean(String(process.env.GEMINI_API_KEY || '').trim());
-      let geminiBudget = 5;
+      let geminiBudget = 6;
       let ytBlockedCount = 0;
 
       for (const s of ytSermons) {
+        // Keep personal notes blank on auto-synced YouTube sermons (descriptions are church boilerplate)
+        s.notes = '';
+
         const cached = prevSermonMap.get(s.id);
         if (
           cached?.summary &&
@@ -1153,7 +1195,7 @@ async function main() {
           continue;
         }
         if (hasGeminiKey && geminiBudget > 0 && s.videoUrl) {
-          const aiSum = await summarizeYouTubeWithGemini(s.videoUrl, {
+          const { summary: aiSum, error: aiErr } = await summarizeYouTubeWithGemini(s.videoUrl, {
             title: s.title,
             passageRef: s.passageRef,
           });
@@ -1163,6 +1205,7 @@ async function main() {
             aiSummaryCount += 1;
             continue;
           }
+          if (aiErr) failReasons.push(`${s.videoId}:gemini:${aiErr}`);
         }
         if (s.videoId && ytBlockedCount < 2) {
           const cap = await fetchYouTubeTranscript(s.videoId);
@@ -1197,15 +1240,15 @@ async function main() {
         syncedAt: nowIso,
       };
       console.log(
-        `[YouTube] Synced ${ytSermons.length} sermons from @Saenurifamily (ai: ${aiSummaryCount}, caption: ${captionSummaryCount} new + ${cachedSummaryCount} cached, desc: ${descSummaryCount}${
-          failReasons.length > 0 ? `, skipped: ${failReasons.slice(0, 2).join(', ')}` : ''
+        `[YouTube] Synced ${ytSermons.length} sermons from @Saenurifamily (ai: ${aiSummaryCount}, cached: ${cachedSummaryCount}, caption: ${captionSummaryCount}, desc: ${descSummaryCount}${
+          failReasons.length > 0 ? `, notes: ${failReasons.slice(0, 3).join(' | ')}` : ''
         })`
       );
       const sampleWithSummary = ytSermons.find((s) => s.summary?.points?.length > 0);
       if (sampleWithSummary) {
         console.log(
           `[YouTube Summary Sample] ${sampleWithSummary.title} -> ${sampleWithSummary.summary.points
-            .map((p) => `[${p.phase} ${p.timeLabel}] ${p.text.slice(0, 50)}`)
+            .map((p) => `[${p.phase} ${p.timeLabel}] ${p.text.slice(0, 55)}`)
             .join(' // ')}`
         );
       }
