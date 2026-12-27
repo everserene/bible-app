@@ -1,7 +1,13 @@
 {
-  "latestVersion": "v55",
-  "latestSummary": "성경 구절 복사 시 영문 병기(BSB/WEB/KJV/NIV 등) 및 병행 번역이 켜져 있으면 한글·영문 본문을 함께 복사하도록 지원",
+  "latestVersion": "v56",
+  "latestSummary": "내 교회 마감 임박 [확인하기] 버튼 클릭 시 프로그램 신청 탭으로 자동 전환·필터 초기화 후 해당 마감 임박 카드 위치로 부드럽게 스크롤 및 강조 표시",
   "archived": [
+    {
+      "id": "v55",
+      "commit": "757904b",
+      "label": "v55",
+      "summary": "성경 구절 복사 시 영문 병기(BSB/WEB/KJV/NIV 등) 및 병행 번역이 켜져 있으면 한글·영문 본문을 함께 복사하도록 지원"
+    },
     {
       "id": "v54",
       "commit": "6195f78",

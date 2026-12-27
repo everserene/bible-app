@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -117,6 +117,10 @@ export default function ChurchHubView({
   }));
 
   const importInputRef = useRef(null);
+  const programsSectionRef = useRef(null);
+  const highlightTimerRef = useRef(null);
+  const [highlightedProgramId, setHighlightedProgramId] = useState('');
+  const [scrollToProgramNonce, setScrollToProgramNonce] = useState(0);
 
   const commitHubData = (updater) => {
     setHubData((prev) => {
@@ -151,6 +155,39 @@ export default function ChurchHubView({
       )
       .sort((a, b) => a.meta.daysLeft - b.meta.daysLeft);
   }, [hubData.programs]);
+
+  const handleInspectUrgentPrograms = () => {
+    const firstUrgentId = urgentPrograms[0]?.id || '';
+    setSubTab('programs');
+    setProgramFilter('all');
+    setHighlightedProgramId(firstUrgentId);
+    setScrollToProgramNonce((n) => n + 1);
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightedProgramId('');
+    }, 2200);
+  };
+
+  useEffect(() => {
+    if (scrollToProgramNonce === 0 || subTab !== 'programs') return undefined;
+    const rafId = requestAnimationFrame(() => {
+      const targetEl =
+        (highlightedProgramId &&
+          document.getElementById(`church-program-card-${highlightedProgramId}`)) ||
+        programsSectionRef.current;
+      if (targetEl && typeof targetEl.scrollIntoView === 'function') {
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [scrollToProgramNonce, subTab, highlightedProgramId]);
+
+  useEffect(
+    () => () => {
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    },
+    []
+  );
 
   // Recent quick-jump sermon passage chips
   const recentSermonChips = useMemo(() => {
@@ -699,9 +736,10 @@ export default function ChurchHubView({
             </span>
           </div>
           <button
+            id="church-urgent-inspect-btn"
             type="button"
             className="church-urgent-btn"
-            onClick={() => setSubTab('programs')}
+            onClick={handleInspectUrgentPrograms}
           >
             확인하기
           </button>
@@ -1053,7 +1091,12 @@ export default function ChurchHubView({
 
       {/* TAB 2: PROGRAM DEADLINES */}
       {subTab === 'programs' && (
-        <section className="church-section" aria-label="교회 프로그램 신청 기한">
+        <section
+          ref={programsSectionRef}
+          id="church-programs-section"
+          className="church-section"
+          aria-label="교회 프로그램 신청 기한"
+        >
           <div className="church-toolbar">
             <div className="church-filter-row">
               {[
@@ -1205,9 +1248,10 @@ export default function ChurchHubView({
                 return (
                   <article
                     key={item.id}
+                    id={`church-program-card-${item.id}`}
                     className={`church-item-card ${isApplied ? 'is-done' : ''} ${
                       !isApplied && item.meta.urgency === 'urgent' ? 'is-urgent' : ''
-                    }`}
+                    } ${highlightedProgramId === item.id ? 'is-pulse' : ''}`}
                   >
                     <div className="church-item-top">
                       <div className="church-item-badges">

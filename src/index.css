@@ -4635,6 +4635,12 @@ body.spen-mode-no-select *,
   border-color: color-mix(in srgb, var(--danger) 48%, var(--border));
 }
 
+.church-item-card.is-pulse {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 28%, transparent);
+  transition: box-shadow 0.25s ease, border-color 0.25s ease;
+}
+
 .church-item-card.is-done,
 .church-item-card.is-read {
   opacity: 0.78;
