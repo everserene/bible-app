@@ -274,6 +274,542 @@ async function fetchTextWithTimeout(url, timeoutMs = 15000) {
   }
 }
 
+function formatMmSs(totalSec) {
+  const sec = Math.max(0, Math.floor(Number(totalSec) || 0));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+
+function cleanYouTubeDescription(rawDesc) {
+  const lines = String(rawDesc || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => {
+      if (!l) return false;
+      if (/^https?:\/\//i.test(l) || /^#/.test(l)) return false;
+      if (/^[=\-*_~]{3,}/.test(l)) return false;
+      if (/saenurifamily\.com|ncbc\.org|churchcenter\.com|CCLI|교회소개|구독|좋아요|Website\s*:/i.test(l)) {
+        return false;
+      }
+      if (/^\[?(교회|예배|헌금|문의|주소|전화|링크)/i.test(l)) return false;
+      return true;
+    });
+  return lines;
+}
+
+export function buildDescriptionSummary(rawDesc) {
+  const lines = cleanYouTubeDescription(rawDesc).filter((l) => l.length >= 16);
+  if (lines.length === 0) return null;
+  const joined = lines.join(' ').trim();
+  if (joined.length < 36) return null;
+  const points = lines.slice(0, 4).map((text, idx) => ({
+    phase: idx === 0 ? '요약' : `핵심 ${idx}`,
+    timeSec: null,
+    timeLabel: '',
+    text: text.slice(0, 160),
+  }));
+  return {
+    source: 'youtube_description',
+    sourceLabel: '영상 설명 요약',
+    keywords: [],
+    points,
+  };
+}
+
+function extractTitleKeywords(title, passageRef) {
+  const stop = new Set([
+    '새누리교회',
+    '주일예배',
+    '주일1부예배',
+    '주일2부예배',
+    '주일3부예배',
+    '주일4부예배',
+    '토요아침예배',
+    '금요기도회',
+    '수요예배',
+    '담임목사',
+    '목사',
+    '손경일',
+    '설교',
+    '예배',
+    '말씀',
+    'saenuri',
+    'church',
+    'sunday',
+    'service',
+    'senior',
+    'pastor',
+    'kyung',
+    'sohn',
+    'son',
+  ]);
+  const tokens = `${title || ''} ${passageRef || ''}`
+    .replace(/[^가-힣a-zA-Z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2 && !/^\d+$/.test(t) && !stop.has(t.toLowerCase()));
+  return Array.from(new Set(tokens)).slice(0, 10);
+}
+
+const SERMON_THEOLOGY_TERMS = [
+  '하나님',
+  '예수',
+  '그리스도',
+  '주님',
+  '성령',
+  '말씀',
+  '은혜',
+  '믿음',
+  '구원',
+  '십자가',
+  '복음',
+  '기도',
+  '순종',
+  '사랑',
+  '소망',
+  '회복',
+  '돌파',
+  '변화',
+  '사명',
+  '제자',
+  '교회',
+  '약속',
+  '축복',
+  '감사',
+  '평강',
+  '영광',
+  '거룩',
+  '회개',
+  '생명',
+  '천국',
+  '진리',
+  'god',
+  'jesus',
+  'christ',
+  'grace',
+  'faith',
+  'gospel',
+  'prayer',
+  'spirit',
+  'kingdom',
+  'love',
+  'hope',
+];
+
+const SERMON_EMPHASIS_PATTERNS = [
+  /핵심|중요한|기억하|결론|의미|이유는|첫째|둘째|셋째|마지막으로/,
+  /바랍니다|축원합니다|살아가|결단|적용|붙잡|회복되|누리|고백|선포/,
+  /remember|important|gospel|therefore|calls us|invites us|trust/i,
+];
+
+const SERMON_NOISE_PATTERN =
+  /\[음악\]|\[박수\]|\[웃음\]|♪|성가대|찬양대|특송|헌금위원|주차|마이크|볼륨|화면|자막|구독|좋아요|알림|유튜브|방송사고|안내위원|광고를?\s*드리|헌금\s*드리겠/;
+
+const KO_SENTENCE_END_RE =
+  /(?:합니다|입니다|됩니다|있습니다|없습니다|바랍니다|축원합니다|믿습니다|주십니다|하십니다|것입니다|합시다|십시다|해요|예요|거예요|하세요|보세요|거죠|말입니다|거든요|잖아요|네요|군요|습니다|니다|이다|한다|된다)[.?!]?$/;
+
+function wordJaccard(a, b) {
+  const toSet = (s) =>
+    new Set(
+      String(s || '')
+        .toLowerCase()
+        .replace(/[^가-힣a-z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length >= 2)
+    );
+  const sa = toSet(a);
+  const sb = toSet(b);
+  if (sa.size === 0 || sb.size === 0) return 0;
+  let inter = 0;
+  for (const w of sa) {
+    if (sb.has(w)) inter += 1;
+  }
+  return inter / (sa.size + sb.size - inter);
+}
+
+/**
+ * Summarize timed caption segments from a YouTube sermon video into 3-4 chronological core points.
+ * Pure deterministic extractive summarization (no external/paid LLM required).
+ */
+export function summarizeSermonTranscript(segments, { title = '', passageRef = '' } = {}) {
+  if (!Array.isArray(segments) || segments.length < 8) return null;
+
+  // 1) Normalize and remove pure music/applause markers
+  const cleaned = segments
+    .map((seg) => ({
+      startSec: Number(seg.startSec) || 0,
+      text: String(seg.text || '')
+        .replace(/\[(?:음악|박수|웃음|Music|Applause)\]/gi, ' ')
+        .replace(/[♪♫]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim(),
+    }))
+    .filter((seg) => seg.text.length >= 2);
+
+  if (cleaned.length < 8) return null;
+
+  const totalSec = cleaned[cleaned.length - 1].startSec;
+
+  // 2) For full Sunday worship livestreams (> 35 min), skip opening praise/choir segment
+  let startIdx = 0;
+  let endIdx = cleaned.length;
+  if (totalSec >= 2100) {
+    const bookName = String(passageRef || '').split(/\s+/)[0] || '';
+    const minSearchSec = totalSec * 0.12;
+    const maxSearchSec = totalSec * 0.55;
+    let foundCueIdx = -1;
+    for (let i = 0; i < cleaned.length; i += 1) {
+      const s = cleaned[i];
+      if (s.startSec < minSearchSec) continue;
+      if (s.startSec > maxSearchSec) break;
+      if (
+        /오늘\s*(?:본문|말씀|우리가|함께\s*읽)|하나님의?\s*말씀|성경\s*봉독|말씀을?\s*(?:나누|전하|보겠)|본문\s*말씀/.test(
+          s.text
+        ) ||
+        (bookName.length >= 2 && s.text.includes(bookName))
+      ) {
+        foundCueIdx = i;
+        break;
+      }
+    }
+    if (foundCueIdx > 0) {
+      startIdx = foundCueIdx;
+    } else {
+      // Fallback: skip opening 18% of worship songs
+      const cutSec = totalSec * 0.18;
+      const idx = cleaned.findIndex((s) => s.startSec >= cutSec);
+      if (idx > 0) startIdx = idx;
+    }
+    // Trim final 3 minutes of benediction/choir/announcements
+    const tailCutSec = totalSec - 180;
+    for (let i = cleaned.length - 1; i > startIdx + 10; i -= 1) {
+      if (cleaned[i].startSec <= tailCutSec) {
+        endIdx = i + 1;
+        break;
+      }
+    }
+  }
+
+  const body = cleaned.slice(startIdx, endIdx);
+  if (body.length < 6) return null;
+
+  // 3) Reconstruct sentences from caption chunks
+  const sentences = [];
+  let bufText = '';
+  let bufStart = body[0].startSec;
+  let prevSec = body[0].startSec;
+
+  const flush = () => {
+    const t = bufText
+      .replace(/^(?:자\s+|이제\s+|그래서\s+이제\s+|여러분\s+|아멘\s+|할렐루야\s+)+/, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (t.length >= 24) {
+      sentences.push({ startSec: bufStart, text: t });
+    }
+    bufText = '';
+  };
+
+  for (let i = 0; i < body.length; i += 1) {
+    const seg = body[i];
+    const gap = seg.startSec - prevSec;
+    if (bufText && gap >= 1.35 && bufText.length >= 26) {
+      flush();
+      bufStart = seg.startSec;
+    }
+    if (!bufText) bufStart = seg.startSec;
+    bufText = bufText ? `${bufText} ${seg.text}` : seg.text;
+    prevSec = seg.startSec;
+
+    if (
+      (bufText.length >= 34 && (/[.?!]$/.test(bufText) || KO_SENTENCE_END_RE.test(bufText))) ||
+      bufText.length >= 135
+    ) {
+      flush();
+    }
+  }
+  flush();
+
+  if (sentences.length < 3) return null;
+
+  // 4) Score each sentence
+  const titleKeywords = extractTitleKeywords(title, passageRef);
+  const scored = sentences
+    .map((sent, idx) => {
+      const t = sent.text;
+      if (t.length < 26 || t.length > 165) return null;
+      if (SERMON_NOISE_PATTERN.test(t)) return null;
+
+      // Penalize ASR stutter / repeated words
+      const words = t.toLowerCase().split(/\s+/).filter(Boolean);
+      const uniqueRatio = words.length > 0 ? new Set(words).size / words.length : 0;
+      if (uniqueRatio < 0.58) return null;
+
+      let score = 0;
+      const lower = t.toLowerCase();
+
+      // Title & scripture keyword hits
+      for (const kw of titleKeywords) {
+        if (lower.includes(kw.toLowerCase())) score += 5.5;
+      }
+
+      // Theological core terms (up to 4 unique terms)
+      let theoHits = 0;
+      for (const term of SERMON_THEOLOGY_TERMS) {
+        if (lower.includes(term)) {
+          theoHits += 1;
+          if (theoHits >= 4) break;
+        }
+      }
+      score += theoHits * 1.8;
+
+      // Emphasis / application cues
+      for (const re of SERMON_EMPHASIS_PATTERNS) {
+        if (re.test(t)) score += 3.5;
+      }
+
+      // Well-formed ending & sweet-spot length (45-115 chars)
+      if (KO_SENTENCE_END_RE.test(t) || /[.!]$/.test(t)) score += 2.2;
+      if (t.length >= 45 && t.length <= 118) score += 1.8;
+
+      // Slight penalty for pure prayers ("주시옵소서", "기도합니다") when looking for sermon points
+      if (/주시옵소서|기도드리옵나이다|예수님의?\s*이름으로\s*기도/.test(t)) score -= 4;
+
+      return { ...sent, idx, score };
+    })
+    .filter((s) => s && s.score >= 3.0);
+
+  if (scored.length === 0) return null;
+
+  // 5) Select up to 4 temporally balanced non-duplicate points (서론 -> 핵심 1 -> 핵심 2 -> 결론·적용)
+  const targetCount = Math.min(4, Math.max(2, Math.floor(sentences.length / 4) || 2));
+  const phaseLabels =
+    targetCount === 4
+      ? ['도입', '핵심 1', '핵심 2', '결론·적용']
+      : targetCount === 3
+        ? ['도입', '핵심', '결론·적용']
+        : ['핵심 1', '결론·적용'];
+
+  const picked = [];
+  const totalCount = sentences.length;
+  for (let q = 0; q < targetCount; q += 1) {
+    const lo = Math.floor((q / targetCount) * totalCount);
+    const hi = Math.ceil(((q + 1) / targetCount) * totalCount);
+    const candidates = scored
+      .filter((s) => s.idx >= lo && s.idx < hi)
+      .sort((a, b) => b.score - a.score);
+    const best = candidates.find((c) => picked.every((p) => wordJaccard(p.text, c.text) < 0.42));
+    if (best) {
+      picked.push({
+        phase: phaseLabels[q],
+        timeSec: Math.floor(best.startSec),
+        timeLabel: formatMmSs(best.startSec),
+        text: best.text,
+      });
+    }
+  }
+
+  // Fallback fill if some quarters had no high-scoring sentence
+  if (picked.length < 2) {
+    const topAll = [...scored].sort((a, b) => b.score - a.score);
+    for (const c of topAll) {
+      if (picked.length >= 3) break;
+      if (picked.every((p) => wordJaccard(p.text, c.text) < 0.42)) {
+        picked.push({
+          phase: `핵심 ${picked.length + 1}`,
+          timeSec: Math.floor(c.startSec),
+          timeLabel: formatMmSs(c.startSec),
+          text: c.text,
+        });
+      }
+    }
+    picked.sort((a, b) => a.timeSec - b.timeSec);
+  }
+
+  if (picked.length === 0) return null;
+
+  // 6) Extract top recurring sermon theme keywords
+  const freq = new Map();
+  const fullBodyText = body.map((b) => b.text).join(' ').toLowerCase();
+  for (const term of SERMON_THEOLOGY_TERMS) {
+    if (term.length < 2 || /^[a-z]+$/.test(term)) continue;
+    const matches = fullBodyText.match(new RegExp(term, 'g'));
+    if (matches && matches.length >= 3) {
+      freq.set(term, matches.length);
+    }
+  }
+  const keywords = Array.from(freq.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 4)
+    .map(([k]) => k);
+
+  return {
+    source: 'youtube_caption',
+    sourceLabel: '자막 자동 요약',
+    keywords,
+    points: picked,
+  };
+}
+
+function parseJson3Transcript(jsonText) {
+  const data = JSON.parse(jsonText);
+  const events = Array.isArray(data?.events) ? data.events : [];
+  const segments = [];
+  for (const ev of events) {
+    if (!Array.isArray(ev?.segs)) continue;
+    const text = ev.segs
+      .map((s) => s?.utf8 || '')
+      .join('')
+      .replace(/\n+/g, ' ')
+      .trim();
+    if (!text) continue;
+    segments.push({
+      startSec: (Number(ev.tStartMs) || 0) / 1000,
+      text: decodeHtmlEntities(text),
+    });
+  }
+  return segments;
+}
+
+function parseXmlTranscript(xmlText) {
+  const segments = [];
+  const re = /<(?:text|p)\b[^>]*\b(?:start|t)="([^"]+)"[^>]*>([\s\S]*?)<\/(?:text|p)>/gi;
+  let m;
+  while ((m = re.exec(xmlText)) !== null) {
+    const rawTime = Number(m[1]);
+    const startSec = Number.isFinite(rawTime) ? (rawTime > 10000 ? rawTime / 1000 : rawTime) : 0;
+    const text = decodeHtmlEntities(m[2].replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim();
+    if (text) segments.push({ startSec, text });
+  }
+  return segments;
+}
+
+function pickBestCaptionTrack(tracks) {
+  if (!Array.isArray(tracks) || tracks.length === 0) return null;
+  const isKo = (t) => /^ko\b/i.test(t.languageCode || '');
+  const isEn = (t) => /^en\b/i.test(t.languageCode || '');
+  return (
+    tracks.find((t) => isKo(t) && t.kind !== 'asr') ||
+    tracks.find((t) => isKo(t)) ||
+    tracks.find((t) => isEn(t) && t.kind !== 'asr') ||
+    tracks.find((t) => isEn(t)) ||
+    tracks[0]
+  );
+}
+
+async function fetchCaptionTracksViaInnertube(videoId, clientConfig) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 12000);
+  try {
+    const res = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+      method: 'POST',
+      signal: ctrl.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': clientConfig.userAgent,
+        'Accept-Language': 'ko-KR,ko;q=0.9,en-US;q=0.8',
+      },
+      body: JSON.stringify({
+        videoId,
+        context: {
+          client: {
+            clientName: clientConfig.clientName,
+            clientVersion: clientConfig.clientVersion,
+            hl: 'ko',
+            gl: 'US',
+            ...(clientConfig.extra || {}),
+          },
+        },
+      }),
+    });
+    if (!res.ok) return { tracks: null, reason: `HTTP ${res.status}` };
+    const data = await res.json();
+    const tracks = data?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
+    const status = data?.playabilityStatus?.status || 'UNKNOWN';
+    if (Array.isArray(tracks) && tracks.length > 0) {
+      return { tracks, reason: 'ok' };
+    }
+    return { tracks: null, reason: `status=${status}` };
+  } catch (err) {
+    return { tracks: null, reason: err?.message || 'error' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function fetchYouTubeTranscript(videoId) {
+  const clients = [
+    {
+      clientName: 'ANDROID',
+      clientVersion: '20.10.38',
+      userAgent: 'com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip',
+      extra: { androidSdkVersion: 34 },
+    },
+    {
+      clientName: 'IOS',
+      clientVersion: '20.10.4',
+      userAgent: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3 like Mac OS X;)',
+    },
+  ];
+
+  let tracks = null;
+  let lastReason = 'no-tracks';
+
+  for (const cfg of clients) {
+    const r = await fetchCaptionTracksViaInnertube(videoId, cfg);
+    if (r.tracks) {
+      tracks = r.tracks;
+      break;
+    }
+    lastReason = `${cfg.clientName}:${r.reason}`;
+  }
+
+  // Watch page HTML fallback
+  if (!tracks) {
+    try {
+      const html = await fetchTextWithTimeout(`https://www.youtube.com/watch?v=${videoId}&hl=ko`, 12000);
+      const m = html.match(/"captionTracks":(\[[\s\S]*?\])/);
+      if (m) {
+        const parsed = JSON.parse(m[1]);
+        if (Array.isArray(parsed) && parsed.length > 0) tracks = parsed;
+      }
+    } catch (err) {
+      lastReason = `watch:${err?.message || 'error'}`;
+    }
+  }
+
+  if (!tracks) return { segments: null, reason: lastReason };
+
+  const chosen = pickBestCaptionTrack(tracks);
+  if (!chosen?.baseUrl) return { segments: null, reason: 'no-baseUrl' };
+
+  // Fetch JSON3 timedtext first, fallback to XML
+  try {
+    const jsonUrl = chosen.baseUrl.includes('fmt=')
+      ? chosen.baseUrl.replace(/fmt=[^&]+/, 'fmt=json3')
+      : `${chosen.baseUrl}&fmt=json3`;
+    const body = await fetchTextWithTimeout(jsonUrl, 12000);
+    if (body.trim().startsWith('{')) {
+      const segments = parseJson3Transcript(body);
+      if (segments.length > 0) return { segments, lang: chosen.languageCode || 'ko', reason: 'ok' };
+    }
+  } catch {
+    // Fall through to XML
+  }
+
+  try {
+    const xmlBody = await fetchTextWithTimeout(chosen.baseUrl, 12000);
+    const segments = parseXmlTranscript(xmlBody);
+    if (segments.length > 0) return { segments, lang: chosen.languageCode || 'ko', reason: 'ok' };
+    return { segments: null, reason: 'empty-xml' };
+  } catch (err) {
+    return { segments: null, reason: `timedtext:${err?.message || 'error'}` };
+  }
+}
+
 export function parseYouTubeAtomXml(xml) {
   const entries = xml.match(/<entry>[\s\S]*?<\/entry>/g) || [];
   const sermons = [];
@@ -315,21 +851,20 @@ export function parseYouTubeAtomXml(xml) {
       else if (enPastor) preacher = `Pastor ${enPastor[1].trim()}`;
     }
 
-    const firstDescLine = desc
-      .split('\n')
-      .map((l) => l.trim())
-      .filter((l) => l && !/^https?:\/\//.test(l) && !/^#/.test(l))
-      .slice(0, 2)
-      .join(' ');
+    const cleanDescLines = cleanYouTubeDescription(desc);
+    const firstDescLine = cleanDescLines.slice(0, 2).join(' ');
+    const descSummary = buildDescriptionSummary(desc);
 
     sermons.push({
       id: `auto_yt_${videoId}`,
+      videoId,
       date,
       serviceType,
       title,
       preacher,
       passageRef,
       notes: firstDescLine.slice(0, 180),
+      summary: descSummary,
       videoUrl: `https://www.youtube.com/watch?v=${videoId}`,
       autoSynced: true,
       source: 'YouTube @Saenurifamily',
@@ -520,14 +1055,69 @@ async function main() {
   const sources = { ...(existing.sources || {}) };
   const nowIso = new Date().toISOString();
 
-  // 1) YouTube Official Sermons Atom RSS
+  // 1) YouTube Official Sermons Atom RSS + Caption-based Sermon Summaries
   try {
+    const prevSermonMap = new Map(
+      (Array.isArray(existing.sermons) ? existing.sermons : []).map((s) => [s.id, s])
+    );
     const ytXml = await fetchTextWithTimeout(YOUTUBE_FEED_URL);
     const ytSermons = parseYouTubeAtomXml(ytXml);
     if (ytSermons.length > 0) {
+      let captionSummaryCount = 0;
+      let cachedSummaryCount = 0;
+      let descSummaryCount = 0;
+      const failReasons = [];
+
+      for (const s of ytSermons) {
+        const cached = prevSermonMap.get(s.id);
+        if (cached?.summary?.source === 'youtube_caption' && cached.summary.points?.length > 0) {
+          s.summary = cached.summary;
+          cachedSummaryCount += 1;
+          continue;
+        }
+        if (s.videoId) {
+          const cap = await fetchYouTubeTranscript(s.videoId);
+          if (cap.segments && cap.segments.length >= 8) {
+            const sum = summarizeSermonTranscript(cap.segments, {
+              title: s.title,
+              passageRef: s.passageRef,
+            });
+            if (sum && sum.points.length > 0) {
+              s.summary = sum;
+              captionSummaryCount += 1;
+              continue;
+            }
+            failReasons.push(`${s.videoId}:low-signal`);
+          } else {
+            failReasons.push(`${s.videoId}:${cap.reason}`);
+          }
+        }
+        if (s.summary?.source === 'youtube_description') {
+          descSummaryCount += 1;
+        }
+      }
+
       sermons = ytSermons;
-      sources.youtube = { ok: true, count: ytSermons.length, syncedAt: nowIso };
-      console.log(`[YouTube] Synced ${ytSermons.length} sermons from @Saenurifamily`);
+      sources.youtube = {
+        ok: true,
+        count: ytSermons.length,
+        captionSummaries: captionSummaryCount + cachedSummaryCount,
+        descSummaries: descSummaryCount,
+        syncedAt: nowIso,
+      };
+      console.log(
+        `[YouTube] Synced ${ytSermons.length} sermons from @Saenurifamily (caption summaries: ${captionSummaryCount} new + ${cachedSummaryCount} cached, desc: ${descSummaryCount}${
+          failReasons.length > 0 ? `, fallback: ${failReasons.slice(0, 3).join(', ')}` : ''
+        })`
+      );
+      const sampleWithSummary = ytSermons.find((s) => s.summary?.points?.length > 0);
+      if (sampleWithSummary) {
+        console.log(
+          `[YouTube Summary Sample] ${sampleWithSummary.title} -> ${sampleWithSummary.summary.points
+            .map((p) => `[${p.phase} ${p.timeLabel}] ${p.text.slice(0, 50)}`)
+            .join(' // ')}`
+        );
+      }
     } else {
       sources.youtube = { ok: false, note: 'No sermon entries parsed', syncedAt: nowIso };
     }

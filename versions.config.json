@@ -1,7 +1,13 @@
 {
-  "latestVersion": "v58",
-  "latestSummary": "Church Center 행사 카드 파싱 시 인라인 CSS(<style>) 코드가 제목·일정에 노출되던 문제 수정 및 NCBC 주일 주보 날짜 정확도 개선",
+  "latestVersion": "v59",
+  "latestSummary": "내 교회 설교 카드에 설교 내용 자동 요약(유튜브 자막 기반 도입·핵심·결론·적용 포인트 및 해당 구간 타임스탬프 바로가기)과 성경 본문 미리보기 추가",
   "archived": [
+    {
+      "id": "v58",
+      "commit": "d7b34f7",
+      "label": "v58",
+      "summary": "Church Center 행사 카드 파싱 시 인라인 CSS(<style>) 코드가 제목·일정에 노출되던 문제 수정 및 NCBC 주일 주보 날짜 정확도 개선"
+    },
     {
       "id": "v57",
       "commit": "ea94e34",

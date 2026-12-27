@@ -8,6 +8,8 @@ import {
   CalendarClock,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Circle,
   Clock,
   Download,
@@ -20,6 +22,7 @@ import {
   RefreshCw,
   Search,
   Settings,
+  Sparkles,
   Trash2,
   Upload,
   Video,
@@ -46,6 +49,30 @@ function safeExternalUrl(raw) {
   if (/^https?:\/\//i.test(s)) return s;
   if (/^[a-z0-9-]+(\.[a-z0-9-]+)+/i.test(s)) return `https://${s}`;
   return '';
+}
+
+function buildYouTubeTimestampUrl(videoHref, timeSec) {
+  if (!videoHref || timeSec === null || timeSec === undefined) return videoHref;
+  const sec = Math.max(0, Math.floor(Number(timeSec) || 0));
+  if (sec <= 0 || !/youtu\.?be/i.test(videoHref)) return videoHref;
+  const sep = videoHref.includes('?') ? '&' : '?';
+  return `${videoHref}${sep}t=${sec}s`;
+}
+
+function getPassagePreview(range, bibleData) {
+  if (!range || !bibleData) return '';
+  const chapterVerses = bibleData[range.bookId]?.chapters?.[range.chapter - 1];
+  if (!Array.isArray(chapterVerses) || chapterVerses.length === 0) return '';
+  const startV = Math.max(1, range.startVerse || 1);
+  const endV = Math.min(chapterVerses.length, Math.max(startV, range.endVerse || startV));
+  const picked = [];
+  for (let v = startV; v <= Math.min(endV, startV + 1); v += 1) {
+    const raw = String(chapterVerses[v - 1] || '').trim();
+    if (raw) picked.push(`${v}절 ${raw}`);
+  }
+  const joined = picked.join(' ');
+  if (!joined) return '';
+  return joined.length > 145 ? `${joined.slice(0, 145).trim()}…` : joined;
 }
 
 function formatParsedRef(range) {
@@ -299,18 +326,28 @@ export default function ChurchHubView({
     return list;
   }, [hubData.sermons, bibleData]);
 
+  const [summaryExpandedMap, setSummaryExpandedMap] = useState({});
+
   // Filtered & sorted sermons
   const filteredSermons = useMemo(() => {
     const q = sermonQuery.trim().toLowerCase();
     return [...hubData.sermons]
       .filter((s) => {
         if (!q) return true;
+        const summaryText = Array.isArray(s.summary?.points)
+          ? s.summary.points.map((p) => p.text || '').join(' ')
+          : '';
+        const summaryKws = Array.isArray(s.summary?.keywords)
+          ? s.summary.keywords.join(' ')
+          : '';
         return (
           String(s.title || '').toLowerCase().includes(q) ||
           String(s.passageRef || '').toLowerCase().includes(q) ||
           String(s.preacher || '').toLowerCase().includes(q) ||
           String(s.notes || '').toLowerCase().includes(q) ||
-          String(s.serviceType || '').toLowerCase().includes(q)
+          String(s.serviceType || '').toLowerCase().includes(q) ||
+          summaryText.toLowerCase().includes(q) ||
+          summaryKws.toLowerCase().includes(q)
         );
       })
       .sort((a, b) => {
@@ -1162,9 +1199,20 @@ export default function ChurchHubView({
             </div>
           ) : (
             <div className="church-card-list">
-              {filteredSermons.map((item) => {
+              {filteredSermons.map((item, idx) => {
                 const parsedRef = parsePassageRange(item.passageRef, bibleData);
                 const videoHref = safeExternalUrl(item.videoUrl);
+                const versePreview = getPassagePreview(parsedRef, bibleData);
+                const summaryPoints = Array.isArray(item.summary?.points)
+                  ? item.summary.points
+                  : [];
+                const summaryKeywords = Array.isArray(item.summary?.keywords)
+                  ? item.summary.keywords
+                  : [];
+                const isSummaryOpen =
+                  summaryExpandedMap[item.id] !== undefined
+                    ? Boolean(summaryExpandedMap[item.id])
+                    : idx < 2;
                 return (
                   <article key={item.id} className="church-item-card">
                     <div className="church-item-top">
@@ -1231,7 +1279,95 @@ export default function ChurchHubView({
                       )}
                     </div>
 
-                    {item.notes && <p className="church-item-body">{item.notes}</p>}
+                    {versePreview && (
+                      <blockquote className="church-verse-preview">
+                        <span className="church-verse-preview-ref">{formatParsedRef(parsedRef)}</span>
+                        <span>{versePreview}</span>
+                      </blockquote>
+                    )}
+
+                    {summaryPoints.length > 0 && (
+                      <div className="church-sermon-summary-box">
+                        <button
+                          type="button"
+                          className="church-summary-toggle"
+                          aria-expanded={isSummaryOpen}
+                          onClick={() =>
+                            setSummaryExpandedMap((prev) => ({
+                              ...prev,
+                              [item.id]: !isSummaryOpen,
+                            }))
+                          }
+                        >
+                          <span className="church-summary-title">
+                            <Sparkles size={13} />
+                            <span>설교 내용 요약</span>
+                            <span className="church-summary-source">
+                              {item.summary?.sourceLabel || '자동 요약'}
+                            </span>
+                          </span>
+                          <span className="church-summary-chevron">
+                            <span>{isSummaryOpen ? '접기' : `${summaryPoints.length}개 핵심 보기`}</span>
+                            {isSummaryOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                          </span>
+                        </button>
+
+                        {isSummaryOpen && (
+                          <div className="church-summary-content">
+                            {summaryKeywords.length > 0 && (
+                              <div className="church-summary-keywords">
+                                {summaryKeywords.map((kw) => (
+                                  <span key={kw} className="church-summary-kw">
+                                    #{kw}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                            <ul className="church-summary-list">
+                              {summaryPoints.map((pt, pIdx) => {
+                                const tsHref =
+                                  videoHref && pt.timeSec != null
+                                    ? buildYouTubeTimestampUrl(videoHref, pt.timeSec)
+                                    : '';
+                                return (
+                                  <li key={`${item.id}_pt_${pIdx}`} className="church-summary-point">
+                                    <div className="church-summary-point-meta">
+                                      <span className="church-summary-phase">
+                                        {pt.phase || `핵심 ${pIdx + 1}`}
+                                      </span>
+                                      {pt.timeLabel && tsHref ? (
+                                        <a
+                                          href={tsHref}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="church-summary-ts"
+                                          title="유튜브 설교의 이 구간부터 바로 재생합니다"
+                                        >
+                                          {pt.timeLabel}
+                                          <ExternalLink size={10} />
+                                        </a>
+                                      ) : pt.timeLabel ? (
+                                        <span className="church-summary-ts">{pt.timeLabel}</span>
+                                      ) : null}
+                                    </div>
+                                    <p className="church-summary-point-text">{pt.text}</p>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {item.notes && (
+                      <div className="church-sermon-notes">
+                        {summaryPoints.length > 0 && (
+                          <span className="church-sermon-notes-label">내 말씀 메모</span>
+                        )}
+                        <p className="church-item-body">{item.notes}</p>
+                      </div>
+                    )}
                   </article>
                 );
               })}

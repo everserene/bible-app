@@ -244,6 +244,9 @@ export function mergeChurchFeedIntoHubData(currentData, feed) {
           updatedCount += 1;
         }
         byId.set(inc.id, merged);
+      } else if (inc.summary && !prev.summary) {
+        byId.set(inc.id, { ...prev, summary: inc.summary });
+        updatedCount += 1;
       }
     });
 
@@ -257,6 +260,7 @@ export function mergeChurchFeedIntoHubData(currentData, feed) {
     (prev, inc) => ({
       notes: prev.notes && prev.notes.trim() ? prev.notes : inc.notes || '',
       passageRef: prev.passageRef && prev.passageRef.trim() ? prev.passageRef : inc.passageRef || '',
+      summary: inc.summary || prev.summary || null,
     })
   );
 

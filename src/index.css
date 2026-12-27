@@ -4767,6 +4767,169 @@ body.spen-mode-no-select *,
   color: var(--accent-contrast);
 }
 
+.church-verse-preview {
+  margin: 2px 0 0;
+  padding: 9px 12px;
+  border-left: 3px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  background-color: color-mix(in srgb, var(--bg-subtle) 85%, transparent);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  word-break: keep-all;
+}
+
+.church-verse-preview-ref {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.church-sermon-summary-box {
+  margin-top: 2px;
+  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--border));
+  border-radius: var(--radius-md);
+  background-color: color-mix(in srgb, var(--accent) 5%, var(--bg-subtle));
+  overflow: hidden;
+}
+
+.church-summary-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: left;
+}
+
+.church-summary-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent);
+}
+
+.church-summary-source {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background-color: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+
+.church-summary-chevron {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.church-summary-content {
+  padding: 0 12px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+}
+
+.church-summary-keywords {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-top: 8px;
+}
+
+.church-summary-kw {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 1px 7px;
+}
+
+.church-summary-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.church-summary-point {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.church-summary-point-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.church-summary-phase {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.church-summary-ts {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 1px 7px;
+  text-decoration: none;
+}
+
+a.church-summary-ts:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.church-summary-point-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-primary);
+  word-break: keep-all;
+}
+
+.church-sermon-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.church-sermon-notes-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
 .church-dday-badge {
   display: inline-flex;
   align-items: center;
