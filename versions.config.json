@@ -1,7 +1,13 @@
 {
-  "latestVersion": "v54",
-  "latestSummary": "삼성 인터넷 영어 실시간 따라읽기 무인식 긴급 수정(maxAlternatives=1 안정화·언어 전환 시 240ms 마이크 안전 재시작·에러 자동 복구·en-US 무응답 시 온디바이스 Whisper 영문 자동 폴백·한국어 STT 영문 음차 자동 브리지·상단 바 EN/한 원탭 토글·병행 보기 영문 지원)",
+  "latestVersion": "v55",
+  "latestSummary": "성경 구절 복사 시 영문 병기(BSB/WEB/KJV/NIV 등) 및 병행 번역이 켜져 있으면 한글·영문 본문을 함께 복사하도록 지원",
   "archived": [
+    {
+      "id": "v54",
+      "commit": "6195f78",
+      "label": "v54",
+      "summary": "삼성 인터넷 영어 실시간 따라읽기 무인식 긴급 수정(maxAlternatives=1 안정화·언어 전환 시 240ms 마이크 안전 재시작·에러 자동 복구·en-US 무응답 시 온디바이스 Whisper 영문 자동 폴백·한국어 STT 영문 음차 자동 브리지·상단 바 EN/한 원탭 토글·병행 보기 영문 지원)"
+    },
     {
       "id": "v53",
       "commit": "48375b2",

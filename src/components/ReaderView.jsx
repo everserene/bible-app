@@ -578,10 +578,35 @@ export default function ReaderView({
   const handleCopySelected = async () => {
     if (!selectedVerse) return;
     const ref = formatVerseRef(bookId, chapter, selectedVerse);
-    const formatted = `"${selectedText}" — ${ref} (${activeTranslationName})`;
+    const engText =
+      settings.englishOverlay &&
+      settings.englishOverlay !== 'none' &&
+      englishVerseMap?.get(selectedVerse)
+        ? String(englishVerseMap.get(selectedVerse) || '').trim()
+        : '';
+    const secText =
+      !engText && settings.parallelMode && secondaryVerses?.[selectedVerse - 1]
+        ? String(secondaryVerses[selectedVerse - 1] || '').trim()
+        : '';
+
+    let formatted = `"${selectedText}" — ${ref} (${activeTranslationName})`;
+    if (engText) {
+      const engLabel = englishOverlayLabel || settings.englishOverlay || 'EN';
+      formatted = `"${selectedText}"\n"${engText}"\n— ${ref} (${activeTranslationName} / ${engLabel})`;
+    } else if (secText) {
+      const secLabel = secondaryTranslationName || '병행';
+      formatted = `"${selectedText}"\n"${secText}"\n— ${ref} (${activeTranslationName} / ${secLabel})`;
+    }
+
     try {
       await navigator.clipboard.writeText(formatted);
-      onCopySuccess(`${ref} 구절을 복사했습니다.`);
+      onCopySuccess(
+        engText
+          ? `${ref} 한글·영문 구절을 복사했습니다.`
+          : secText
+            ? `${ref} 병행 구절을 복사했습니다.`
+            : `${ref} 구절을 복사했습니다.`
+      );
     } catch {
       onCopySuccess('복사 권한이 없어 클립보드에 접근할 수 없습니다.');
     }
