@@ -1,7 +1,13 @@
 {
-  "latestVersion": "v61",
-  "latestSummary": "등록된 GEMINI_API_KEY를 활용한 산호세 새누리교회 최신 설교 영상 AI 자동 요약 활성화, 라이브 피드 캐싱(중복 호출 방지) 및 잔여 예배안내 문구 완전 제거",
+  "latestVersion": "v62",
+  "latestSummary": "Gemini API 최신 활성 Flash 모델(gemini-3.5-flash 등) 자동 탐지 및 폴백 적용으로 산호세 새누리교회 유튜브 설교 AI 자동 요약 정상화",
   "archived": [
+    {
+      "id": "v61",
+      "commit": "674e1a7",
+      "label": "v61",
+      "summary": "등록된 GEMINI_API_KEY를 활용한 산호세 새누리교회 최신 설교 영상 AI 자동 요약 활성화, 라이브 피드 캐싱(중복 호출 방지) 및 잔여 예배안내 문구 완전 제거"
+    },
     {
       "id": "v60",
       "commit": "273a29b",

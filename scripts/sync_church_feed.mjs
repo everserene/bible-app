@@ -328,93 +328,164 @@ export function buildDescriptionSummary(rawDesc) {
   };
 }
 
-export async function summarizeYouTubeWithGemini(videoUrl, { title = '', passageRef = '' } = {}) {
+async function resolveGeminiFlashModels(apiKey) {
+  const fallback = ['models/gemini-3.5-flash', 'models/gemini-3-flash-preview', 'models/gemini-2.5-flash'];
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
+    );
+    if (!res.ok) return fallback;
+    const data = await res.json();
+    const models = Array.isArray(data?.models) ? data.models : [];
+    const usable = models
+      .filter((m) => {
+        const name = String(m?.name || '');
+        const methods = Array.isArray(m?.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
+        if (!methods.includes('generateContent')) return false;
+        if (!/^models\/gemini-/i.test(name)) return false;
+        if (!/flash/i.test(name)) return false;
+        if (/tts|image|audio|live|embedding|computer-use|robotics|deep-research/i.test(name)) {
+          return false;
+        }
+        return true;
+      })
+      .map((m) => {
+        const name = String(m.name);
+        const verMatch = name.match(/gemini-(\d+(?:\.\d+)?)/i);
+        const ver = verMatch ? Number(verMatch[1]) : 0;
+        const isLite = /lite/i.test(name) ? 1 : 0;
+        const isPreview = /preview|exp/i.test(name) ? 1 : 0;
+        const isLatest = /latest/i.test(name) ? 1 : 0;
+        return { name, ver, isLite, isPreview, isLatest };
+      })
+      .sort((a, b) => {
+        if (b.ver !== a.ver) return b.ver - a.ver;
+        if (a.isLite !== b.isLite) return a.isLite - b.isLite;
+        if (a.isPreview !== b.isPreview) return a.isPreview - b.isPreview;
+        return b.isLatest - a.isLatest;
+      })
+      .map((x) => x.name);
+
+    return usable.length > 0 ? usable.slice(0, 3) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export async function summarizeYouTubeWithGemini(
+  videoUrl,
+  { title = '', passageRef = '', modelCandidates = null } = {}
+) {
   const apiKey = String(process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey || !videoUrl) return { summary: null, error: 'no-key' };
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 90000);
-  try {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
-      apiKey
-    )}`;
-    const prompt = [
-      `다음 산호세 새누리교회 설교 영상("${title}", 본문: "${passageRef || '영상 참조'}")의 실제 설교 내용을 한국어로 요약해 주세요.`,
-      '앞부분 찬양/성가대/광고/인사는 제외하고 설교 본론만 정리하세요.',
-      '반드시 아래 JSON 형식으로만 답하세요:',
-      '{"keywords":["키워드1","키워드2","키워드3"],"points":[{"phase":"도입","timeLabel":"mm:ss","text":"1~2문장 핵심 요약"},{"phase":"핵심 1","timeLabel":"mm:ss","text":"1~2문장 핵심 요약"},{"phase":"핵심 2","timeLabel":"mm:ss","text":"1~2문장 핵심 요약"},{"phase":"결론·적용","timeLabel":"mm:ss","text":"삶 적용 포함 1~2문장 요약"}]}',
-    ].join('\n');
 
-    const res = await fetch(endpoint, {
-      method: 'POST',
-      signal: ctrl.signal,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              { fileData: { fileUri: videoUrl } },
-              { text: prompt },
-            ],
+  const models =
+    Array.isArray(modelCandidates) && modelCandidates.length > 0
+      ? modelCandidates
+      : ['models/gemini-3.5-flash'];
+
+  const prompt = [
+    `다음 산호세 새누리교회 설교 영상("${title}", 본문: "${passageRef || '영상 참조'}")의 실제 설교 내용을 한국어로 요약해 주세요.`,
+    '앞부분 찬양/성가대/광고/인사는 제외하고 설교 본론만 정리하세요.',
+    '반드시 아래 JSON 형식으로만 답하세요:',
+    '{"keywords":["키워드1","키워드2","키워드3"],"points":[{"phase":"도입","timeLabel":"mm:ss","text":"1~2문장 핵심 요약"},{"phase":"핵심 1","timeLabel":"mm:ss","text":"1~2문장 핵심 요약"},{"phase":"핵심 2","timeLabel":"mm:ss","text":"1~2문장 핵심 요약"},{"phase":"결론·적용","timeLabel":"mm:ss","text":"삶 적용 포함 1~2문장 요약"}]}',
+  ].join('\n');
+
+  let lastError = 'no-model';
+
+  for (const modelName of models) {
+    const normalizedModel = modelName.startsWith('models/') ? modelName : `models/${modelName}`;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 90000);
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/${normalizedModel}:generateContent?key=${encodeURIComponent(
+        apiKey
+      )}`;
+
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        signal: ctrl.signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                { fileData: { fileUri: videoUrl } },
+                { text: prompt },
+              ],
+            },
+          ],
+          generationConfig: {
+            responseMimeType: 'application/json',
+            temperature: 0.2,
           },
-        ],
-        generationConfig: {
-          responseMimeType: 'application/json',
-          temperature: 0.2,
-        },
-      }),
-    });
-    if (!res.ok) {
-      let detail = `HTTP ${res.status}`;
-      try {
-        const errJson = await res.json();
-        if (errJson?.error?.message) detail = `HTTP ${res.status}: ${String(errJson.error.message).slice(0, 120)}`;
-      } catch {
-        // Ignore parse error
+        }),
+      });
+      if (!res.ok) {
+        let detail = `HTTP ${res.status}`;
+        try {
+          const errJson = await res.json();
+          if (errJson?.error?.message) {
+            detail = `${normalizedModel} HTTP ${res.status}: ${String(errJson.error.message).slice(0, 120)}`;
+          }
+        } catch {
+          // Ignore parse error
+        }
+        lastError = detail;
+        // Try next candidate model on 404/400/429
+        if (res.status === 404 || res.status === 400 || res.status === 429) continue;
+        return { summary: null, error: detail };
       }
-      return { summary: null, error: detail };
+      const data = await res.json();
+      const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+      const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : rawText);
+      if (!Array.isArray(parsed?.points) || parsed.points.length === 0) {
+        lastError = `${normalizedModel}:empty-points`;
+        continue;
+      }
+
+      const parseSec = (lbl) => {
+        const m = String(lbl || '').match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+        if (!m) return null;
+        return m[3]
+          ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])
+          : Number(m[1]) * 60 + Number(m[2]);
+      };
+
+      const points = parsed.points
+        .slice(0, 4)
+        .map((p, idx) => ({
+          phase: String(p?.phase || `핵심 ${idx + 1}`),
+          timeSec: parseSec(p?.timeLabel),
+          timeLabel: String(p?.timeLabel || ''),
+          text: String(p?.text || '').trim().slice(0, 220),
+        }))
+        .filter((p) => p.text);
+
+      if (points.length === 0) {
+        lastError = `${normalizedModel}:no-valid-points`;
+        continue;
+      }
+
+      return {
+        summary: {
+          source: 'gemini_ai',
+          sourceLabel: 'AI 설교 요약',
+          keywords: Array.isArray(parsed.keywords) ? parsed.keywords.slice(0, 4).map(String) : [],
+          points,
+        },
+        error: null,
+        model: normalizedModel,
+      };
+    } catch (err) {
+      lastError = `${normalizedModel}:${err?.name === 'AbortError' ? 'timeout-90s' : err?.message || 'error'}`;
+    } finally {
+      clearTimeout(timer);
     }
-    const data = await res.json();
-    const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-    const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : rawText);
-    if (!Array.isArray(parsed?.points) || parsed.points.length === 0) {
-      return { summary: null, error: 'empty-points' };
-    }
-
-    const parseSec = (lbl) => {
-      const m = String(lbl || '').match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
-      if (!m) return null;
-      return m[3]
-        ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])
-        : Number(m[1]) * 60 + Number(m[2]);
-    };
-
-    const points = parsed.points
-      .slice(0, 4)
-      .map((p, idx) => ({
-        phase: String(p?.phase || `핵심 ${idx + 1}`),
-        timeSec: parseSec(p?.timeLabel),
-        timeLabel: String(p?.timeLabel || ''),
-        text: String(p?.text || '').trim().slice(0, 220),
-      }))
-      .filter((p) => p.text);
-
-    if (points.length === 0) return { summary: null, error: 'no-valid-points' };
-
-    return {
-      summary: {
-        source: 'gemini_ai',
-        sourceLabel: 'AI 설교 요약',
-        keywords: Array.isArray(parsed.keywords) ? parsed.keywords.slice(0, 4).map(String) : [],
-        points,
-      },
-      error: null,
-    };
-  } catch (err) {
-    return { summary: null, error: err?.name === 'AbortError' ? 'timeout-90s' : err?.message || 'error' };
-  } finally {
-    clearTimeout(timer);
   }
+
+  return { summary: null, error: lastError };
 }
 
 function extractTitleKeywords(title, passageRef) {
@@ -1176,7 +1247,12 @@ async function main() {
       let cachedSummaryCount = 0;
       let descSummaryCount = 0;
       const failReasons = [];
-      const hasGeminiKey = Boolean(String(process.env.GEMINI_API_KEY || '').trim());
+      const geminiKey = String(process.env.GEMINI_API_KEY || '').trim();
+      const hasGeminiKey = Boolean(geminiKey);
+      const geminiModels = hasGeminiKey ? await resolveGeminiFlashModels(geminiKey) : [];
+      if (hasGeminiKey) {
+        console.log(`[Gemini] Candidate models: ${geminiModels.join(', ')}`);
+      }
       let geminiBudget = 6;
       let ytBlockedCount = 0;
 
@@ -1198,6 +1274,7 @@ async function main() {
           const { summary: aiSum, error: aiErr } = await summarizeYouTubeWithGemini(s.videoUrl, {
             title: s.title,
             passageRef: s.passageRef,
+            modelCandidates: geminiModels,
           });
           geminiBudget -= 1;
           if (aiSum && aiSum.points.length > 0) {
