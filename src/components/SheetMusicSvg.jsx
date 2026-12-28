@@ -49,15 +49,62 @@ export default function SheetMusicSvg({ hymn }) {
   const [transpose, setTranspose] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [activeNoteIdx, setActiveNoteIdx] = useState(-1);
-  const playbackRef = useRef({ ctx: null, timers: [] });
+  const playbackRef = useRef({
+    ctx: null,
+    masterGain: null,
+    oscs: [],
+    timers: [],
+    active: false,
+  });
 
   const stopPlayback = () => {
-    playbackRef.current.timers.forEach((t) => clearTimeout(t));
-    playbackRef.current.timers = [];
-    if (playbackRef.current.ctx) {
-      playbackRef.current.ctx.close().catch(() => {});
-      playbackRef.current.ctx = null;
+    const pb = playbackRef.current;
+    pb.active = false;
+    pb.timers.forEach((t) => clearTimeout(t));
+    pb.timers = [];
+
+    const ctx = pb.ctx;
+    const now = ctx ? ctx.currentTime : 0;
+
+    if (pb.masterGain && ctx) {
+      try {
+        pb.masterGain.gain.cancelScheduledValues(now);
+        pb.masterGain.gain.setValueAtTime(0, now);
+        pb.masterGain.disconnect();
+      } catch {
+        // Ignore
+      }
     }
+    pb.masterGain = null;
+
+    if (pb.oscs.length > 0) {
+      pb.oscs.forEach((osc) => {
+        try {
+          osc.stop(now);
+        } catch {
+          // Ignore already stopped
+        }
+        try {
+          osc.disconnect();
+        } catch {
+          // Ignore
+        }
+      });
+      pb.oscs = [];
+    }
+
+    if (ctx) {
+      pb.ctx = null;
+      try {
+        if (ctx.state === 'running') {
+          ctx.suspend().catch(() => {});
+        }
+        ctx.close().catch(() => {});
+      } catch {
+        // Ignore
+      }
+    }
+
     setPlaying(false);
     setActiveNoteIdx(-1);
   };
@@ -94,20 +141,36 @@ export default function SheetMusicSvg({ hymn }) {
   }, [hymn.measures, transpose, useFlats]);
 
   const handleTogglePlay = () => {
-    if (playing) {
+    // Always inspect live ref (not potentially stale React state) to prevent double-tap zombie AudioContexts
+    if (playbackRef.current.active || playbackRef.current.ctx) {
       stopPlayback();
       return;
     }
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;
 
+    // Defensive cleanup before creating a fresh AudioContext
+    stopPlayback();
+
     const ctx = new AudioCtx();
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+
+    const masterGain = ctx.createGain();
+    masterGain.gain.setValueAtTime(1, ctx.currentTime);
+    masterGain.connect(ctx.destination);
+
     playbackRef.current.ctx = ctx;
+    playbackRef.current.masterGain = masterGain;
+    playbackRef.current.oscs = [];
+    playbackRef.current.active = true;
     setPlaying(true);
 
     const secPerBeat = 60 / (hymn.bpm || 92);
     let cursorSec = 0.08;
     const timers = [];
+    const oscs = [];
 
     const allNotes = rows.flatMap((r) => r.flatMap((m) => m.notes));
     allNotes.forEach((note) => {
@@ -130,24 +193,32 @@ export default function SheetMusicSvg({ hymn }) {
 
       osc.connect(gain);
       osc2.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(masterGain);
 
       osc.start(startTime);
       osc2.start(startTime);
       osc.stop(startTime + durSec);
       osc2.stop(startTime + durSec);
+      oscs.push(osc, osc2);
 
       timers.push(
-        setTimeout(() => setActiveNoteIdx(note.globalIdx), Math.round(cursorSec * 1000))
+        setTimeout(() => {
+          if (playbackRef.current.active) {
+            setActiveNoteIdx(note.globalIdx);
+          }
+        }, Math.round(cursorSec * 1000))
       );
       cursorSec += durSec;
     });
 
     timers.push(
       setTimeout(() => {
-        stopPlayback();
+        if (playbackRef.current.ctx === ctx) {
+          stopPlayback();
+        }
       }, Math.round((cursorSec + 0.15) * 1000))
     );
+    playbackRef.current.oscs = oscs;
     playbackRef.current.timers = timers;
   };
 
@@ -158,9 +229,12 @@ export default function SheetMusicSvg({ hymn }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      {/* Transpose & Melody Preview Bar */}
+      {/* Transpose & Melody Preview Bar (sticky while scrolling so Stop is always reachable) */}
       <div
         style={{
+          position: 'sticky',
+          top: 58,
+          zIndex: 15,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
@@ -168,7 +242,9 @@ export default function SheetMusicSvg({ hymn }) {
           flexWrap: 'wrap',
           padding: '10px 14px',
           borderRadius: 12,
-          backgroundColor: 'var(--bg-subtle)',
+          backgroundColor: playing ? 'var(--bg-surface)' : 'var(--bg-subtle)',
+          border: playing ? '1px solid var(--accent)' : '1px solid var(--border)',
+          boxShadow: playing ? '0 4px 14px rgba(0,0,0,0.14)' : 'none',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>

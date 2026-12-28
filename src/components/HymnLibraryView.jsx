@@ -21,6 +21,7 @@ import {
   Search,
   ShieldCheck,
   SlidersHorizontal,
+  Square,
   Trash2,
   Volume2,
   ZoomIn,
@@ -296,15 +297,43 @@ export default function HymnLibraryView({ activeProfileId = 'default', onNotify 
 
   const activeMeasure = activeAudioTrack ? hqState.currentMeasure : midiState.currentMeasure;
   const isAnyPlaying = activeAudioTrack ? hqState.isPlaying : midiState.isPlaying;
+  const hasPlaybackPosition = activeAudioTrack
+    ? hqState.currentSec > 0.05
+    : midiState.currentSec > 0.05;
+
+  // Track user manual scrolling so auto-follow NEVER fights the user when they scroll up to pause/stop
+  const userManualScrollUntilRef = useRef(0);
+  const lastFollowedMeasureRef = useRef(0);
+
+  useEffect(() => {
+    if (!selectedHymn) return undefined;
+    const markManualScroll = () => {
+      userManualScrollUntilRef.current = Date.now() + 6000;
+    };
+    window.addEventListener('wheel', markManualScroll, { passive: true });
+    window.addEventListener('touchmove', markManualScroll, { passive: true });
+    return () => {
+      window.removeEventListener('wheel', markManualScroll);
+      window.removeEventListener('touchmove', markManualScroll);
+    };
+  }, [selectedHymn]);
+
+  // Reset follow tracker when playback stops or hymn changes
+  useEffect(() => {
+    if (!isAnyPlaying) {
+      lastFollowedMeasureRef.current = 0;
+    }
+  }, [isAnyPlaying, selectedHymnId]);
 
   // Real-time Verovio SVG Measure Sync Highlight + A-B Loop Range Highlight + Click-to-Seek!
+  // IMPORTANT: Depends ONLY on activeMeasure & boolean hasPlaybackPosition (never currentSec at 60fps!)
   useEffect(() => {
     const stageEl = scoreStageRef.current;
     if (!stageEl || svgPages.length === 0) return undefined;
 
     const svgNS = 'http://www.w3.org/2000/svg';
     const pageEls = stageEl.querySelectorAll('.hymn-sheet-paper');
-    let globalMeasureNum = scoreViewMode === 'page' ? 0 : 0;
+    let globalMeasureNum = 0;
 
     // Count measures per page to map global measure numbers accurately in single-page view too
     const pageMeasureOffsets = [];
@@ -332,7 +361,7 @@ export default function HymnLibraryView({ activeProfileId = 'default', onNotify 
         // Remove any previous highlight rects inside this measure
         mEl.querySelectorAll('rect.hymn-measure-hl-bg, rect.hymn-measure-ab-bg').forEach((r) => r.remove());
 
-        const isCurrent = mNum === activeMeasure && (isAnyPlaying || hqState.currentSec > 0.05 || midiState.currentSec > 0.05);
+        const isCurrent = mNum === activeMeasure && (isAnyPlaying || hasPlaybackPosition);
         const inAbRange =
           Boolean(activeAudioTrack && hqState.abLoop.enabled) &&
           mNum >= hqState.abLoop.startMeasure &&
@@ -369,23 +398,46 @@ export default function HymnLibraryView({ activeProfileId = 'default', onNotify 
           }
         }
 
-        const onMeasureClick = () => {
+        let downX = 0;
+        let downY = 0;
+        const onPointerDown = (ev) => {
+          downX = ev.clientX || 0;
+          downY = ev.clientY || 0;
+        };
+        const onMeasureClick = (ev) => {
+          // Ignore touch-scroll drags that end over a measure
+          if (Math.hypot((ev.clientX || 0) - downX, (ev.clientY || 0) - downY) > 10) {
+            return;
+          }
           if (activeAudioTrack) {
-            audioPlayerRef.current?.seekToMeasure(mNum, true);
+            const keepPlaying = Boolean(
+              audioPlayerRef.current?.wantPlaying || audioPlayerRef.current?.isPlaying
+            );
+            audioPlayerRef.current?.seekToMeasure(mNum, keepPlaying);
           } else {
             onNotify?.(`마디 ${mNum} (고음질 음원이 연결된 곡에서 마디 탭 이동을 지원합니다)`);
           }
         };
+        mEl.addEventListener('pointerdown', onPointerDown, { passive: true });
         mEl.addEventListener('click', onMeasureClick);
-        clickCleanups.push(() => mEl.removeEventListener('click', onMeasureClick));
+        clickCleanups.push(() => {
+          mEl.removeEventListener('pointerdown', onPointerDown);
+          mEl.removeEventListener('click', onMeasureClick);
+        });
       });
     });
 
-    // Gently keep active measure visible while playing
-    if (isAnyPlaying && activeElToFollow) {
+    // Gently keep active measure visible ONLY when measure advances & user has not scrolled manually
+    if (
+      isAnyPlaying &&
+      activeElToFollow &&
+      activeMeasure !== lastFollowedMeasureRef.current &&
+      Date.now() >= userManualScrollUntilRef.current
+    ) {
+      lastFollowedMeasureRef.current = activeMeasure;
       const rect = activeElToFollow.getBoundingClientRect();
       const vh = window.innerHeight || 780;
-      if (rect.top < 86 || rect.bottom > vh - 86) {
+      if (rect.top < 110 || rect.bottom > vh - 120) {
         activeElToFollow.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
     }
@@ -399,12 +451,11 @@ export default function HymnLibraryView({ activeProfileId = 'default', onNotify 
     currentPage,
     activeMeasure,
     isAnyPlaying,
+    hasPlaybackPosition,
     activeAudioTrack,
-    hqState.currentSec,
     hqState.abLoop.enabled,
     hqState.abLoop.startMeasure,
     hqState.abLoop.endMeasure,
-    midiState.currentSec,
     onNotify,
   ]);
 
@@ -663,21 +714,26 @@ export default function HymnLibraryView({ activeProfileId = 'default', onNotify 
                     type="button"
                     className="btn-primary hymn-play-circle"
                     aria-label={hqState.isPlaying ? '일시정지' : '재생'}
-                    onClick={() => {
-                      if (hqState.isPlaying) {
-                        audioPlayerRef.current?.pause();
-                      } else {
-                        audioPlayerRef.current?.play();
-                      }
-                    }}
+                    onClick={() => audioPlayerRef.current?.togglePlay()}
                   >
-                    {hqState.isLoading ? (
+                    {hqState.isLoading && !hqState.isPlaying ? (
                       <Loader2 size={18} className="spin" />
                     ) : hqState.isPlaying ? (
                       <Pause size={18} />
                     ) : (
                       <Play size={18} />
                     )}
+                  </button>
+                  <button
+                    id="hymn-hq-stop-btn"
+                    type="button"
+                    className="icon-btn"
+                    title="완전 정지"
+                    aria-label="재생 정지"
+                    disabled={!hqState.isPlaying && hqState.currentSec < 0.05}
+                    onClick={() => audioPlayerRef.current?.stop()}
+                  >
+                    <Square size={15} fill="currentColor" />
                   </button>
                   <button
                     id="hymn-hq-restart-btn"
@@ -819,7 +875,7 @@ export default function HymnLibraryView({ activeProfileId = 'default', onNotify 
               </div>
 
               <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.45 }}>
-                악보의 원하는 마디를 탭하면 해당 마디부터 바로 재생됩니다. · 화면 꺼짐 시 잠금화면(MediaSession) 제어 지원
+                악보 마디를 탭해 위치를 이동할 수 있습니다. · 재생 중 자유롭게 스크롤 가능 (하단 미니 바에서 언제든 정지)
               </div>
             </>
           ) : (
@@ -837,15 +893,20 @@ export default function HymnLibraryView({ activeProfileId = 'default', onNotify 
                     type="button"
                     className="btn-primary hymn-play-circle"
                     aria-label={midiState.isPlaying ? '일시정지' : '보조 미리듣기 재생'}
-                    onClick={() => {
-                      if (midiState.isPlaying) {
-                        midiPlayerRef.current?.pause();
-                      } else {
-                        midiPlayerRef.current?.play();
-                      }
-                    }}
+                    onClick={() => midiPlayerRef.current?.togglePlay()}
                   >
                     {midiState.isPlaying ? <Pause size={18} /> : <Play size={18} />}
+                  </button>
+                  <button
+                    id="hymn-midi-stop-btn"
+                    type="button"
+                    className="icon-btn"
+                    title="완전 정지"
+                    aria-label="재생 정지"
+                    disabled={!midiState.isPlaying && midiState.currentSec < 0.05}
+                    onClick={() => midiPlayerRef.current?.stop()}
+                  >
+                    <Square size={15} fill="currentColor" />
                   </button>
                   <button
                     type="button"
@@ -1222,6 +1283,52 @@ export default function HymnLibraryView({ activeProfileId = 'default', onNotify 
             <ChevronRight size={18} style={{ flexShrink: 0 }} />
           </button>
         </div>
+
+        {/* Floating Mini Playback Control Bar — always reachable while scrolling sheet music or lyrics */}
+        {(isAnyPlaying || hasPlaybackPosition) && (
+          <div className="hymn-floating-player" role="region" aria-label="찬송가 재생 빠른 제어">
+            <div className="hymn-floating-info">
+              <strong className="hymn-floating-title">
+                {selectedHymn.hymn_number}장 {selectedHymn.title_ko}
+              </strong>
+              <span className="hymn-floating-meta">
+                마디 {activeMeasure} ·{' '}
+                {formatClock(activeAudioTrack ? hqState.currentSec : midiState.currentSec)} /{' '}
+                {formatClock(activeAudioTrack ? hqState.totalSec : midiState.totalSec)}
+              </span>
+            </div>
+            <div className="hymn-floating-actions">
+              <button
+                id="hymn-floating-toggle-btn"
+                type="button"
+                className="btn-primary hymn-floating-btn"
+                aria-label={isAnyPlaying ? '일시정지' : '재생'}
+                onClick={() =>
+                  activeAudioTrack
+                    ? audioPlayerRef.current?.togglePlay()
+                    : midiPlayerRef.current?.togglePlay()
+                }
+              >
+                {isAnyPlaying ? <Pause size={15} /> : <Play size={15} />}
+                <span>{isAnyPlaying ? '일시정지' : '재생'}</span>
+              </button>
+              <button
+                id="hymn-floating-stop-btn"
+                type="button"
+                className="btn-secondary hymn-floating-btn"
+                aria-label="재생 정지"
+                onClick={() =>
+                  activeAudioTrack
+                    ? audioPlayerRef.current?.stop()
+                    : midiPlayerRef.current?.stop()
+                }
+              >
+                <Square size={13} fill="currentColor" />
+                <span>정지</span>
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     );
   }

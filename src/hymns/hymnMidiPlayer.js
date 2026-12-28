@@ -90,15 +90,24 @@ export class HymnMidiPlayer {
     this.activeVoices.forEach((voice) => {
       try {
         voice.gain.gain.cancelScheduledValues(now);
-        voice.gain.gain.setValueAtTime(Math.max(0.0001, voice.gain.gain.value), now);
-        voice.gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.045);
+        voice.gain.gain.setValueAtTime(0.0001, now);
         voice.oscs.forEach((o) => {
           try {
-            o.stop(now + 0.055);
+            o.stop(now);
           } catch {
             // Ignore already stopped
           }
+          try {
+            o.disconnect();
+          } catch {
+            // Ignore
+          }
         });
+        try {
+          voice.gain.disconnect();
+        } catch {
+          // Ignore
+        }
       } catch {
         // Ignore cleanup errors
       }
@@ -226,6 +235,11 @@ export class HymnMidiPlayer {
     this._ensureAudioContext();
     if (this.isPlaying) return;
 
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.cancelScheduledValues(this.ctx.currentTime);
+      this.masterGain.gain.setValueAtTime(0.82, this.ctx.currentTime);
+    }
+
     if (this.songBeatOffset >= this.timeline.totalBeats - 0.1) {
       this.songBeatOffset = 0;
     }
@@ -239,23 +253,43 @@ export class HymnMidiPlayer {
 
     this._tickScheduler();
     if (this.schedulerTimer) clearInterval(this.schedulerTimer);
-    this.schedulerTimer = setInterval(() => this._tickScheduler(), 60);
+    this.schedulerTimer = setInterval(() => this._tickScheduler(), 110);
     this._emitState();
   }
 
   pause() {
-    if (!this.isPlaying) return;
-    this.songBeatOffset = Math.min(
-      this.timeline?.totalBeats || 0,
-      this._getCurrentBeats()
-    );
+    if (this.isPlaying) {
+      this.songBeatOffset = Math.min(
+        this.timeline?.totalBeats || 0,
+        this._getCurrentBeats()
+      );
+    }
     this.isPlaying = false;
     if (this.schedulerTimer) {
       clearInterval(this.schedulerTimer);
       this.schedulerTimer = null;
     }
+    if (this.masterGain && this.ctx) {
+      try {
+        this.masterGain.gain.cancelScheduledValues(this.ctx.currentTime);
+        this.masterGain.gain.setValueAtTime(0, this.ctx.currentTime);
+      } catch {
+        // Ignore
+      }
+    }
     this._silenceActiveVoices();
+    if (this.ctx && this.ctx.state === 'running') {
+      this.ctx.suspend().catch(() => {});
+    }
     this._emitState();
+  }
+
+  togglePlay() {
+    if (this.isPlaying) {
+      this.pause();
+    } else {
+      this.play();
+    }
   }
 
   restart() {
@@ -324,7 +358,18 @@ export class HymnMidiPlayer {
       clearInterval(this.schedulerTimer);
       this.schedulerTimer = null;
     }
+    if (this.masterGain && this.ctx) {
+      try {
+        this.masterGain.gain.cancelScheduledValues(this.ctx.currentTime);
+        this.masterGain.gain.setValueAtTime(0, this.ctx.currentTime);
+      } catch {
+        // Ignore
+      }
+    }
     this._silenceActiveVoices();
+    if (this.ctx && this.ctx.state === 'running') {
+      this.ctx.suspend().catch(() => {});
+    }
     if (!silent) this._emitState();
   }
 

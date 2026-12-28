@@ -15,6 +15,8 @@ export class HymnAudioPlayer {
     this.hymn = null;
 
     this.isPlaying = false;
+    this.wantPlaying = false;
+    this.playToken = 0;
     this.isLoading = false;
     this.loop = false;
     this.playbackRate = 1.0;
@@ -34,6 +36,8 @@ export class HymnAudioPlayer {
 
     this.rafId = 0;
     this.lastPosStateTs = 0;
+    this.lastEmitTs = 0;
+    this.lastEmittedMeasure = 1;
   }
 
   _ensureAudioElement() {
@@ -61,6 +65,19 @@ export class HymnAudioPlayer {
     });
 
     el.addEventListener('playing', () => {
+      // Guard against delayed browser 'playing' event firing after user already pressed pause/stop
+      if (!this.wantPlaying) {
+        try {
+          el.pause();
+        } catch {
+          // Ignore
+        }
+        this.isPlaying = false;
+        this.isLoading = false;
+        this._stopTick();
+        this._emitState();
+        return;
+      }
       this.isPlaying = true;
       this.isLoading = false;
       this._updateMediaSessionPlaybackState('playing');
@@ -70,18 +87,21 @@ export class HymnAudioPlayer {
 
     el.addEventListener('pause', () => {
       this.isPlaying = false;
+      this.wantPlaying = false;
+      this.isLoading = false;
       this._stopTick();
       this._updateMediaSessionPlaybackState('paused');
       this._emitState();
     });
 
     el.addEventListener('ended', () => {
-      if (this.loop) {
+      if (this.loop && this.wantPlaying) {
         el.currentTime = this.abLoop.enabled ? this.abLoop.startSec : 0;
         el.play().catch(() => {});
         return;
       }
       this.isPlaying = false;
+      this.wantPlaying = false;
       this._stopTick();
       this.currentSec = 0;
       this.currentMeasure = 1;
@@ -92,6 +112,7 @@ export class HymnAudioPlayer {
 
     el.addEventListener('error', () => {
       this.isPlaying = false;
+      this.wantPlaying = false;
       this.isLoading = false;
       this._stopTick();
       this.callbacks.onError?.('고음질 음원 파일을 재생하지 못했습니다. 오프라인 캐시 상태를 확인해 주세요.');
@@ -114,6 +135,8 @@ export class HymnAudioPlayer {
   }
 
   loadTrack(hymn, track, autoPlay = false) {
+    this.playToken += 1;
+    this.wantPlaying = false;
     this._stopTick();
     this._revokeObjectUrl();
 
@@ -122,6 +145,7 @@ export class HymnAudioPlayer {
     this.isPlaying = false;
     this.currentSec = 0;
     this.currentMeasure = 1;
+    this.lastEmittedMeasure = 1;
     this.durationSec = Number(track?.duration_sec) || 0;
 
     const totalMeasures = this.getTotalMeasures();
@@ -302,20 +326,23 @@ export class HymnAudioPlayer {
 
   _startTick() {
     this._stopTick();
+    this.lastEmitTs = 0;
     const tick = (now) => {
-      if (!this.audio || !this.isPlaying) return;
+      if (!this.audio || !this.isPlaying || !this.wantPlaying) return;
       const t = this.audio.currentTime || 0;
       const dur = Number.isFinite(this.audio.duration) && this.audio.duration > 0
         ? this.audio.duration
         : this.durationSec;
       this.durationSec = dur;
 
-      // Enforce A-B segment loop smoothly
+      // Enforce A-B segment loop smoothly at 60fps
       if (this.abLoop.enabled && this.abLoop.endSec > this.abLoop.startSec + 0.25) {
         if (t >= this.abLoop.endSec - 0.04) {
           this.audio.currentTime = this.abLoop.startSec;
           this.currentSec = this.abLoop.startSec;
           this.currentMeasure = this.abLoop.startMeasure;
+          this.lastEmittedMeasure = this.currentMeasure;
+          this.lastEmitTs = now;
           this._emitState();
           this.rafId = requestAnimationFrame(tick);
           return;
@@ -330,7 +357,13 @@ export class HymnAudioPlayer {
         this._updateMediaSessionPosition();
       }
 
-      this._emitState();
+      // Throttle React state emits to ~8Hz (or immediately on measure transition)
+      // so mobile scrolling and pause taps never drop under 60fps re-renders
+      if (this.currentMeasure !== this.lastEmittedMeasure || now - this.lastEmitTs >= 120) {
+        this.lastEmittedMeasure = this.currentMeasure;
+        this.lastEmitTs = now;
+        this._emitState();
+      }
       this.rafId = requestAnimationFrame(tick);
     };
     this.rafId = requestAnimationFrame(tick);
@@ -346,6 +379,9 @@ export class HymnAudioPlayer {
   play() {
     if (!this.track) return;
     const el = this._ensureAudioElement();
+    const token = ++this.playToken;
+    this.wantPlaying = true;
+    this.isPlaying = true;
     if (this.abLoop.enabled) {
       if (el.currentTime < this.abLoop.startSec || el.currentTime >= this.abLoop.endSec - 0.1) {
         el.currentTime = this.abLoop.startSec;
@@ -353,16 +389,56 @@ export class HymnAudioPlayer {
     }
     el.playbackRate = this.playbackRate;
     el.volume = this.volume;
-    el.play().catch((err) => {
-      if (err?.name !== 'AbortError') {
-        this.callbacks.onError?.('오디오 재생이 차단되었거나 음원을 불러오지 못했습니다.');
-      }
-    });
+    this._emitState();
+
+    const p = el.play();
+    if (p && typeof p.then === 'function') {
+      p.then(() => {
+        if (token !== this.playToken || !this.wantPlaying) {
+          try {
+            el.pause();
+          } catch {
+            // Ignore
+          }
+        }
+      }).catch((err) => {
+        if (token !== this.playToken) return;
+        this.wantPlaying = false;
+        this.isPlaying = false;
+        this.isLoading = false;
+        this._stopTick();
+        if (err?.name !== 'AbortError') {
+          this.callbacks.onError?.('오디오 재생이 차단되었거나 음원을 불러오지 못했습니다.');
+        }
+        this._emitState();
+      });
+    }
   }
 
   pause() {
-    if (!this.audio) return;
-    this.audio.pause();
+    this.playToken += 1;
+    this.wantPlaying = false;
+    this.isPlaying = false;
+    this.isLoading = false;
+    this._stopTick();
+    if (this.audio) {
+      try {
+        this.audio.pause();
+      } catch {
+        // Ignore
+      }
+    }
+    this._updateMediaSessionPlaybackState('paused');
+    this._emitState();
+  }
+
+  togglePlay() {
+    const active = this.wantPlaying || this.isPlaying || Boolean(this.audio && !this.audio.paused);
+    if (active) {
+      this.pause();
+    } else {
+      this.play();
+    }
   }
 
   restart() {
@@ -377,18 +453,22 @@ export class HymnAudioPlayer {
   }
 
   stop() {
+    this.playToken += 1;
+    this.wantPlaying = false;
     this._stopTick();
     if (this.audio) {
-      this.audio.pause();
       try {
+        this.audio.pause();
         this.audio.currentTime = 0;
       } catch {
         // Ignore
       }
     }
     this.isPlaying = false;
+    this.isLoading = false;
     this.currentSec = 0;
     this.currentMeasure = 1;
+    this.lastEmittedMeasure = 1;
     this._updateMediaSessionPlaybackState('none');
     this._emitState();
   }
