@@ -71,6 +71,13 @@ import {
   isEnglishVerseList,
   snapCompletedWordEnd,
 } from './utils/readingTracker';
+import {
+  BASE_CHARS_PER_SEC,
+  INTER_VERSE_PAUSE_SEC,
+  computeRecordingScrollStep,
+  createPaceTrackerState,
+  stepVoicePaceTracker,
+} from './utils/recordingScrollMath';
 import { OfflineFollowSttSession } from './utils/offlineFollowStt';
 import { getRunningVersionId, verifyAndLaunchVersion } from './utils/versionManager';
 import {
@@ -1445,7 +1452,9 @@ export default function App() {
           const binHz = (ctx.sampleRate || 48000) / analyser.fftSize;
           const lowBin = Math.max(1, Math.floor(280 / binHz));
           const highBin = Math.min(freqArr.length - 1, Math.ceil(3400 / binHz));
-          const tick = () => {
+          let lastUiMeterTs = 0;
+          let lastUiMeterLv = -1;
+          const tick = (nowTs) => {
             if (!audioCtxRef.current) return;
             analyser.getByteFrequencyData(freqArr);
             analyser.getByteTimeDomainData(timeArr);
@@ -1468,7 +1477,18 @@ export default function App() {
                 ? Math.min(1, combinedEnergy)
                 : 0;
             recLevelRef.current = lv;
-            setRecLevel(lv);
+            // Throttle React state updates (~12Hz) so full <App /> doesn't re-render at 60fps during recording
+            const ts = nowTs || performance.now();
+            const elapsed = ts - lastUiMeterTs;
+            if (
+              elapsed >= 80 ||
+              (elapsed >= 45 && Math.abs(lv - lastUiMeterLv) >= 0.06) ||
+              (lv === 0 && lastUiMeterLv > 0)
+            ) {
+              lastUiMeterTs = ts;
+              lastUiMeterLv = lv;
+              setRecLevel(lv);
+            }
             meterRafRef.current = requestAnimationFrame(tick);
           };
           meterRafRef.current = requestAnimationFrame(tick);
@@ -1543,9 +1563,10 @@ export default function App() {
   ]);
 
   // Continuous Speed-Synced Teleprompter + Syllable-Onset Pace Tracker while recording!
-  // - Measures real-time syllable-onset rate (2~10 syl/sec) from 300~3400Hz voice-band energy:
-  //   reading faster smoothly accelerates cursor & scroll; reading slower eases down; silence coasts to 0.
-  // - Scrolls continuously at 60fps with sub-pixel carryPx accumulation (no dead-zone jumps!).
+  // - Measures real-time syllable-onset rate + voice-activity duty cycle from 300~3400Hz voice energy:
+  //   steady speech never undercounts/brakes, faster speech accelerates briskly, silence coasts to 0.
+  // - Dynamic velocity limits scale with speed (0.5x~3.0x) and verse pixel height (large font / parallel text).
+  // - Scrolls continuously at 60fps with sub-pixel carryPx accumulation and auto-resyncs after manual scrolling.
   useEffect(() => {
     if (recState === 'idle' || activeTab !== 'read') {
       return undefined;
@@ -1553,18 +1574,12 @@ export default function App() {
 
     let rafId = 0;
     let lastTs = 0;
-    let lastVoiceTs = 0;
-    let noiseFloor = 0.024;
     let userPauseUntil = 0;
     let voiceFlag = false;
+    let touchStartScrollY = window.scrollY;
+    let pendingManualResync = false;
 
-    // Live syllable-onset rate estimator (tracks vocal energy peaks >= 95ms apart over a 2.2s window)
-    let fastEnv = 0;
-    let slowEnv = 0;
-    let wasRisingPeak = false;
-    let lastOnsetTs = 0;
-    const onsetTimestamps = [];
-    let adaptivePaceRatio = 1.0; // 0.55x (slow) ~ 1.85x (fast) around user's base speed
+    const paceState = createPaceTrackerState();
 
     // Continuous smooth teleprompter velocity & sub-pixel accumulator
     let smoothScrollVel = 0;
@@ -1609,19 +1624,26 @@ export default function App() {
     const onWheel = () => {
       cancelCameraScroll();
       smoothScrollVel = 0;
-      userPauseUntil = performance.now() + 900;
+      carryPx = 0;
+      pendingManualResync = true;
+      userPauseUntil = performance.now() + 850;
     };
     const onTouchStart = (ev) => {
       if (isControlTouch(ev)) return;
       cancelCameraScroll();
       smoothScrollVel = 0;
+      carryPx = 0;
+      touchStartScrollY = window.scrollY;
       userTouchingScrollRef.current = true;
-      userPauseUntil = performance.now() + 900;
+      userPauseUntil = performance.now() + 850;
     };
     const onTouchEnd = (ev) => {
       if (isControlTouch(ev)) return;
       userTouchingScrollRef.current = false;
-      userPauseUntil = performance.now() + 700;
+      if (Math.abs(window.scrollY - touchStartScrollY) >= 28) {
+        pendingManualResync = true;
+      }
+      userPauseUntil = performance.now() + 650;
     };
 
     window.addEventListener('wheel', onWheel, { passive: true });
@@ -1632,9 +1654,33 @@ export default function App() {
     let lastEmittedVerse = 0;
     let lastEmittedCharEnd = 0;
 
+    const findVisibleVerseNearBand = (versesList, safeTopY, focalY) => {
+      let firstVisible = 0;
+      let bestFocal = 0;
+      let bestDist = Infinity;
+      for (let v = 1; v <= versesList.length; v += 1) {
+        const vEl = document.getElementById(`verse-${v}`);
+        if (!vEl) continue;
+        const r = vEl.getBoundingClientRect();
+        if (r.bottom <= safeTopY + 18) continue;
+        if (!firstVisible) firstVisible = v;
+        if (r.top <= focalY && r.bottom >= focalY) {
+          return v;
+        }
+        const dist = Math.abs(r.top - focalY);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestFocal = v;
+        }
+        if (r.top > focalY + 260) break;
+      }
+      return bestFocal || firstVisible || 1;
+    };
+
     const step = (now) => {
       if (!lastTs) lastTs = now;
-      const dtSec = Math.min(0.08, Math.max(0.004, (now - lastTs) / 1000));
+      // Allow up to 150ms dt so brief mobile frame hiccups never drop real speaking time
+      const dtSec = Math.min(0.15, Math.max(0.004, (now - lastTs) / 1000));
       lastTs = now;
 
       const versesList = currentVersesRef.current || [];
@@ -1642,68 +1688,22 @@ export default function App() {
         const cfg = autoScrollCfgRef.current;
         const lv = recLevelRef.current;
 
-        // Adaptive noise floor for 300~3400Hz speech band + RMS
-        if (lv < noiseFloor) {
-          noiseFloor = noiseFloor * 0.88 + lv * 0.12;
-        } else if (lv < noiseFloor * 1.45) {
-          noiseFloor = noiseFloor * 0.992 + lv * 0.008;
-        }
+        const { speakingNow, coastFactor, adaptivePaceRatio } = stepVoicePaceTracker(
+          paceState,
+          lv,
+          now,
+          dtSec,
+          cfg.voiceSync
+        );
 
-        const speechThreshold = Math.max(0.032, Math.min(0.16, noiseFloor * 1.85));
-        if (lv >= speechThreshold) {
-          lastVoiceTs = now;
-        }
-
-        // Detect live syllable onsets (vocal envelope peaks spaced >= 95ms apart)
-        fastEnv = fastEnv * 0.62 + lv * 0.38;
-        slowEnv = slowEnv * 0.92 + lv * 0.08;
-        const isPeak = lv >= speechThreshold && fastEnv > slowEnv * 1.18;
-        if (isPeak && !wasRisingPeak && now - lastOnsetTs >= 95) {
-          lastOnsetTs = now;
-          onsetTimestamps.push(now);
-        }
-        wasRisingPeak = isPeak;
-
-        // Prune onsets older than 2.2 seconds
-        while (onsetTimestamps.length > 0 && now - onsetTimestamps[0] > 2200) {
-          onsetTimestamps.shift();
-        }
-
-        let speakingNow = true;
-        let coastFactor = 1;
-        if (cfg.voiceSync) {
-          const silenceMs = lastVoiceTs ? now - lastVoiceTs : 9999;
-          speakingNow = silenceMs <= 420;
-          if (silenceMs <= 420) {
-            coastFactor = 1;
-          } else if (silenceMs < 820) {
-            coastFactor = 1 - (silenceMs - 420) / 400;
-          } else {
-            coastFactor = 0;
-          }
-          if (speakingNow !== voiceFlag) {
-            voiceFlag = speakingNow;
-            setTrackerStatus(speakingNow ? 'speaking' : 'idle');
-          }
-
-          // Smoothly adapt pace multiplier to speaker's actual syllable rate (baseline ~5.2 syl/s)
-          if (speakingNow && onsetTimestamps.length >= 3) {
-            const spanSec = Math.max(0.7, (now - onsetTimestamps[0]) / 1000);
-            const measuredSylPerSec = onsetTimestamps.length / spanSec;
-            const targetRatio = Math.max(0.55, Math.min(1.85, measuredSylPerSec / 5.2));
-            adaptivePaceRatio = adaptivePaceRatio * 0.93 + targetRatio * 0.07;
-          }
-        } else {
-          adaptivePaceRatio = 1.0;
-          if (!voiceFlag) {
-            voiceFlag = true;
-            setTrackerStatus('speaking');
-          }
+        if (speakingNow !== voiceFlag) {
+          voiceFlag = speakingNow;
+          setTrackerStatus(speakingNow ? 'speaking' : 'idle');
         }
 
         // Advance syllable reading cursor proportional to actual Korean character count & live pace
         const cur = recCursorRef.current;
-        const liveCharsPerSec = 5.8 * cfg.speed * adaptivePaceRatio;
+        const liveCharsPerSec = BASE_CHARS_PER_SEC * cfg.speed * adaptivePaceRatio;
         if (speakingNow) {
           cur.hasSpoken = true;
           if (cur.pauseRemainSec > 0) {
@@ -1715,10 +1715,74 @@ export default function App() {
               if (cur.verse < versesList.length) {
                 cur.verse += 1;
                 cur.charFloat = 0;
-                cur.pauseRemainSec = 0.2 / Math.max(0.6, cfg.speed * adaptivePaceRatio);
+                cur.pauseRemainSec =
+                  INTER_VERSE_PAUSE_SEC / Math.max(0.7, cfg.speed * adaptivePaceRatio);
               } else {
                 cur.charFloat = vText.length;
               }
+            }
+          }
+        }
+
+        // Continuous 60fps Speed-Synced Teleprompter Scroll
+        if (
+          settings.recordAutoScroll &&
+          !userTouchingScrollRef.current &&
+          now >= userPauseUntil &&
+          cameraTargetYRef.current === null
+        ) {
+          const vh = window.innerHeight || 780;
+          const stickyEl =
+            document.querySelector('.recording-sticky-bar') ||
+            document.querySelector('.top-bar');
+          const safeTopY = (stickyEl ? stickyEl.getBoundingClientRect().bottom : 112) + 14;
+          const focalY = Math.max(safeTopY + 44, Math.round(vh * 0.34));
+
+          let el = document.getElementById(`verse-${cur.verse}`);
+          const curRect = el ? el.getBoundingClientRect() : null;
+          const scrolledOffTop = Boolean(curRect && curRect.bottom < safeTopY + 6);
+          const manualMovedAway =
+            pendingManualResync &&
+            Boolean(curRect && (curRect.top < safeTopY - 6 || curRect.top > vh - 32));
+
+          // If the user manually scrolled away (or cur.verse ended up above the sticky bar),
+          // immediately re-sync cur.verse to the visible reading band instead of deadlocking at 0 px/s!
+          if (scrolledOffTop || manualMovedAway) {
+            const syncedV = findVisibleVerseNearBand(versesList, safeTopY, focalY);
+            if (syncedV !== cur.verse) {
+              cur.verse = syncedV;
+              cur.charFloat = 0;
+              cur.pauseRemainSec = 0;
+              smoothScrollVel = 0;
+              carryPx = 0;
+              el = document.getElementById(`verse-${cur.verse}`);
+            }
+          }
+          pendingManualResync = false;
+
+          if (el) {
+            const rect = el.getBoundingClientRect();
+            const vLen = Math.max(6, (versesList[cur.verse - 1] || '').length);
+            const maxScroll = Math.max(0, document.documentElement.scrollHeight - vh);
+            const scrollRes = computeRecordingScrollStep({
+              rectTop: rect.top,
+              rectHeight: rect.height,
+              vh,
+              safeTopY,
+              vLen,
+              charFloat: cur.charFloat,
+              liveCharsPerSec,
+              speed: cfg.speed,
+              coastFactor,
+              smoothScrollVel,
+              carryPx,
+              dtSec,
+              canScrollMore: window.scrollY < maxScroll - 0.5,
+            });
+            smoothScrollVel = scrollRes.smoothScrollVel;
+            carryPx = scrollRes.carryPx;
+            if (scrollRes.stepPx >= 1) {
+              window.scrollBy({ top: scrollRes.stepPx, left: 0, behavior: 'auto' });
             }
           }
         }
@@ -1737,78 +1801,6 @@ export default function App() {
               confirmedCharEnd: completedEnd,
               confidence: 1,
             });
-          }
-        }
-
-        // Continuous 60fps Anti-Surge Teleprompter Scroll (always glides gently, never jumps!)
-        if (
-          settings.recordAutoScroll &&
-          !userTouchingScrollRef.current &&
-          now >= userPauseUntil &&
-          cameraTargetYRef.current === null
-        ) {
-          const el = document.getElementById(`verse-${cur.verse}`);
-          if (el) {
-            const vh = window.innerHeight || 780;
-            const rect = el.getBoundingClientRect();
-            const stickyEl =
-              document.querySelector('.recording-sticky-bar') ||
-              document.querySelector('.top-bar');
-            const safeTopY = (stickyEl ? stickyEl.getBoundingClientRect().bottom : 112) + 14;
-            const vLen = Math.max(6, (versesList[cur.verse - 1] || '').length);
-            const prog = Math.min(1, cur.charFloat / vLen);
-            const focalY = Math.max(safeTopY + 48, Math.round(vh * 0.34));
-            const lineY = rect.top + prog * Math.max(0, rect.height - 24);
-            const errorPx = lineY - focalY;
-
-            // Hold scroll before an unfinished verse scrolls off the top of the screen
-            const verseUnfinished = prog < 0.95;
-            const guardTop = rect.height > vh * 0.48 ? Math.max(rect.top, lineY - 32) : rect.top;
-            const headroomPx = guardTop - safeTopY;
-
-            // Natural feedforward scroll velocity matching this verse's pixel height & live reading rate
-            const pxPerChar = Math.max(0.8, rect.height / vLen);
-            const feedVel = Math.min(72, pxPerChar * liveCharsPerSec) * coastFactor;
-
-            let targetVel = 0;
-            if (verseUnfinished && headroomPx <= 2) {
-              // Hard stop: never let an unfinished verse disappear past the top bar
-              targetVel = 0;
-              smoothScrollVel = 0;
-              carryPx = 0;
-            } else if (coastFactor > 0) {
-              // Pure speed-synced continuous scroll while headroom remains
-              const speedSyncAdj = Math.max(-feedVel * 0.42, Math.min(28, errorPx * 0.45));
-              targetVel = Math.max(8 * coastFactor, feedVel + speedSyncAdj);
-              targetVel = Math.min(88, targetVel);
-              if (verseUnfinished && headroomPx < 56) {
-                targetVel *= Math.max(0, headroomPx / 56);
-              }
-            }
-
-            // Slew-rate limited velocity change -> silky gradual speed sync, zero sudden surges!
-            const maxUp = 36 * dtSec;
-            const maxDown = verseUnfinished && headroomPx < 56 ? 140 * dtSec : 48 * dtSec;
-            const vDiff = targetVel - smoothScrollVel;
-            if (vDiff > 0) {
-              smoothScrollVel += Math.min(maxUp, vDiff);
-            } else {
-              smoothScrollVel += Math.max(-maxDown, vDiff);
-            }
-
-            const maxScroll = Math.max(0, document.documentElement.scrollHeight - vh);
-            if (smoothScrollVel > 0.35 && window.scrollY < maxScroll - 0.5) {
-              carryPx += smoothScrollVel * dtSec;
-              const wholePx = Math.trunc(carryPx);
-              const maxStep = verseUnfinished ? Math.max(0, Math.floor(headroomPx)) : wholePx;
-              const stepPx = Math.min(wholePx, maxStep);
-              if (stepPx >= 1) {
-                carryPx -= stepPx;
-                window.scrollBy({ top: stepPx, left: 0, behavior: 'auto' });
-              } else if (verseUnfinished && headroomPx <= 2) {
-                carryPx = 0;
-              }
-            }
           }
         }
       }
