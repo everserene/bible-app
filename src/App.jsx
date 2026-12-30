@@ -175,28 +175,28 @@ export default function App() {
           background: 'var(--bg-surface)',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-          <Sparkles size={19} style={{ color: 'var(--accent)' }} />
-          <div>
-            <div style={{ fontSize: 15, fontWeight: 800, letterSpacing: '-0.02em', lineHeight: 1.2 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
+          <Sparkles size={19} style={{ color: 'var(--accent)', flexShrink: 0 }} />
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 15, fontWeight: 800, letterSpacing: '-0.02em', lineHeight: 1.2, whiteSpace: 'nowrap' }}>
               함께하는 오늘의 묵상
             </div>
-            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-              퍼블릭 도메인 성경 · 무료 나눔 에디션
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              퍼블릭 도메인 · 무료 나눔
             </div>
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
           <button
             type="button"
             className="btn-ghost"
-            style={{ fontSize: 12, padding: '6px 9px' }}
+            style={{ fontSize: 12, padding: '6px 9px', whiteSpace: 'nowrap' }}
             onClick={() => setLicenseOpen(true)}
             title="저작권·오픈소스 라이선스 및 개인정보처리방침"
           >
             <ShieldCheck size={14} style={{ color: 'var(--accent)' }} />
-            <span>정보·저작권</span>
+            <span>안내</span>
           </button>
           <button
             type="button"
