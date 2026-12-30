@@ -1,7 +1,7 @@
-const CACHE_PREFIX = 'bible-nkrv-shell-';
-const CACHE_NAME = 'bible-nkrv-shell-v67';
-const FONT_CACHE_NAME = 'bible-nkrv-fonts-v1';
-const HYMN_AUDIO_CACHE_NAME = 'bible-nkrv-hymn-audio-v1';
+const CACHE_PREFIX = 'meditation-public-shell-';
+const CACHE_NAME = 'meditation-public-shell-v1';
+const FONT_CACHE_NAME = 'meditation-public-fonts-v1';
+const HYMN_AUDIO_CACHE_NAME = 'meditation-public-audio-v1';
 
 const CORE_SHELL = [
   './',

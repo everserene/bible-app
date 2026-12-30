@@ -1,11 +1,6 @@
-name: Deploy Bible App to GitHub Pages
+name: Deploy Public Meditation Edition to GitHub Pages
 
 on:
-  push:
-    branches: ['main']
-  schedule:
-    # Twice daily auto-sync for Saenuri Church sermons, Church Center programs, and Sunday announcements
-    - cron: '0 2,14 * * *'
   workflow_dispatch:
 
 permissions:
@@ -13,31 +8,20 @@ permissions:
   pages: write
   id-token: write
 
-concurrency:
-  group: pages
-  cancel-in-progress: false
-
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
       - name: Install dependencies
-        run: npm ci
-      - name: Auto-sync Saenuri Church public feed
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: node scripts/sync_church_feed.mjs
-      - name: Build production bundle & archived versions
-        run: npm run build:pages
+        run: npm install
+      - name: Build production bundle
+        run: npm run build
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload artifact

@@ -3,17 +3,17 @@ import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
-  Calendar,
   Check,
   Copy,
   Eraser,
   ExternalLink,
   FileUp,
-  FolderGit2,
+  Globe,
   Hand,
   Heart,
   Highlighter,
   History,
+  Link2,
   Loader2,
   Maximize2,
   Mic,
@@ -23,8 +23,10 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
+  Share2,
   Sparkles,
   Trash2,
+  Users,
   Volume2,
   VolumeX,
   X,
@@ -46,31 +48,31 @@ import {
   buildOfflineGuidanceAndPrayer,
   clearMeditationDraft,
   deleteMeditationJournalEntry,
-  extractPassageVerses,
   formatPassageRef,
   generateMeditationGuidanceAndPrayer,
   generateMeditationInterpretation,
   getTodayMeditationPassage,
   loadMeditationDraft,
   loadMeditationJournal,
+  MEDITATION_PASSAGES,
   mergeConfessionText,
   saveMeditationDraft,
   saveMeditationJournalEntry,
 } from '../utils/meditationEngine';
 import {
   createCustomMeditationPassage,
-  fetchQtScheduleFromGithub,
   getLocalDateKey,
-  loadCachedQtSchedule,
-  loadQtScheduleConfig,
   loadTodayCustomPassage,
   parsePassageRange,
-  parseQtScheduleText,
-  SAMPLE_QT_SCHEDULE_JSON,
-  saveCachedQtSchedule,
   saveTodayCustomPassage,
 } from '../utils/qtSchedule';
-import { OfflineFollowSttSession } from '../utils/offlineFollowStt';
+import {
+  buildGroupMeditationShareUrl,
+  buildMeditationShareMessage,
+  fetchPublicDomainChapter,
+  getSeededPublicDomainChapter,
+  parseGroupMeditationUrlParams,
+} from '../utils/publicDomainBible';
 
 const HL_COLORS = [
   { id: 'amber', label: '황금빛', bg: 'rgba(246, 198, 78, 0.44)', swatch: '#eab308' },
@@ -85,6 +87,13 @@ const STEP_LABELS = [
   { step: 3, label: '삶의 고백' },
   { step: 4, label: '적용 가이드' },
   { step: 5, label: '기도문' },
+];
+
+const ENGLISH_OPTIONS = [
+  { id: 'none', label: '한국어만 (개역한글)' },
+  { id: 'BSB', label: '+ 영문 BSB (CC0)' },
+  { id: 'ENGWEBP', label: '+ 영문 WEB (PD)' },
+  { id: 'eng_kjv', label: '+ 영문 KJV (PD)' },
 ];
 
 function extractHighlightedPhrases(verses, paintedMap) {
@@ -108,29 +117,68 @@ function extractHighlightedPhrases(verses, paintedMap) {
   return phrases;
 }
 
+function resolveSharedInitialPassage(urlInfo) {
+  const p = urlInfo?.passageParams;
+  if (!p) return null;
+  if (p.pid) {
+    const matched = MEDITATION_PASSAGES.find((item) => item.id === p.pid);
+    if (matched) return matched;
+  }
+  if (Number.isInteger(p.bookId) && Number.isInteger(p.chapter)) {
+    return createCustomMeditationPassage({
+      bookId: p.bookId,
+      chapter: p.chapter,
+      startVerse: p.startVerse || 1,
+      endVerse: p.endVerse || p.startVerse || 1,
+      theme: urlInfo.groupName ? `${urlInfo.groupName} 함께 묵상` : '함께 묵상 본문',
+      sourceLabel: urlInfo.groupName ? `함께 묵상 · ${urlInfo.groupName}` : '공유된 묵상 본문',
+    });
+  }
+  return null;
+}
+
 export default function TodayMeditationFlow({
-  bibleData,
-  activeTranslationName,
-  geminiConfig,
-  activeProfileId = 'default',
-  onJumpToVerse,
-  onOpenConnectModal,
   onNotify,
   onMeditationActiveChange,
   onRegisterBackHandler,
 }) {
   const [todayDateKey] = useState(() => getLocalDateKey());
-  const [initDraft] = useState(() => loadMeditationDraft(activeProfileId, todayDateKey));
+  const [sharedUrlInit] = useState(() =>
+    typeof window !== 'undefined'
+      ? parseGroupMeditationUrlParams(window.location.search)
+      : { passageParams: null, groupName: '' }
+  );
+  const [initDraft] = useState(() => loadMeditationDraft('default', todayDateKey));
+
+  const sharedPassageInit = useMemo(
+    () => resolveSharedInitialPassage(sharedUrlInit),
+    [sharedUrlInit]
+  );
 
   const [passageOffset, setPassageOffset] = useState(() => Number(initDraft?.passageOffset) || 0);
+  const [customPassage, setCustomPassage] = useState(() => {
+    if (sharedPassageInit) return sharedPassageInit;
+    return loadTodayCustomPassage(todayDateKey);
+  });
+  const [groupName, setGroupName] = useState(() => sharedUrlInit.groupName || initDraft?.groupName || '');
+  const [groupPanelOpen, setGroupPanelOpen] = useState(false);
+
   const [step, setStep] = useState(() => {
+    if (sharedPassageInit) return 0;
     const s = Number(initDraft?.step) || 0;
     return s >= 0 && s <= 5 ? s : 0;
-  }); // 0: intro, 1: read+highlight, 2: God's will, 3: questions+voice, 4: guide, 5: prayer
+  });
   const [lastPausedStep, setLastPausedStep] = useState(() => {
     const s = Number(initDraft?.lastPausedStep || initDraft?.step) || 0;
     return s >= 1 && s <= 5 ? s : 0;
   });
+
+  // Public-Domain Scripture loading (Korean 개역한글 + optional English BSB/WEB/KJV)
+  const [englishParallelId, setEnglishParallelId] = useState('none');
+  const [fetchedKo, setFetchedKo] = useState({ key: '', map: {}, error: '' });
+  const [fetchedEn, setFetchedEn] = useState({ key: '', map: {} });
+
+  // BGM state
   const [bgmTrack, setBgmTrack] = useState(() => loadSavedMeditationBgmId());
   const [bgmVolume, setBgmVolume] = useState(0.32);
   const [bgmPlaying, setBgmPlaying] = useState(false);
@@ -138,22 +186,14 @@ export default function TodayMeditationFlow({
   const [previewTrackId, setPreviewTrackId] = useState('');
   const [savedUserTracks, setSavedUserTracks] = useState([]);
   const customFileInputRef = useRef(null);
-  const qtScheduleFileRef = useRef(null);
 
-  // 1) Custom passage selector (Sarang Church QT / any Bible range)
-  const [customPassage, setCustomPassage] = useState(() => loadTodayCustomPassage(getLocalDateKey()));
-  const [passagePanelMode, setPassagePanelMode] = useState(''); // '' | 'custom' | 'github'
+  // Custom passage picker (all 66 books of Public-Domain Korean Bible)
+  const [passagePanelOpen, setPassagePanelOpen] = useState(false);
   const [quickRangeInput, setQuickRangeInput] = useState('');
-  const [pickerBookId, setPickerBookId] = useState(46); // 고린도후서 default
-  const [pickerChapter, setPickerChapter] = useState(10);
-  const [pickerStartV, setPickerStartV] = useState(12);
-  const [pickerEndV, setPickerEndV] = useState(18);
-
-  // 2) Personal GitHub / Local QT Schedule
-  const [qtSchedule, setQtSchedule] = useState(() => loadCachedQtSchedule());
-  const [qtCfg, setQtCfg] = useState(() => loadQtScheduleConfig());
-  const [qtSyncLoading, setQtSyncLoading] = useState(false);
-  const [qtSyncError, setQtSyncError] = useState('');
+  const [pickerBookId, setPickerBookId] = useState(18); // 시편 default
+  const [pickerChapter, setPickerChapter] = useState(23);
+  const [pickerStartV, setPickerStartV] = useState(1);
+  const [pickerEndV, setPickerEndV] = useState(6);
 
   // Step 1: Highlighter Mode (full-screen window + 2-finger scroll) vs Scroll Mode (1-finger scroll anywhere)
   const [hlModeActive, setHlModeActive] = useState(false);
@@ -161,10 +201,12 @@ export default function TodayMeditationFlow({
   const [hlColor, setHlColor] = useState('amber');
   const [eraserMode, setEraserMode] = useState(false);
   const [paintedChars, setPaintedChars] = useState(() =>
-    initDraft?.paintedChars && typeof initDraft.paintedChars === 'object' ? initDraft.paintedChars : {}
-  ); // { "verse:charIdx": colorId }
+    !sharedPassageInit && initDraft?.paintedChars && typeof initDraft.paintedChars === 'object'
+      ? initDraft.paintedChars
+      : {}
+  );
   const dragActiveRef = useRef(false);
-  const lastDragPosRef = useRef(null); // { verse, idx }
+  const lastDragPosRef = useRef(null);
   const hlFullscreenScrollRef = useRef(null);
   const activeTouchPointersRef = useRef(new Set());
   const twoFingerScrollRef = useRef({ active: false, lastMidY: 0, cooldownUntil: 0 });
@@ -172,30 +214,38 @@ export default function TodayMeditationFlow({
 
   // Step 2: Interpretation
   const [interpLoading, setInterpLoading] = useState(false);
-  const [interpretation, setInterpretation] = useState(() => initDraft?.interpretation || null);
+  const [interpretation, setInterpretation] = useState(() =>
+    !sharedPassageInit ? initDraft?.interpretation || null : null
+  );
   const interpReqIdRef = useRef(0);
   const interpAbortRef = useRef(null);
 
-  // Step 3: Voice / text confession (refs prevent losing unfinalized interim text on stop or Android restart!)
-  const [confession, setConfession] = useState(() => String(initDraft?.confession || ''));
+  // Step 3: Voice / text confession (refs guarantee zero dropped interim words)
+  const [confession, setConfession] = useState(() =>
+    !sharedPassageInit ? String(initDraft?.confession || '') : ''
+  );
   const [interimVoice, setInterimVoice] = useState('');
   const [voiceListening, setVoiceListening] = useState(false);
-  const confessionRef = useRef(String(initDraft?.confession || ''));
+  const confessionRef = useRef(!sharedPassageInit ? String(initDraft?.confession || '') : '');
   const interimVoiceRef = useRef('');
   const speechRecRef = useRef(null);
-  const offlineSttRef = useRef(null);
   const voiceWantedRef = useRef(false);
 
-  // Step 4 & 5: Guidance & Prayer
+  // Step 4 & 5: Guidance, Prayer & Group Sharing
   const [guideLoading, setGuideLoading] = useState(false);
-  const [guidance, setGuidance] = useState(() => initDraft?.guidance || null);
+  const [guidance, setGuidance] = useState(() =>
+    !sharedPassageInit ? initDraft?.guidance || null : null
+  );
   const guideReqIdRef = useRef(0);
   const guideAbortRef = useRef(null);
-  const [savedEntryId, setSavedEntryId] = useState(() => String(initDraft?.savedEntryId || ''));
+  const [savedEntryId, setSavedEntryId] = useState(() =>
+    !sharedPassageInit ? String(initDraft?.savedEntryId || '') : ''
+  );
   const [copiedPrayer, setCopiedPrayer] = useState(false);
+  const [includeConfessionInShare, setIncludeConfessionInShare] = useState(false);
 
   // Journal history
-  const [journal, setJournal] = useState(() => loadMeditationJournal(activeProfileId));
+  const [journal, setJournal] = useState(() => loadMeditationJournal('default'));
   const [journalOpen, setJournalOpen] = useState(false);
   const [expandedJournalId, setExpandedJournalId] = useState('');
 
@@ -217,7 +267,6 @@ export default function TodayMeditationFlow({
     return str;
   }, []);
 
-  // Synchronously commit any live interim speech into confession so NOT A SINGLE WORD is lost!
   const flushInterimToConfession = useCallback(() => {
     const pending = interimVoiceRef.current.trim();
     if (!pending) return confessionRef.current;
@@ -229,7 +278,7 @@ export default function TodayMeditationFlow({
     return merged;
   }, []);
 
-  // Load persisted Pixabay / local MP3 tracks from IndexedDB
+  // Load persisted local/Pixabay MP3 tracks from IndexedDB
   useEffect(() => {
     let cancelled = false;
     listSavedBgmTracks().then((rows) => {
@@ -249,27 +298,101 @@ export default function TodayMeditationFlow({
     }).format(new Date())
   );
 
-  // Priority: 1) User's explicit custom passage for today -> 2) Synced GitHub/Local QT schedule for today -> 3) Built-in daily passage
-  const scheduledTodayPassage = useMemo(() => {
-    const entry = qtSchedule?.entries?.[todayDateKey];
-    if (!entry?.ref) return null;
-    const range = parsePassageRange(entry.ref, bibleData);
-    if (!range) return null;
-    return createCustomMeditationPassage({
-      ...range,
-      title: entry.title || `${entry.ref} 오늘의 QT`,
-      theme: 'QT 일정표',
-      sourceLabel: `일정표 · ${todayDateKey}`,
-    });
-  }, [qtSchedule, todayDateKey, bibleData]);
-
   const passage = useMemo(() => {
     if (customPassage) return customPassage;
-    if (scheduledTodayPassage && passageOffset === 0) return scheduledTodayPassage;
     return getTodayMeditationPassage(passageOffset);
-  }, [customPassage, scheduledTodayPassage, passageOffset]);
+  }, [customPassage, passageOffset]);
+
   const passageRef = useMemo(() => formatPassageRef(passage), [passage]);
-  const verses = useMemo(() => extractPassageVerses(bibleData, passage), [bibleData, passage]);
+
+  // Fetch Korean Public-Domain chapter (instant from offline seed or cached/live from bible.helloao.org)
+  const koChapterKey = `${passage.bookId}:${passage.chapter}`;
+  const seededKoMap = useMemo(
+    () => getSeededPublicDomainChapter('kor_old', passage.bookId, passage.chapter),
+    [passage.bookId, passage.chapter]
+  );
+  const chapterVerseMap = useMemo(
+    () => seededKoMap || (fetchedKo.key === koChapterKey ? fetchedKo.map : {}),
+    [seededKoMap, fetchedKo, koChapterKey]
+  );
+  const verseLoading = !seededKoMap && fetchedKo.key !== koChapterKey;
+  const verseError = !seededKoMap && fetchedKo.key === koChapterKey ? fetchedKo.error : '';
+
+  useEffect(() => {
+    if (seededKoMap) return undefined;
+    let cancelled = false;
+    const ctrl = new AbortController();
+    fetchPublicDomainChapter('kor_old', passage.bookId, passage.chapter, ctrl.signal)
+      .then((map) => {
+        if (!cancelled) {
+          setFetchedKo({ key: koChapterKey, map: map || {}, error: '' });
+        }
+      })
+      .catch((err) => {
+        if (!cancelled && err?.name !== 'AbortError') {
+          setFetchedKo({
+            key: koChapterKey,
+            map: {},
+            error: '본문을 불러오지 못했습니다. 인터넷 연결을 확인하거나 기본 추천 말씀을 선택해 주세요.',
+          });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      ctrl.abort();
+    };
+  }, [seededKoMap, koChapterKey, passage.bookId, passage.chapter]);
+
+  // Optional English Public-Domain parallel fetch (BSB CC0 / WEB / KJV)
+  const enChapterKey = `${englishParallelId}:${passage.bookId}:${passage.chapter}`;
+  const seededEnMap = useMemo(
+    () =>
+      englishParallelId === 'none'
+        ? null
+        : getSeededPublicDomainChapter(englishParallelId, passage.bookId, passage.chapter),
+    [englishParallelId, passage.bookId, passage.chapter]
+  );
+  const englishVerseMap = useMemo(() => {
+    if (englishParallelId === 'none') return {};
+    return seededEnMap || (fetchedEn.key === enChapterKey ? fetchedEn.map : {});
+  }, [englishParallelId, seededEnMap, fetchedEn, enChapterKey]);
+
+  useEffect(() => {
+    if (englishParallelId === 'none' || seededEnMap) return undefined;
+    let cancelled = false;
+    const ctrl = new AbortController();
+    fetchPublicDomainChapter(englishParallelId, passage.bookId, passage.chapter, ctrl.signal)
+      .then((map) => {
+        if (!cancelled) setFetchedEn({ key: enChapterKey, map: map || {} });
+      })
+      .catch(() => {
+        if (!cancelled) setFetchedEn({ key: enChapterKey, map: {} });
+      });
+    return () => {
+      cancelled = true;
+      ctrl.abort();
+    };
+  }, [englishParallelId, seededEnMap, enChapterKey, passage.bookId, passage.chapter]);
+
+  const verses = useMemo(() => {
+    const out = [];
+    const availableNums = Object.keys(chapterVerseMap)
+      .map(Number)
+      .filter((n) => !Number.isNaN(n))
+      .sort((a, b) => a - b);
+    const maxV = availableNums.length > 0 ? availableNums[availableNums.length - 1] : passage.endVerse;
+    const startV = Math.max(1, Math.min(maxV, passage.startVerse));
+    const endV = Math.max(startV, Math.min(maxV, passage.endVerse));
+    for (let v = startV; v <= endV; v += 1) {
+      const text = chapterVerseMap[v];
+      if (text) {
+        out.push({ verse: v, text, english: englishVerseMap[v] || '' });
+      }
+    }
+    return out;
+  }, [chapterVerseMap, englishVerseMap, passage.startVerse, passage.endVerse]);
+
   const passageText = useMemo(
     () => verses.map((v) => `${v.verse}. ${v.text}`).join('\n'),
     [verses]
@@ -307,7 +430,12 @@ export default function TodayMeditationFlow({
       guidance
   );
 
-  // Auto-save in-progress meditation continuously so back navigation, tab switches, or backgrounding NEVER lose work!
+  const groupShareUrl = useMemo(
+    () => buildGroupMeditationShareUrl({ passage, groupName }),
+    [passage, groupName]
+  );
+
+  // Auto-save in-progress meditation continuously
   const latestDraftRef = useRef(null);
   useEffect(() => {
     const liveConfession = mergeConfessionText(confession, interimVoice);
@@ -323,6 +451,7 @@ export default function TodayMeditationFlow({
       ? {
           dateKey: todayDateKey,
           passageOffset,
+          groupName,
           step,
           lastPausedStep: step > 0 ? step : lastPausedStep,
           paintedChars,
@@ -333,11 +462,11 @@ export default function TodayMeditationFlow({
         }
       : null;
     latestDraftRef.current = payload;
-    saveMeditationDraft(activeProfileId, payload);
+    saveMeditationDraft('default', payload);
   }, [
-    activeProfileId,
     todayDateKey,
     passageOffset,
+    groupName,
     step,
     lastPausedStep,
     paintedChars,
@@ -348,12 +477,11 @@ export default function TodayMeditationFlow({
     savedEntryId,
   ]);
 
-  // Extra flush on pagehide / visibilitychange when Android backgrounds or suspends the PWA
   useEffect(() => {
     const flushNow = () => {
       const merged = flushInterimToConfession();
       if (latestDraftRef.current) {
-        saveMeditationDraft(activeProfileId, {
+        saveMeditationDraft('default', {
           ...latestDraftRef.current,
           confession: merged || latestDraftRef.current.confession || '',
         });
@@ -368,9 +496,8 @@ export default function TodayMeditationFlow({
       window.removeEventListener('pagehide', flushNow);
       document.removeEventListener('visibilitychange', onVisChange);
     };
-  }, [activeProfileId, flushInterimToConfession]);
+  }, [flushInterimToConfession]);
 
-  // Keep Screen Wake Lock active while user is inside steps 1..5
   useEffect(() => {
     onMeditationActiveChange?.(step > 0);
     return () => {
@@ -378,7 +505,6 @@ export default function TodayMeditationFlow({
     };
   }, [step, onMeditationActiveChange]);
 
-  // Cleanup audio and voice recognition cleanly (always flushing unfinalized speech first!)
   const stopVoiceConfession = useCallback(() => {
     const merged = flushInterimToConfession();
     voiceWantedRef.current = false;
@@ -395,21 +521,10 @@ export default function TodayMeditationFlow({
       }
       speechRecRef.current = null;
     }
-    if (offlineSttRef.current) {
-      try {
-        offlineSttRef.current.stop();
-      } catch {
-        // Ignore
-      }
-      offlineSttRef.current = null;
-    }
     return merged;
   }, [flushInterimToConfession]);
 
-  // Inside Step 1 Highlighter Mode (both full-screen window and inline):
-  // - 1-finger / S-Pen drags highlight continuously without drifting the screen
-  // - 2-finger drags ANYWHERE scroll smoothly up/down (reverting any stray 1-char dot if 2nd finger lands within 140ms!)
-  // - Mouse wheel scrolls smoothly inside the full-screen passage window
+  // Inside Step 1 Highlighter Mode: 1-finger highlight, 2-finger scroll
   useEffect(() => {
     if (step !== 1 || (!hlModeActive && !hlFullscreen)) return undefined;
 
@@ -421,7 +536,6 @@ export default function TodayMeditationFlow({
         twoFingerScrollRef.current.lastMidY = getMidY(e.touches);
         dragActiveRef.current = false;
         lastDragPosRef.current = null;
-        // Revert accidental 1-char paint if 1st finger touched < 140ms before 2nd finger landed
         if (
           strokeUndoRef.current.snapshot &&
           performance.now() - strokeUndoRef.current.ts <= 140
@@ -455,7 +569,6 @@ export default function TodayMeditationFlow({
         }
         return;
       }
-      // 1-finger move in Highlighter Mode: block native scroll (except buttons/range slider) so highlighting never drifts
       if (e.target?.closest?.('input[type="range"], button')) return;
       e.preventDefault();
     };
@@ -466,7 +579,6 @@ export default function TodayMeditationFlow({
           twoFingerScrollRef.current.active = false;
           twoFingerScrollRef.current.cooldownUntil = performance.now() + 90;
         } else if (twoFingerScrollRef.current.active) {
-          // One finger lifted while other still touching: keep guard active until all fingers lift
           dragActiveRef.current = false;
           lastDragPosRef.current = null;
         }
@@ -474,9 +586,7 @@ export default function TodayMeditationFlow({
     };
 
     const onWheel = (e) => {
-      if (hlFullscreen && e.target?.closest?.('.med-hl-fs-body')) {
-        return; // Allow native desktop wheel/trackpad scrolling inside full-screen passage window
-      }
+      if (hlFullscreen && e.target?.closest?.('.med-hl-fs-body')) return;
       e.preventDefault();
     };
 
@@ -548,7 +658,7 @@ export default function TodayMeditationFlow({
           ? { blob: explicitBlob }
           : savedUserTracks.find((t) => t.id === trackId) || null;
       const effectiveTrackId =
-        trackId.startsWith('userbgm_') && !userRec?.blob ? 'impromptu-1' : trackId;
+        trackId.startsWith('userbgm_') && !userRec?.blob ? 'nearer-my-god-piano-strings' : trackId;
       setBgmPlaying(true);
       eng.start(effectiveTrackId, bgmVolume, {
         blob: userRec?.blob || null,
@@ -616,7 +726,7 @@ export default function TodayMeditationFlow({
       try {
         let lastSaved = null;
         for (const f of files) {
-          lastSaved = await saveUserBgmFile(f, 'Pixabay / 내 음악');
+          lastSaved = await saveUserBgmFile(f, '내 무료 MP3');
         }
         const updated = await listSavedBgmTracks();
         setSavedUserTracks(updated);
@@ -628,7 +738,7 @@ export default function TodayMeditationFlow({
           onNotify?.(
             files.length > 1
               ? `${files.length}곡을 기기에 영구 저장했습니다 (오프라인 재생 지원).`
-              : `"${lastSaved.name}"을 기기에 영구 저장하고 선택했습니다 (오프라인 재생 지원).`
+              : `"${lastSaved.name}"을 기기에 영구 저장하고 선택했습니다.`
           );
         }
       } catch {
@@ -648,8 +758,8 @@ export default function TodayMeditationFlow({
         audioRef.current?.fadeOutAndStop();
         setBgmPlaying(false);
         setPreviewTrackId('');
-        setBgmTrack('impromptu-1');
-        saveMeditationBgmId('impromptu-1');
+        setBgmTrack('nearer-my-god-piano-strings');
+        saveMeditationBgmId('nearer-my-god-piano-strings');
       }
       onNotify?.('저장된 배경음악을 삭제했습니다.');
     },
@@ -668,7 +778,7 @@ export default function TodayMeditationFlow({
       updateInterimState('');
       setSavedEntryId('');
       setLastPausedStep(0);
-      setPassagePanelMode('');
+      setPassagePanelOpen(false);
       if (step > 1) setStep(1);
       if (notifyMsg) onNotify?.(notifyMsg);
     },
@@ -677,94 +787,38 @@ export default function TodayMeditationFlow({
 
   const handleApplyQuickRange = (e) => {
     e?.preventDefault?.();
-    const parsed = parsePassageRange(quickRangeInput, bibleData);
+    const parsed = parsePassageRange(quickRangeInput);
     if (!parsed) {
-      onNotify?.('본문 형식을 인식하지 못했습니다. 예: 고후 10:12-18, 시 23:1-6, 요 3:16');
+      onNotify?.('본문 형식을 인식하지 못했습니다. 예: 시 23:1-6, 고후 10:12-18, 요 3:16');
       return;
     }
     const created = createCustomMeditationPassage({
       ...parsed,
-      theme: '직접 지정 QT',
+      theme: groupName ? `${groupName} 함께 묵상` : '함께 묵상 본문',
       sourceLabel: '오늘 지정 본문',
     });
     applyCustomPassageObj(created, `${formatPassageRef(created)} 본문으로 묵상을 설정했습니다.`);
   };
 
   const handleApplyDropdownRange = () => {
-    const chapVerses = bibleData?.[pickerBookId]?.chapters?.[pickerChapter - 1];
-    const maxV = Array.isArray(chapVerses) && chapVerses.length > 0 ? chapVerses.length : 176;
-    const sV = Math.max(1, Math.min(maxV, Number(pickerStartV) || 1));
-    const eV = Math.max(sV, Math.min(maxV, Number(pickerEndV) || sV));
+    const sV = Math.max(1, Math.min(176, Number(pickerStartV) || 1));
+    const eV = Math.max(sV, Math.min(176, Number(pickerEndV) || sV));
     const created = createCustomMeditationPassage({
       bookId: pickerBookId,
       chapter: pickerChapter,
       startVerse: sV,
       endVerse: eV,
-      theme: '직접 지정 QT',
+      theme: groupName ? `${groupName} 함께 묵상` : '함께 묵상 본문',
       sourceLabel: '오늘 지정 본문',
     });
     applyCustomPassageObj(created, `${formatPassageRef(created)} 본문으로 묵상을 설정했습니다.`);
   };
 
-  const handleSyncGithubQtSchedule = async (e) => {
-    e?.preventDefault?.();
-    setQtSyncError('');
-    setQtSyncLoading(true);
-    try {
-      const payload = await fetchQtScheduleFromGithub(qtCfg);
-      setQtSchedule(payload);
-      setCustomPassage(null);
-      saveTodayCustomPassage(null, todayDateKey);
-      setPassageOffset(0);
-      setPassagePanelMode('');
-      const todayHit = payload.entries?.[todayDateKey];
-      onNotify?.(
-        todayHit
-          ? `QT 일정표(${payload.count}일) 연동 완료! 오늘 본문(${todayHit.ref})을 열었습니다.`
-          : `QT 일정표(${payload.count}일)를 불러왔습니다. (${todayDateKey} 항목이 없으면 기본 말씀이 표시됩니다)`
-      );
-    } catch (err) {
-      setQtSyncError(err?.message || 'GitHub 일정표 불러오기에 실패했습니다.');
-    } finally {
-      setQtSyncLoading(false);
-    }
-  };
-
-  const handleImportLocalQtSchedule = async (ev) => {
-    const file = ev.target.files?.[0];
-    ev.target.value = '';
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const { entries, count } = parseQtScheduleText(text);
-      if (count === 0) {
-        setQtSyncError('파일에서 유효한 날짜·본문 항목을 찾지 못했습니다.');
-        return;
-      }
-      const payload = {
-        source: file.name,
-        syncedAt: Date.now(),
-        count,
-        entries,
-      };
-      saveCachedQtSchedule(payload);
-      setQtSchedule(payload);
-      setCustomPassage(null);
-      saveTodayCustomPassage(null, todayDateKey);
-      setPassageOffset(0);
-      setQtSyncError('');
-      setPassagePanelMode('');
-      onNotify?.(`"${file.name}"에서 ${count}일치 QT 일정표를 불러왔습니다.`);
-    } catch {
-      setQtSyncError('일정표 파일을 읽지 못했습니다.');
-    }
-  };
-
   const handleToggleBgmPlay = useCallback(() => {
     if (bgmTrack === 'none') {
-      setBgmTrack('impromptu-1');
-      saveMeditationBgmId('impromptu-1');
-      startTrackWithCallbacks('impromptu-1');
+      setBgmTrack('nearer-my-god-piano-strings');
+      saveMeditationBgmId('nearer-my-god-piano-strings');
+      startTrackWithCallbacks('nearer-my-god-piano-strings');
       return;
     }
     if (bgmPlaying) {
@@ -790,7 +844,6 @@ export default function TodayMeditationFlow({
       return;
     }
     if (bgmPlaying && previewTrackId === bgmTrack) {
-      // Already smoothly playing from preview — keep continuous without restarting!
       setPreviewTrackId('');
       return;
     }
@@ -798,7 +851,6 @@ export default function TodayMeditationFlow({
     startTrackWithCallbacks(bgmTrack);
   };
 
-  // Resume saved in-progress meditation without wiping highlights, confession, or guidance!
   const handleResumeMeditation = () => {
     const targetStep = lastPausedStep >= 1 && lastPausedStep <= 5 ? lastPausedStep : 1;
     setHlFullscreen(false);
@@ -807,7 +859,6 @@ export default function TodayMeditationFlow({
     startBgmForMeditation();
   };
 
-  // Begin fresh guided meditation (explicitly starts from Step 1)
   const handleStartMeditation = () => {
     stopVoiceConfession();
     setPaintedChars({});
@@ -851,7 +902,67 @@ export default function TodayMeditationFlow({
     if (step > 1) setStep(1);
   };
 
-  // Finger-drag continuous character highlighter (bridges fast-swipe gaps on same verse!)
+  const handleShareGroupLink = async () => {
+    const title = groupName
+      ? `[${groupName}] 함께 묵상해요 · ${passageRef}`
+      : `오늘의 말씀 함께 묵상해요 · ${passageRef}`;
+    const text = `${title}\n아래 링크를 열면 같은 본문(${passageRef})으로 바로 함께 묵상할 수 있습니다.`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title, text, url: groupShareUrl });
+        onNotify?.('함께 묵상 초대 링크를 공유했습니다.');
+        return;
+      }
+      await navigator.clipboard.writeText(`${text}\n${groupShareUrl}`);
+      onNotify?.('함께 묵상 초대 링크를 복사했습니다! 카톡이나 문자로 붙여넣어 보세요.');
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        try {
+          await navigator.clipboard.writeText(groupShareUrl);
+          onNotify?.('함께 묵상 초대 링크를 복사했습니다!');
+        } catch {
+          onNotify?.('링크 복사에 실패했습니다.');
+        }
+      }
+    }
+  };
+
+  const handleShareGroupReflection = async () => {
+    const finalConfession = flushInterimToConfession().trim();
+    const message = buildMeditationShareMessage({
+      passageRef,
+      groupName,
+      highlightedText,
+      anchorSentence: guidance?.anchorSentence || passage.anchorSentence,
+      confession: finalConfession,
+      includeConfession: includeConfessionInShare,
+      prayer: guidance?.prayer || passage.prayer,
+      shareUrl: groupShareUrl,
+    });
+    try {
+      if (navigator.share) {
+        await navigator.share({
+          title: groupName ? `[${groupName}] 묵상 나눔 · ${passageRef}` : `오늘의 묵상 나눔 · ${passageRef}`,
+          text: message,
+        });
+        onNotify?.('묵상 나눔을 공유했습니다.');
+        return;
+      }
+      await navigator.clipboard.writeText(message);
+      onNotify?.('묵상 나눔 내용을 복사했습니다! 모임방에 바로 붙여넣어 나눠 보세요.');
+    } catch (err) {
+      if (err?.name !== 'AbortError') {
+        try {
+          await navigator.clipboard.writeText(message);
+          onNotify?.('묵상 나눔 내용을 복사했습니다!');
+        } catch {
+          onNotify?.('공유/복사가 차단되었습니다.');
+        }
+      }
+    }
+  };
+
+  // Finger-drag continuous character highlighter
   const paintAtPoint = useCallback(
     (clientX, clientY) => {
       const el = document.elementFromPoint(clientX, clientY);
@@ -912,7 +1023,6 @@ export default function TodayMeditationFlow({
         lastDragPosRef.current = null;
         return;
       }
-      // Save lightweight snapshot so if a 2nd finger lands within 140ms for 2-finger scroll, no stray dot remains
       strokeUndoRef.current = { ts: performance.now(), snapshot: { ...paintedChars } };
     }
 
@@ -959,7 +1069,7 @@ export default function TodayMeditationFlow({
     [passage, highlightedText]
   );
 
-  // Step 1 -> Step 2: Generate interpretation revealing God's will
+  // Step 1 -> Step 2
   const handleProceedToInterpretation = async () => {
     interpAbortRef.current?.abort();
     const ctrl = new AbortController();
@@ -970,8 +1080,8 @@ export default function TodayMeditationFlow({
     setInterpLoading(true);
     try {
       const result = await generateMeditationInterpretation({
-        apiKey: geminiConfig?.apiKey || '',
-        model: geminiConfig?.model || 'gemini-3.5-flash-lite',
+        apiKey: '',
+        model: '',
         passage,
         passageText,
         highlightedText,
@@ -991,14 +1101,7 @@ export default function TodayMeditationFlow({
     }
   };
 
-  const handleSkipInterpretationLoading = () => {
-    interpAbortRef.current?.abort();
-    interpReqIdRef.current += 1;
-    setInterpretation(buildLocalInterpFallback());
-    setInterpLoading(false);
-  };
-
-  // Step 3: Voice confession (online SpeechRecognition with offline Whisper fallback!)
+  // Step 3: Voice confession (standard browser SpeechRecognition with zero-loss interim flush)
   const handleStartVoiceConfession = () => {
     if (voiceListening) {
       stopVoiceConfession();
@@ -1006,36 +1109,15 @@ export default function TodayMeditationFlow({
     }
 
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (!SpeechRec) {
+      onNotify?.('현재 브라우저에서 음성 인식을 지원하지 않습니다. 아래 입력창에 글로 나눠 주세요.');
+      return;
+    }
+
     voiceWantedRef.current = true;
     setVoiceListening(true);
     updateInterimState('');
     audioRef.current?.setDucked(true);
-
-    const startOfflineWhisperConfession = () => {
-      const session = new OfflineFollowSttSession({
-        onTranscript: (deltaText) => {
-          if (!voiceWantedRef.current || !deltaText) return;
-          updateConfessionState((prev) => mergeConfessionText(prev, deltaText));
-        },
-        onStatus: (st) => {
-          if (st === 'ready') {
-            onNotify?.('오프라인 음성 고백 듣는 중... 편하게 마음을 나눠주세요.');
-          }
-        },
-        onError: () => {},
-      });
-      offlineSttRef.current = session;
-      session.start().catch((err) => {
-        stopVoiceConfession();
-        onNotify?.(err?.message || '오프라인 음성 고백을 시작할 수 없습니다.');
-      });
-    };
-
-    if (isOffline || !SpeechRec) {
-      startOfflineWhisperConfession();
-      return;
-    }
 
     const launchCloudRec = () => {
       if (!voiceWantedRef.current) return;
@@ -1074,18 +1156,16 @@ export default function TodayMeditationFlow({
             stopVoiceConfession();
             onNotify?.('마이크 권한이 필요합니다. 브라우저 권한을 허용해 주세요.');
           } else if (ev?.error === 'network') {
-            flushInterimToConfession();
-            speechRecRef.current = null;
-            startOfflineWhisperConfession();
+            stopVoiceConfession();
+            onNotify?.('네트워크 음성 인식이 일시 불안정합니다. 직접 글로 입력해 주세요.');
           }
         };
 
         rec.onend = () => {
-          // Crucial on Android/Samsung Internet: commit any unfinalized interim speech BEFORE restarting!
           flushInterimToConfession();
-          if (voiceWantedRef.current && !offlineSttRef.current) {
+          if (voiceWantedRef.current) {
             setTimeout(() => {
-              if (voiceWantedRef.current && !offlineSttRef.current) {
+              if (voiceWantedRef.current) {
                 launchCloudRec();
               }
             }, 140);
@@ -1103,7 +1183,7 @@ export default function TodayMeditationFlow({
     launchCloudRec();
   };
 
-  // Step 3 -> Step 4: Generate personalized life-application guide + application prayer
+  // Step 3 -> Step 4
   const handleProceedToGuidance = async () => {
     const mergedConfession = stopVoiceConfession();
     guideAbortRef.current?.abort();
@@ -1116,8 +1196,8 @@ export default function TodayMeditationFlow({
     setGuideLoading(true);
     try {
       const result = await generateMeditationGuidanceAndPrayer({
-        apiKey: geminiConfig?.apiKey || '',
-        model: geminiConfig?.model || 'gemini-3.5-flash-lite',
+        apiKey: '',
+        model: '',
         passage,
         passageText,
         highlightedText,
@@ -1145,19 +1225,6 @@ export default function TodayMeditationFlow({
     }
   };
 
-  const handleSkipGuidanceLoading = () => {
-    guideAbortRef.current?.abort();
-    guideReqIdRef.current += 1;
-    setGuidance(
-      buildOfflineGuidanceAndPrayer({
-        passage,
-        highlightedText,
-        confession: confessionRef.current.trim(),
-      })
-    );
-    setGuideLoading(false);
-  };
-
   const handleSaveToJournal = () => {
     const finalConfession = flushInterimToConfession().trim();
     const entryId = savedEntryId || `med_${Date.now()}`;
@@ -1166,7 +1233,7 @@ export default function TodayMeditationFlow({
       dateLabel: todayLabel,
       createdAt: Date.now(),
       passageRef,
-      theme: passage.theme,
+      theme: groupName ? `${groupName} · ${passage.theme}` : passage.theme,
       highlightedText,
       confession: finalConfession,
       empathy: guidance?.empathy || '',
@@ -1174,7 +1241,7 @@ export default function TodayMeditationFlow({
       anchorSentence: guidance?.anchorSentence || passage.anchorSentence,
       prayer: guidance?.prayer || passage.prayer,
     };
-    const updated = saveMeditationJournalEntry(activeProfileId, entry);
+    const updated = saveMeditationJournalEntry('default', entry);
     setJournal(updated);
     setSavedEntryId(entryId);
     onNotify?.('오늘의 묵상과 기도문을 내 묵상 노트에 저장했습니다.');
@@ -1192,7 +1259,6 @@ export default function TodayMeditationFlow({
     }
   };
 
-  // Return to prep screen WITHOUT erasing progress (user can resume right where they left off!)
   const handleReturnToPrepScreen = useCallback(() => {
     stopVoiceConfession();
     setHlFullscreen(false);
@@ -1201,7 +1267,6 @@ export default function TodayMeditationFlow({
     setStep(0);
   }, [step, stopVoiceConfession]);
 
-  // Explicit finish button ("아멘 · 묵상 마치기"): completes meditation and clears temporary draft
   const handleFinishMeditation = () => {
     stopVoiceConfession();
     audioRef.current?.fadeOutAndStop();
@@ -1216,11 +1281,11 @@ export default function TodayMeditationFlow({
     setSavedEntryId('');
     setLastPausedStep(0);
     setStep(0);
-    clearMeditationDraft(activeProfileId);
+    clearMeditationDraft('default');
     onNotify?.('오늘의 묵상을 마쳤습니다. 주님의 평안이 하루 종일 함께하시길 축복합니다.');
   };
 
-  // Register hardware/gesture Back handler so Back steps gracefully through highlighter -> steps -> prep without losing work
+  // Register hardware/gesture Back handler
   useEffect(() => {
     if (!onRegisterBackHandler) return undefined;
     const handler = () => {
@@ -1228,8 +1293,12 @@ export default function TodayMeditationFlow({
         closeHighlighterFullscreen();
         return true;
       }
-      if (passagePanelMode) {
-        setPassagePanelMode('');
+      if (passagePanelOpen) {
+        setPassagePanelOpen(false);
+        return true;
+      }
+      if (groupPanelOpen) {
+        setGroupPanelOpen(false);
         return true;
       }
       if (step > 1) {
@@ -1243,13 +1312,14 @@ export default function TodayMeditationFlow({
       }
       return false;
     };
-    const hasBack = Boolean(hlFullscreen || passagePanelMode || step > 0);
+    const hasBack = Boolean(hlFullscreen || passagePanelOpen || groupPanelOpen || step > 0);
     onRegisterBackHandler(handler, hasBack);
     return () => onRegisterBackHandler(null, false);
   }, [
     onRegisterBackHandler,
     hlFullscreen,
-    passagePanelMode,
+    passagePanelOpen,
+    groupPanelOpen,
     step,
     closeHighlighterFullscreen,
     stopVoiceConfession,
@@ -1262,6 +1332,36 @@ export default function TodayMeditationFlow({
 
   return (
     <div className="meditation-root">
+      {/* Shared Group Banner when opened via a Together Meditation link */}
+      {groupName && (
+        <div
+          className="med-captured-box"
+          style={{
+            marginBottom: 14,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            flexWrap: 'wrap',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Users size={15} style={{ color: 'var(--accent)' }} />
+            <span style={{ fontSize: 13.5, fontWeight: 700 }}>
+              「{groupName}」 함께 묵상 중 · {passageRef}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="btn-ghost"
+            style={{ fontSize: 12, padding: '3px 8px' }}
+            onClick={handleShareGroupLink}
+          >
+            <Share2 size={12} /> 초대 링크 공유
+          </button>
+        </div>
+      )}
+
       {/* Persistent serene BGM control bar during active meditation */}
       {step > 0 && (
         <div className="meditation-bgm-bar">
@@ -1348,7 +1448,7 @@ export default function TodayMeditationFlow({
         </div>
       )}
 
-      {/* STEP 0: Welcome / Sarang Church QT & Custom Passage / Pixabay & Free BGM Setup */}
+      {/* STEP 0: Welcome + Group Invite Link + Public-Domain Passage Picker + Free BGM */}
       {step === 0 && (
         <section className="meditation-hero-card">
           <div className="meditation-hero-top">
@@ -1363,7 +1463,7 @@ export default function TodayMeditationFlow({
           <div className="meditation-hero-ref">
             <span>{passageRef}</span>
             <span style={{ opacity: 0.55 }}>·</span>
-            <span>{activeTranslationName}</span>
+            <span>개역한글 (퍼블릭 도메인)</span>
             <button
               type="button"
               className="btn-ghost"
@@ -1374,40 +1474,64 @@ export default function TodayMeditationFlow({
             </button>
           </div>
 
-          {/* 1) Sarang Church QT shortcut + 1) Custom Passage Range + 2) Personal GitHub QT Schedule */}
+          {/* Public-Domain Toolbar: Group Invite + Custom Passage Selection */}
           <div className="med-qt-toolbar">
-            <a
-              id="med-sarang-qt-link"
-              href="https://m.sarang.org/pub/qt/qt.asp"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="med-qt-chip accent"
+            <button
+              id="med-group-together-btn"
+              type="button"
+              className={`med-qt-chip accent ${groupPanelOpen ? 'active' : ''}`}
+              onClick={() => {
+                setGroupPanelOpen((o) => !o);
+                setPassagePanelOpen(false);
+              }}
             >
-              <ExternalLink size={13} />
-              사랑의교회 QT (날마다 솟는 샘물)
-            </a>
+              <Users size={13} />
+              함께 묵상하기 (초대 링크)
+            </button>
             <button
               id="med-custom-range-toggle"
               type="button"
-              className={`med-qt-chip ${passagePanelMode === 'custom' ? 'active' : ''}`}
-              onClick={() => setPassagePanelMode((m) => (m === 'custom' ? '' : 'custom'))}
+              className={`med-qt-chip ${passagePanelOpen ? 'active' : ''}`}
+              onClick={() => {
+                setPassagePanelOpen((o) => !o);
+                setGroupPanelOpen(false);
+              }}
             >
               <BookOpen size={13} />
-              본문 직접 지정
-            </button>
-            <button
-              id="med-github-qt-toggle"
-              type="button"
-              className={`med-qt-chip ${passagePanelMode === 'github' || qtSchedule ? 'active' : ''}`}
-              onClick={() => setPassagePanelMode((m) => (m === 'github' ? '' : 'github'))}
-            >
-              <Calendar size={13} />
-              {qtSchedule ? `QT 일정표 (${qtSchedule.count}일)` : 'GitHub QT 일정표'}
+              성경 본문 직접 고르기
             </button>
           </div>
 
-          {/* Panel 1: Custom Bible Passage Range Picker */}
-          {passagePanelMode === 'custom' && (
+          {/* Group Meditation Invite Panel */}
+          {groupPanelOpen && (
+            <div className="med-qt-panel">
+              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.55, marginBottom: 10 }}>
+                모임 이름(선택)을 적고 링크를 보내면, 가족·목장·소그룹 누구나 별도 로그인이나 성경 파일 없이 <strong>{passageRef}</strong> 본문으로 바로 함께 묵상하고 기도문을 나눌 수 있습니다.
+              </div>
+              <div className="med-qt-quick-row">
+                <input
+                  id="med-group-name-input"
+                  type="text"
+                  className="med-qt-input"
+                  value={groupName}
+                  onChange={(e) => setGroupName(e.target.value)}
+                  placeholder="모임 이름 (선택 · 예: 사랑목장, 가족묵상)"
+                  maxLength={32}
+                />
+                <button
+                  type="button"
+                  className="btn-primary"
+                  style={{ padding: '8px 13px', fontSize: 13 }}
+                  onClick={handleShareGroupLink}
+                >
+                  <Link2 size={14} /> 링크 공유·복사
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Custom Bible Passage Range Picker (66 Books Public-Domain Korean Bible) */}
+          {passagePanelOpen && (
             <div className="med-qt-panel">
               <form onSubmit={handleApplyQuickRange} className="med-qt-quick-row">
                 <input
@@ -1416,7 +1540,7 @@ export default function TodayMeditationFlow({
                   className="med-qt-input"
                   value={quickRangeInput}
                   onChange={(e) => setQuickRangeInput(e.target.value)}
-                  placeholder="예: 고후 10:12-18 · 시 23:1-6 · 요 10:1-5"
+                  placeholder="예: 시 23:1-6 · 고후 10:12-18 · 요 3:16-21"
                 />
                 <button type="submit" className="btn-primary" style={{ padding: '8px 13px', fontSize: 13 }}>
                   적용
@@ -1490,7 +1614,7 @@ export default function TodayMeditationFlow({
                     onClick={() => {
                       setCustomPassage(null);
                       saveTodayCustomPassage(null, todayDateKey);
-                      setPassagePanelMode('');
+                      setPassagePanelOpen(false);
                     }}
                   >
                     <RotateCcw size={12} /> 기본 추천 말씀으로 돌아가기
@@ -1500,145 +1624,26 @@ export default function TodayMeditationFlow({
             </div>
           )}
 
-          {/* Panel 2: Personal GitHub / Local QT Schedule Sync */}
-          {passagePanelMode === 'github' && (
-            <div className="med-qt-panel">
-              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.5, marginBottom: 10 }}>
-                개인 GitHub 저장소(또는 로컬 JSON/CSV)에 날짜별 본문 구절 목록을 올려두면, 매일 오늘 날짜(<strong>{todayDateKey}</strong>)에 맞춰 자동으로 본문이 열립니다. (오프라인 캐시 지원)
-              </div>
-
-              {qtSchedule && (
-                <div className="med-qt-status-bar">
-                  <span>
-                    ✓ 연결됨: <strong>{qtSchedule.source}</strong> ({qtSchedule.count}일)
-                  </span>
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    style={{ fontSize: 11.5, color: 'var(--danger)', padding: '2px 6px' }}
-                    onClick={() => {
-                      saveCachedQtSchedule(null);
-                      setQtSchedule(null);
-                      onNotify?.('QT 일정표 연결을 해제했습니다.');
-                    }}
-                  >
-                    해제
-                  </button>
-                </div>
-              )}
-
-              <form onSubmit={handleSyncGithubQtSchedule} className="med-qt-gh-form">
-                <div className="med-qt-gh-grid">
-                  <input
-                    type="text"
-                    className="med-qt-input"
-                    placeholder="소유자 (예: everserene)"
-                    value={qtCfg.owner}
-                    onChange={(e) => setQtCfg((c) => ({ ...c, owner: e.target.value }))}
-                  />
-                  <input
-                    type="text"
-                    className="med-qt-input"
-                    placeholder="저장소 (예: script)"
-                    value={qtCfg.repo}
-                    onChange={(e) => setQtCfg((c) => ({ ...c, repo: e.target.value }))}
-                  />
-                  <input
-                    type="text"
-                    className="med-qt-input"
-                    placeholder="브랜치 (main)"
-                    value={qtCfg.branch}
-                    onChange={(e) => setQtCfg((c) => ({ ...c, branch: e.target.value }))}
-                  />
-                  <input
-                    type="text"
-                    className="med-qt-input"
-                    placeholder="경로 (qt_schedule.json)"
-                    value={qtCfg.path}
-                    onChange={(e) => setQtCfg((c) => ({ ...c, path: e.target.value }))}
-                  />
-                </div>
-                <input
-                  type="password"
-                  className="med-qt-input"
-                  placeholder="비공개 저장소인 경우 GitHub 토큰 (선택)"
-                  value={qtCfg.token}
-                  onChange={(e) => setQtCfg((c) => ({ ...c, token: e.target.value }))}
-                  style={{ width: '100%', marginTop: 6 }}
-                />
-
-                {qtSyncError && (
-                  <div style={{ fontSize: 12, color: 'var(--danger)', marginTop: 6 }}>
-                    {qtSyncError}
-                  </div>
-                )}
-
-                <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', marginTop: 9 }}>
-                  <button
-                    type="submit"
-                    className="btn-primary"
-                    disabled={qtSyncLoading}
-                    style={{ fontSize: 12.5, padding: '7px 12px' }}
-                  >
-                    {qtSyncLoading ? <Loader2 size={13} className="spin" /> : <FolderGit2 size={13} />}
-                    GitHub 일정표 불러오기
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    style={{ fontSize: 12.5, padding: '7px 11px' }}
-                    onClick={() => qtScheduleFileRef.current?.click()}
-                  >
-                    <FileUp size={13} /> JSON/CSV 파일
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    style={{ fontSize: 12, padding: '6px 9px' }}
-                    onClick={async () => {
-                      try {
-                        await navigator.clipboard.writeText(SAMPLE_QT_SCHEDULE_JSON);
-                        onNotify?.('qt_schedule.json 예시 형식을 복사했습니다.');
-                      } catch {
-                        onNotify?.('클립보드 복사가 차단되었습니다.');
-                      }
-                    }}
-                  >
-                    <Copy size={12} /> 예시 JSON 복사
-                  </button>
-                  <input
-                    ref={qtScheduleFileRef}
-                    type="file"
-                    accept=".json,.csv,.txt,application/json,text/csv,text/plain"
-                    style={{ display: 'none' }}
-                    onChange={handleImportLocalQtSchedule}
-                  />
-                </div>
-              </form>
+          {verseLoading ? (
+            <div className="med-loading-box" style={{ marginTop: 14 }}>
+              <Loader2 size={22} className="spin" style={{ color: 'var(--accent)' }} />
+              <span>퍼블릭 도메인 성경 본문(개역한글)을 불러오고 있습니다...</span>
             </div>
-          )}
-
-          {verses.length === 0 ? (
-            <div className="meditation-empty-box">
-              <p style={{ marginBottom: 12 }}>
-                오늘의 묵상 말씀을 본문 그대로 표시하려면 먼저 개역개정 성경을 연결해 주세요.
-              </p>
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={() => onOpenConnectModal('github')}
-              >
-                <FileUp size={16} /> 개역개정 성경 연결하기
+          ) : verseError ? (
+            <div className="meditation-empty-box" style={{ marginTop: 14 }}>
+              <p style={{ marginBottom: 10 }}>{verseError}</p>
+              <button type="button" className="btn-secondary" onClick={handleSwitchPassage}>
+                <RefreshCw size={14} /> 오프라인 추천 말씀 열기
               </button>
             </div>
           ) : (
             <>
-              {/* Pixabay Music + Free Real Music BGM selector with 1-tap preview & permanent IndexedDB library */}
+              {/* Free & Public-Domain BGM Selector */}
               <div className="meditation-bgm-picker">
                 <div className="meditation-bgm-picker-head">
                   <div className="meditation-section-label" style={{ marginBottom: 0 }}>
                     <Music2 size={14} style={{ color: 'var(--accent)' }} />
-                    <span>묵상 무료 배경음악 선택 (▶ 미리듣기 가능)</span>
+                    <span>저작권 없는 무료 묵상 배경음악 (▶ 미리듣기)</span>
                   </div>
                   <button
                     id="med-custom-audio-btn"
@@ -1652,7 +1657,7 @@ export default function TodayMeditationFlow({
                     }}
                     onClick={() => customFileInputRef.current?.click()}
                   >
-                    <FileUp size={12} /> + Pixabay / 내 MP3 추가
+                    <FileUp size={12} /> + 내 MP3 추가
                   </button>
                   <input
                     ref={customFileInputRef}
@@ -1664,9 +1669,8 @@ export default function TodayMeditationFlow({
                   />
                 </div>
 
-                {/* Pixabay Music Curated Free Download Shortcuts */}
                 <div className="med-pixabay-bar">
-                  <span className="med-pixabay-label">Pixabay 무료 음악:</span>
+                  <span className="med-pixabay-label">무료 음원(Pixabay):</span>
                   {PIXABAY_MEDITATION_LINKS.map((px) => (
                     <a
                       key={px.id}
@@ -1681,7 +1685,6 @@ export default function TodayMeditationFlow({
                   ))}
                 </div>
 
-                {/* User's Permanently Saved Pixabay / Local MP3s (100% Offline!) */}
                 {savedUserTracks.length > 0 && (
                   <div className="med-saved-bgm-list">
                     {savedUserTracks.map((ut) => {
@@ -1705,7 +1708,7 @@ export default function TodayMeditationFlow({
                                 {ut.name}
                               </div>
                               <div className="med-bgm-desc">
-                                기기 저장됨 (오프라인 재생 · {(ut.sizeBytes / 1024 / 1024).toFixed(1)}MB)
+                                기기 저장됨 (오프라인 · {(ut.sizeBytes / 1024 / 1024).toFixed(1)}MB)
                               </div>
                             </div>
                             <button
@@ -1753,9 +1756,7 @@ export default function TodayMeditationFlow({
                       >
                         <div className="med-bgm-card-top">
                           <span className="med-bgm-icon">{track.icon}</span>
-                          {track.duration && (
-                            <span className="med-bgm-dur">{track.duration}</span>
-                          )}
+                          {track.duration && <span className="med-bgm-dur">{track.duration}</span>}
                           {track.type !== 'none' && (
                             <button
                               type="button"
@@ -1781,20 +1782,20 @@ export default function TodayMeditationFlow({
                   })}
                 </div>
                 <div className="med-bgm-credit">
-                  Pixabay Music에서 받은 MP3를 위 [+ Pixabay / 내 MP3 추가]로 한 번 등록하면 기기에 영구 저장되어 오프라인에서도 바로 재생됩니다. · 기본 연주곡: Kevin MacLeod (incompetech.com, CC BY 4.0)
+                  내장 찬송 기악곡: 퍼블릭 도메인 원곡 · CC0 샘플 자체 연주 · 피아노 스트리밍: Kevin MacLeod (incompetech.com, CC BY 4.0)
                 </div>
               </div>
 
               <div className="meditation-flow-preview">
-                <span>1. 손가락 형광펜 말씀 읽기</span>
+                <span>1. 형광펜 말씀 읽기</span>
                 <span>→</span>
-                <span>2. 하나님의 뜻 해석</span>
+                <span>2. 하나님의 뜻</span>
                 <span>→</span>
                 <span>3. 질문 &amp; 음성 고백</span>
                 <span>→</span>
                 <span>4. 삶 적용 가이드</span>
                 <span>→</span>
-                <span>5. 적용 기도문</span>
+                <span>5. 기도문 &amp; 함께 나눔</span>
               </div>
 
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 18 }}>
@@ -1832,9 +1833,9 @@ export default function TodayMeditationFlow({
                 <button
                   type="button"
                   className="btn-secondary"
-                  onClick={() => onJumpToVerse(passage.bookId, passage.chapter, passage.startVerse)}
+                  onClick={handleShareGroupLink}
                 >
-                  <BookOpen size={15} /> 본문 전체 보기
+                  <Share2 size={15} /> 함께 묵상 초대하기
                 </button>
               </div>
             </>
@@ -1847,17 +1848,27 @@ export default function TodayMeditationFlow({
         <section className="meditation-stage-card">
           <div className="meditation-stage-head">
             <div>
-              <div className="meditation-kicker">STEP 1 · 말씀 따라 읽기</div>
+              <div className="meditation-kicker">STEP 1 · 말씀 따라 읽기 (개역한글)</div>
               <h3 className="meditation-stage-title">{passageRef}</h3>
             </div>
-            <button
-              type="button"
-              className="btn-ghost"
-              style={{ fontSize: 12.5 }}
-              onClick={handleSwitchPassage}
-            >
-              <RefreshCw size={13} /> 다른 말씀
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
+                <Globe size={13} style={{ color: 'var(--accent)' }} />
+                <select
+                  aria-label="영문 퍼블릭 도메인 병기"
+                  value={englishParallelId}
+                  onChange={(e) => setEnglishParallelId(e.target.value)}
+                  className="med-qt-select"
+                  style={{ fontSize: 12, padding: '4px 7px' }}
+                >
+                  {ENGLISH_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
           </div>
 
           <p className="meditation-hint">
@@ -1869,11 +1880,10 @@ export default function TodayMeditationFlow({
             <span>
               {hlModeActive
                 ? '형광펜 모드: 한 손가락·S펜으로 칠하고, 두 손가락으로 위/아래 스크롤할 수 있습니다.'
-                : '스크롤 모드: 한 손가락으로 화면 어디서든 자유롭게 스크롤할 수 있습니다. [형광펜 모드]를 누르면 본문이 전체 화면 창으로 열립니다.'}
+                : '스크롤 모드: 한 손가락으로 자유롭게 스크롤하세요. [형광펜 모드]를 누르면 전체 화면에서 마음에 와닿는 구절을 칠할 수 있습니다.'}
             </span>
           </p>
 
-          {/* Sticky Mode Switcher + Highlighter color & eraser controls */}
           <div className="med-hl-toolbar sticky-mode-bar">
             <div className="med-mode-switch" role="group" aria-label="형광펜 / 스크롤 모드 선택">
               <button
@@ -1937,7 +1947,6 @@ export default function TodayMeditationFlow({
             </div>
           </div>
 
-          {/* Interactive Finger-Drag Scripture Surface */}
           <div
             id="meditation-scripture-surface"
             className={`med-scripture-surface font-serif ${hlModeActive ? 'hl-mode' : 'scroll-mode'}`}
@@ -1947,34 +1956,48 @@ export default function TodayMeditationFlow({
             onPointerCancel={handleScripturePointerUp}
             onPointerLeave={handleScripturePointerUp}
           >
-            {verses.map(({ verse, text }) => (
-              <p key={verse} className="med-scripture-verse">
-                <span className="med-verse-num">{verse}</span>
-                <span className="med-verse-chars">
-                  {Array.from(text).map((ch, idx) => {
-                    const colorId = paintedChars[`${verse}:${idx}`];
-                    const colorObj = colorId ? HL_COLORS.find((c) => c.id === colorId) : null;
-                    return (
-                      <span
-                        key={idx}
-                        data-med-char={`${verse}:${idx}`}
-                        className={`med-char ${colorObj ? 'painted' : ''}`}
-                        style={
-                          colorObj
-                            ? { backgroundColor: colorObj.bg || activeColorBg }
-                            : undefined
-                        }
-                      >
-                        {ch}
-                      </span>
-                    );
-                  })}
-                </span>
-              </p>
+            {verses.map(({ verse, text, english }) => (
+              <div key={verse} style={{ marginBottom: english ? 14 : 0 }}>
+                <p className="med-scripture-verse">
+                  <span className="med-verse-num">{verse}</span>
+                  <span className="med-verse-chars">
+                    {Array.from(text).map((ch, idx) => {
+                      const colorId = paintedChars[`${verse}:${idx}`];
+                      const colorObj = colorId ? HL_COLORS.find((c) => c.id === colorId) : null;
+                      return (
+                        <span
+                          key={idx}
+                          data-med-char={`${verse}:${idx}`}
+                          className={`med-char ${colorObj ? 'painted' : ''}`}
+                          style={
+                            colorObj
+                              ? { backgroundColor: colorObj.bg || activeColorBg }
+                              : undefined
+                          }
+                        >
+                          {ch}
+                        </span>
+                      );
+                    })}
+                  </span>
+                </p>
+                {english && (
+                  <p
+                    style={{
+                      fontSize: '0.84em',
+                      color: 'var(--text-secondary)',
+                      margin: '4px 0 0 26px',
+                      lineHeight: 1.55,
+                      fontFamily: 'Georgia, serif',
+                    }}
+                  >
+                    {english}
+                  </p>
+                )}
+              </div>
             ))}
           </div>
 
-          {/* Live reading/highlight progress bar */}
           <div className="med-progress-row">
             <div className="med-progress-track">
               <div className="med-progress-fill" style={{ width: `${highlightPct}%` }} />
@@ -2006,7 +2029,7 @@ export default function TodayMeditationFlow({
             </button>
           </div>
 
-          {/* Full-Screen Passage Highlighter Window (1-finger/S-Pen paint + 2-finger scroll) */}
+          {/* Full-Screen Passage Highlighter Window */}
           {hlFullscreen && (
             <div
               id="med-highlighter-fullscreen-modal"
@@ -2141,7 +2164,7 @@ export default function TodayMeditationFlow({
         </section>
       )}
 
-      {/* STEP 2: Interpretation — Discovering God's Will */}
+      {/* STEP 2: Interpretation */}
       {step === 2 && (
         <section className="meditation-stage-card">
           <div className="meditation-stage-head">
@@ -2155,15 +2178,7 @@ export default function TodayMeditationFlow({
           {interpLoading ? (
             <div className="med-loading-box">
               <Loader2 size={24} className="spin" style={{ color: 'var(--accent)' }} />
-              <span>말씀 속에 담긴 하나님의 뜻을 깊이 정리하고 있습니다...</span>
-              <button
-                type="button"
-                className="btn-ghost"
-                style={{ fontSize: 12.5, marginTop: 4 }}
-                onClick={handleSkipInterpretationLoading}
-              >
-                바로 기본 해석 보기
-              </button>
+              <span>말씀 속에 담긴 하나님의 뜻을 정리하고 있습니다...</span>
             </div>
           ) : (
             <div className="med-content-stack">
@@ -2218,7 +2233,7 @@ export default function TodayMeditationFlow({
         </section>
       )}
 
-      {/* STEP 3: Life Application Questions + Optional Voice Confession */}
+      {/* STEP 3: Questions + Voice/Text Confession */}
       {step === 3 && (
         <section className="meditation-stage-card">
           <div className="meditation-stage-head">
@@ -2238,7 +2253,6 @@ export default function TodayMeditationFlow({
             ))}
           </div>
 
-          {/* Optional Voice Confession / Sharing */}
           <div className="med-confession-box">
             <div className="med-confession-head">
               <div>
@@ -2246,7 +2260,7 @@ export default function TodayMeditationFlow({
                   내 삶 고백하고 나누기 <span className="med-optional-tag">선택</span>
                 </div>
                 <p style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
-                  음성으로 편하게 고백하거나 글로 적으시면, 그 내용을 바탕으로 맞춤 적용 가이드와 기도문을 만들어 드립니다.
+                  음성으로 편하게 고백하거나 글로 적으시면, 그 내용을 반영해 맞춤 적용 가이드와 기도문을 만들어 드립니다. (모든 고백은 내 기기에만 저장됩니다)
                 </p>
               </div>
               <button
@@ -2319,20 +2333,7 @@ export default function TodayMeditationFlow({
           {guideLoading ? (
             <div className="med-loading-box">
               <Loader2 size={24} className="spin" style={{ color: 'var(--accent)' }} />
-              <span>
-                {effectiveConfession
-                  ? '나누어 주신 고백과 말씀을 바탕으로 삶의 적용 가이드를 준비하고 있습니다...'
-                  : '오늘의 묵상 말씀을 바탕으로 삶의 적용 가이드를 준비하고 있습니다...'}
-              </span>
-              <button
-                id="med-skip-guide-loading-btn"
-                type="button"
-                className="btn-ghost"
-                style={{ fontSize: 12.5, marginTop: 4 }}
-                onClick={handleSkipGuidanceLoading}
-              >
-                바로 기본 가이드 보기
-              </button>
+              <span>나누어 주신 고백과 말씀을 바탕으로 적용 가이드를 준비하고 있습니다...</span>
             </div>
           ) : (
             <div className="med-content-stack">
@@ -2393,12 +2394,12 @@ export default function TodayMeditationFlow({
         </section>
       )}
 
-      {/* STEP 5: Personalized Application Prayer */}
+      {/* STEP 5: Application Prayer + Together Sharing */}
       {step === 5 && (
         <section className="meditation-stage-card meditation-prayer-stage">
           <div className="meditation-stage-head">
             <div>
-              <div className="meditation-kicker">STEP 5 · 오늘의 적용 기도문</div>
+              <div className="meditation-kicker">STEP 5 · 오늘의 적용 기도문 &amp; 함께 나눔</div>
               <h3 className="meditation-stage-title">말씀을 삶으로 살아내는 기도</h3>
             </div>
             <span className="med-ref-chip">{passageRef}</span>
@@ -2421,6 +2422,45 @@ export default function TodayMeditationFlow({
                   {line}
                 </p>
               ) : null
+            )}
+          </div>
+
+          {/* Group Reflection Sharing Box */}
+          <div className="med-qt-panel" style={{ marginTop: 14, marginBottom: 14 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 700, fontSize: 13.5 }}>
+                <Users size={15} style={{ color: 'var(--accent)' }} />
+                <span>다른 사람과 묵상 나누기</span>
+              </div>
+              <button
+                id="med-share-reflection-btn"
+                type="button"
+                className="btn-primary"
+                style={{ padding: '7px 13px', fontSize: 13 }}
+                onClick={handleShareGroupReflection}
+              >
+                <Share2 size={14} /> 나눔 공유·복사
+              </button>
+            </div>
+            {appliedConfessionText && (
+              <label
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  fontSize: 12.5,
+                  color: 'var(--text-secondary)',
+                  marginTop: 8,
+                  cursor: 'pointer',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={includeConfessionInShare}
+                  onChange={(e) => setIncludeConfessionInShare(e.target.checked)}
+                />
+                나의 고백 내용도 나눔 글에 함께 포함하기 (개인적인 내용이면 체크 해제 유지)
+              </label>
             )}
           </div>
 
@@ -2499,7 +2539,7 @@ export default function TodayMeditationFlow({
                         style={{ width: 28, height: 28 }}
                         onClick={(e) => {
                           e.stopPropagation();
-                          setJournal(deleteMeditationJournalEntry(activeProfileId, item.id));
+                          setJournal(deleteMeditationJournalEntry('default', item.id));
                         }}
                       >
                         <Trash2 size={14} />

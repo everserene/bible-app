@@ -1,13 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  BookOpen,
   Copy,
   Download,
-  FileUp,
   RefreshCw,
   Sparkles,
 } from 'lucide-react';
 import { formatVerseRef, getTodayDailyVerse } from '../data/booksMeta';
+import {
+  fetchPublicDomainChapter,
+  getSeededPublicDomainChapter,
+} from '../utils/publicDomainBible';
 import TodayMeditationFlow from './TodayMeditationFlow';
 
 const CARD_THEMES = [
@@ -111,45 +113,48 @@ function wrapKoreanText(ctx, text, maxWidth) {
 }
 
 export default function TodayAndCardView({
-  bibleData,
-  activeTranslationName,
-  initialCardVerse,
-  geminiConfig,
-  activeProfileId = 'default',
-  onJumpToVerse,
-  onOpenConnectModal,
   onNotify,
   onMeditationActiveChange,
   onRegisterBackHandler,
 }) {
-  const [subMode, setSubMode] = useState(() => (initialCardVerse?.text ? 'card' : 'meditation'));
+  const [subMode, setSubMode] = useState('meditation');
   const [dailyOffset, setDailyOffset] = useState(0);
+  const dailyMeta = getTodayDailyVerse(dailyOffset);
+  const dailyRef = formatVerseRef(dailyMeta.bookId, dailyMeta.chapter, dailyMeta.verse);
+  const [fetchedDaily, setFetchedDaily] = useState({ key: '', text: '' });
+  const dailyKey = `${dailyMeta.bookId}:${dailyMeta.chapter}:${dailyMeta.verse}`;
+  const seededDailyText =
+    getSeededPublicDomainChapter('kor_old', dailyMeta.bookId, dailyMeta.chapter)?.[dailyMeta.verse] || '';
+  const dailyText = seededDailyText || (fetchedDaily.key === dailyKey ? fetchedDaily.text : '');
+
+  useEffect(() => {
+    if (seededDailyText) return undefined;
+    let cancelled = false;
+    fetchPublicDomainChapter('kor_old', dailyMeta.bookId, dailyMeta.chapter)
+      .then((map) => {
+        if (!cancelled) {
+          setFetchedDaily({ key: dailyKey, text: map?.[dailyMeta.verse] || '' });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [seededDailyText, dailyKey, dailyMeta.bookId, dailyMeta.chapter, dailyMeta.verse]);
 
   useEffect(() => {
     if (!onRegisterBackHandler || subMode !== 'card') return undefined;
-    if (initialCardVerse?.text) {
-      onRegisterBackHandler(null, false);
-      return undefined;
-    }
     const handler = () => {
       setSubMode('meditation');
       return true;
     };
     onRegisterBackHandler(handler, true);
     return () => onRegisterBackHandler(null, false);
-  }, [onRegisterBackHandler, subMode, initialCardVerse]);
-  const dailyMeta = getTodayDailyVerse(dailyOffset);
-  const dailyText =
-    bibleData?.[dailyMeta.bookId]?.chapters?.[dailyMeta.chapter - 1]?.[dailyMeta.verse - 1] || '';
-  const dailyRef = formatVerseRef(dailyMeta.bookId, dailyMeta.chapter, dailyMeta.verse);
+  }, [onRegisterBackHandler, subMode]);
 
   const defaultCardText =
-    initialCardVerse?.text ||
-    dailyText ||
-    '원하시는 개역개정 성경 구절을 입력하거나, 개역개정 파일을 불러와 말씀 카드를 만들어 보세요.';
-  const defaultCardRef = initialCardVerse?.text
-    ? `${formatVerseRef(initialCardVerse.bookId, initialCardVerse.chapter, initialCardVerse.verse)} (${activeTranslationName})`
-    : `${dailyRef} (${activeTranslationName})`;
+    dailyText || '원하시는 성경 구절을 직접 입력해 아름다운 말씀 카드를 만들어 보세요.';
+  const defaultCardRef = `${dailyRef} (개역한글)`;
 
   const [customCard, setCustomCard] = useState(null);
   const cardText = customCard ? customCard.text : defaultCardText;
@@ -256,22 +261,22 @@ export default function TodayAndCardView({
     link.download = `말씀카드_${safeName}.png`;
     link.href = canvas.toDataURL('image/png');
     link.click();
-    onNotify('고화질 말씀 카드 이미지(PNG)를 저장했습니다.');
+    onNotify?.('고화질 말씀 카드 이미지(PNG)를 저장했습니다.');
   };
 
   const handleCopyDaily = async () => {
     if (!dailyText) return;
-    const content = `"${dailyText}" — ${dailyRef} (${activeTranslationName})`;
+    const content = `"${dailyText}" — ${dailyRef} (개역한글)`;
     try {
       await navigator.clipboard.writeText(content);
-      onNotify('오늘의 말씀을 복사했습니다.');
+      onNotify?.('오늘의 말씀을 복사했습니다.');
     } catch {
-      onNotify('복사에 실패했습니다.');
+      onNotify?.('복사에 실패했습니다.');
     }
   };
 
   return (
-    <section className="page-container" aria-label="오늘의 묵상과 말씀 카드 제작">
+    <section className="page-container" aria-label="함께하는 오늘의 묵상과 말씀 카드">
       <div
         style={{
           display: 'flex',
@@ -317,307 +322,168 @@ export default function TodayAndCardView({
 
       {subMode === 'meditation' ? (
         <TodayMeditationFlow
-          bibleData={bibleData}
-          activeTranslationName={activeTranslationName}
-          geminiConfig={geminiConfig}
-          activeProfileId={activeProfileId}
-          onJumpToVerse={onJumpToVerse}
-          onOpenConnectModal={onOpenConnectModal}
           onNotify={onNotify}
           onMeditationActiveChange={onMeditationActiveChange}
           onRegisterBackHandler={onRegisterBackHandler}
         />
       ) : (
         <>
-          {/* Daily Verse Hero */}
           <div
             className="surface-card"
             style={{
-              marginBottom: 28,
-              padding: '28px 24px',
+              marginBottom: 24,
+              padding: '24px 20px',
               background: 'linear-gradient(145deg, var(--bg-surface), var(--bg-subtle))',
             }}
           >
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            marginBottom: 16,
-            gap: 8,
-            flexWrap: 'wrap',
-          }}
-        >
-          <span
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              padding: '4px 11px',
-              borderRadius: 999,
-              backgroundColor: 'var(--accent-soft)',
-              color: 'var(--accent)',
-              fontSize: 12.5,
-              fontWeight: 700,
-            }}
-          >
-            <Sparkles size={13} />
-            오늘의 추천 구절 · {dailyMeta.theme}
-          </span>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
+              <span className="daily-badge">
+                <Sparkles size={13} />
+                오늘의 말씀 (개역한글 · 퍼블릭 도메인)
+              </span>
+              <button
+                type="button"
+                className="btn-ghost"
+                style={{ fontSize: 12.5 }}
+                onClick={() => {
+                  setCustomCard(null);
+                  setDailyOffset((o) => o + 1);
+                }}
+              >
+                <RefreshCw size={13} /> 다른 구절
+              </button>
+            </div>
 
-          <button
-            type="button"
-            className="btn-secondary"
-            style={{ padding: '6px 11px', fontSize: 12.5 }}
-            onClick={() => setDailyOffset((o) => o + 1)}
-          >
-            <RefreshCw size={14} />
-            다른 말씀 보기
-          </button>
-        </div>
-
-        {dailyText ? (
-          <>
             <blockquote
-              className="font-scripture-serif"
+              className="font-serif"
               style={{
-                margin: '0 0 14px',
-                fontSize: 'clamp(19px, 3vw, 23px)',
+                fontSize: 19,
                 lineHeight: 1.8,
-                wordBreak: 'keep-all',
+                color: 'var(--text-primary)',
+                marginBottom: 14,
               }}
             >
-              “{dailyText}”
+              “{dailyText || '말씀을 불러오는 중입니다...'}”
             </blockquote>
 
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: 12,
-              }}
-            >
-              <span style={{ fontSize: 14, fontWeight: 700, color: 'var(--accent)' }}>
-                {dailyRef} · {activeTranslationName}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--accent)' }}>
+                {dailyRef} (개역한글)
               </span>
-
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={() => onJumpToVerse(dailyMeta.bookId, dailyMeta.chapter, dailyMeta.verse)}
-                >
-                  <BookOpen size={15} />
-                  본문에서 읽기
-                </button>
-                <button type="button" className="btn-secondary" onClick={handleCopyDaily}>
-                  <Copy size={15} />
-                  복사
-                </button>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  onClick={() => {
-                    setCustomCard({
-                      text: dailyText,
-                      ref: `${dailyRef} (${activeTranslationName})`,
-                    });
-                    onNotify('오늘의 말씀을 카드 편집기에 불러왔습니다.');
-                  }}
-                >
-                  카드로 만들기
-                </button>
-              </div>
-            </div>
-          </>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div className="font-scripture-serif" style={{ fontSize: 20, fontWeight: 700 }}>
-              {dailyRef} ({activeTranslationName})
-            </div>
-            <p style={{ margin: 0, fontSize: 14, color: 'var(--text-secondary)', lineHeight: 1.7 }}>
-              개역개정 파일을 불러오시면 오늘의 추천 구절 본문이 이곳에 자동으로 표시됩니다.
-              아래 <strong>말씀 카드 스튜디오</strong>에서는 지금도 직접 구절을 입력해 고화질 카드를 만드실 수 있습니다.
-            </p>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={() => onOpenConnectModal('file')}
-              >
-                <FileUp size={15} />
-                개역개정 파일 불러오기
-              </button>
-              <button
-                type="button"
-                className="btn-secondary"
-                onClick={() => onJumpToVerse(dailyMeta.bookId, dailyMeta.chapter, dailyMeta.verse)}
-              >
-                <BookOpen size={15} />
-                해당 장으로 이동
+              <button type="button" className="btn-secondary" style={{ fontSize: 12.5 }} onClick={handleCopyDaily}>
+                <Copy size={13} /> 말씀 복사
               </button>
             </div>
           </div>
-        )}
-      </div>
 
-      {/* Verse Card Studio */}
-      <h3 style={{ margin: '0 0 6px', fontSize: 19, fontWeight: 700 }}>말씀 카드 스튜디오</h3>
-      <p style={{ margin: '0 0 18px', fontSize: 13.5, color: 'var(--text-secondary)' }}>
-        성경 본문에서 원하는 구절의 <strong>말씀 카드</strong> 버튼을 누르거나 아래에서 직접 편집해 고화질 이미지로 저장할 수 있습니다.
-      </p>
-
-      <div className="card-studio-grid">
-        <div className="canvas-stage">
-          <canvas ref={canvasRef} aria-label="말씀 카드 미리보기" />
-        </div>
-
-        <div className="surface-card" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <div>
-            <label className="setting-group-label" htmlFor="card-verse-input">
-              말씀 본문
-            </label>
-            <textarea
-              id="card-verse-input"
-              value={cardText}
-              onChange={(e) => setCardText(e.target.value)}
-              style={{
-                width: '100%',
-                minHeight: 88,
-                padding: '10px 12px',
-                borderRadius: 10,
-                border: '1px solid var(--border-strong)',
-                backgroundColor: 'var(--bg-page)',
-                fontSize: 13.5,
-                lineHeight: 1.6,
-                resize: 'vertical',
-              }}
-            />
-          </div>
-
-          <div>
-            <label className="setting-group-label" htmlFor="card-ref-input">
-              출처 표기
-            </label>
-            <input
-              id="card-ref-input"
-              type="text"
-              value={cardRef}
-              onChange={(e) => setCardRef(e.target.value)}
-              style={{
-                width: '100%',
-                height: 38,
-                padding: '0 12px',
-                borderRadius: 10,
-                border: '1px solid var(--border-strong)',
-                backgroundColor: 'var(--bg-page)',
-                fontSize: 13.5,
-              }}
-            />
-          </div>
-
-          <div>
-            <div className="setting-group-label">배경 스타일</div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 7 }}>
-              {CARD_THEMES.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setCardThemeId(t.id)}
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    gap: 5,
-                    padding: '8px 6px',
-                    borderRadius: 10,
-                    border: `1.5px solid ${cardThemeId === t.id ? 'var(--accent)' : 'var(--border)'}`,
-                    backgroundColor: 'var(--bg-page)',
-                    fontSize: 11.5,
-                    fontWeight: 600,
-                  }}
-                >
-                  <span
-                    style={{
-                      width: 24,
-                      height: 24,
-                      borderRadius: 999,
-                      backgroundColor: t.swatch,
-                      border: '1px solid rgba(0,0,0,0.18)',
-                    }}
-                  />
-                  {t.name}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <div className="setting-group-label">비율</div>
-            <div className="segmented-tabs" style={{ width: '100%' }}>
-              {ASPECT_RATIOS.map((r) => (
-                <button
-                  key={r.id}
-                  type="button"
-                  className={`segmented-tab ${aspectId === r.id ? 'active' : ''}`}
-                  style={{ flex: 1, fontSize: 12, padding: '6px 6px' }}
-                  onClick={() => setAspectId(r.id)}
-                >
-                  {r.id}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <div className="setting-group-label">
-              <span>글꼴 & 크기</span>
-              <span>{Math.round(textScale * 100)}%</span>
-            </div>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <div className="segmented-tabs">
-                <button
-                  type="button"
-                  className={`segmented-tab ${fontStyle === 'serif' ? 'active' : ''}`}
-                  style={{ padding: '5px 10px', fontSize: 12 }}
-                  onClick={() => setFontStyle('serif')}
-                >
-                  명조
-                </button>
-                <button
-                  type="button"
-                  className={`segmented-tab ${fontStyle === 'sans' ? 'active' : ''}`}
-                  style={{ padding: '5px 10px', fontSize: 12 }}
-                  onClick={() => setFontStyle('sans')}
-                >
-                  고딕
-                </button>
-              </div>
-              <input
-                type="range"
-                min={0.75}
-                max={1.3}
-                step={0.05}
-                value={textScale}
-                onChange={(e) => setTextScale(Number(e.target.value))}
-                style={{ flex: 1, accentColor: 'var(--accent)' }}
+          <div className="card-studio-grid">
+            <div className="card-preview-wrap">
+              <canvas
+                ref={canvasRef}
+                style={{
+                  width: '100%',
+                  maxWidth: 420,
+                  height: 'auto',
+                  borderRadius: 14,
+                  boxShadow: 'var(--shadow-lg)',
+                  display: 'block',
+                  margin: '0 auto',
+                }}
               />
             </div>
-          </div>
 
-          <button
-            id="download-verse-card-btn"
-            type="button"
-            className="btn-primary"
-            style={{ width: '100%', padding: '12px' }}
-            onClick={handleDownloadPng}
-          >
-            <Download size={16} />
-            PNG 이미지 저장하기
-          </button>
-        </div>
+            <div className="surface-card" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div>
+                <label style={{ display: 'block', fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>
+                  카드 문구
+                </label>
+                <textarea
+                  className="med-confession-textarea"
+                  rows={3}
+                  value={cardText}
+                  onChange={(e) => setCardText(e.target.value)}
+                />
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: 12.5, fontWeight: 700, marginBottom: 6 }}>
+                  구절 출처
+                </label>
+                <input
+                  type="text"
+                  className="med-qt-input"
+                  style={{ width: '100%' }}
+                  value={cardRef}
+                  onChange={(e) => setCardRef(e.target.value)}
+                />
+              </div>
+
+              <div>
+                <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 8 }}>배경 테마</div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  {CARD_THEMES.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      className={`pill-btn ${cardThemeId === t.id ? 'active' : ''}`}
+                      style={{ fontSize: 12, padding: '5px 10px' }}
+                      onClick={() => setCardThemeId(t.id)}
+                    >
+                      <span
+                        style={{
+                          width: 11,
+                          height: 11,
+                          borderRadius: 99,
+                          backgroundColor: t.swatch,
+                          border: '1px solid rgba(0,0,0,0.2)',
+                          display: 'inline-block',
+                        }}
+                      />
+                      {t.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {ASPECT_RATIOS.map((r) => (
+                  <button
+                    key={r.id}
+                    type="button"
+                    className={`pill-btn ${aspectId === r.id ? 'active' : ''}`}
+                    style={{ fontSize: 12, padding: '5px 10px' }}
+                    onClick={() => setAspectId(r.id)}
+                  >
+                    {r.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="pill-btn"
+                  style={{ fontSize: 12, padding: '5px 10px' }}
+                  onClick={() => setFontStyle((f) => (f === 'serif' ? 'sans' : 'serif'))}
+                >
+                  글꼴: {fontStyle === 'serif' ? '명조' : '고딕'}
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <span style={{ fontSize: 12.5, fontWeight: 600 }}>글자 크기</span>
+                <input
+                  type="range"
+                  min={0.75}
+                  max={1.3}
+                  step={0.05}
+                  value={textScale}
+                  onChange={(e) => setTextScale(Number(e.target.value))}
+                  style={{ flex: 1, accentColor: 'var(--accent)' }}
+                />
+              </div>
+
+              <button type="button" className="btn-primary" onClick={handleDownloadPng}>
+                <Download size={16} /> 고화질 PNG 저장
+              </button>
+            </div>
           </div>
         </>
       )}

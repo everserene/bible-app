@@ -7,27 +7,57 @@
      automatically falls back to offline ambience if the network is unavailable. */
 
 const INCOMPETECH_BASE = 'https://incompetech.com/music/royalty-free/mp3-royaltyfree/';
-const LAST_BGM_PREF_KEY = 'bible_meditation_bgm_track_v1';
+const LAST_BGM_PREF_KEY = 'medpub_bgm_track_v1';
 
 export const MEDITATION_BGM_TRACKS = [
   {
     id: 'amazing-grace-orchestra',
     type: 'mp3',
-    name: '놀라운 은혜 · 시네마틱 풀 오케스트라 (오프라인 내장)',
-    artist: 'AI Worship Orchestration Studio · 24-bit SFZ 심포니',
+    name: '놀라운 은혜 · 시네마틱 오케스트라 (오프라인 내장)',
+    artist: 'Public Domain 찬송 · VSCO-2-CE CC0 샘플 자체 연주',
     duration: '4:20',
-    desc: 'VSCO-2-CE 24-bit 실제 오케스트라 샘플(스피카토·디비지 현악·4호른·트롬본·팀파니 롤·콘서트 베이스 드럼·심벌 스웰) 320kbps 마스터링',
+    desc: '저작권 없는 전통 찬송가 Amazing Grace 웅장한 오케스트라 기악 연주',
     icon: '🎻',
     url: './audio/hymns/pd-amazing-grace__orchestra.mp3',
+  },
+  {
+    id: 'nearer-my-god-piano-strings',
+    type: 'mp3',
+    name: '내 주를 가까이하게 함은 · 피아노 & 스트링 (오프라인 내장)',
+    artist: 'Public Domain 찬송 (Lowell Mason, 1856) · 자체 기악 연주',
+    duration: '1:58',
+    desc: '조용하고 따뜻한 묵상용 피아노·현악 편곡 (100% 오프라인)',
+    icon: '🎹',
+    url: './audio/hymns/pd-nearer-my-god__piano_strings.mp3',
+  },
+  {
+    id: 'what-a-friend-piano-strings',
+    type: 'mp3',
+    name: '죄짐 맡은 우리 구주 · 피아노 & 스트링 (오프라인 내장)',
+    artist: 'Public Domain 찬송 (Charles Converse, 1868) · 자체 기악 연주',
+    duration: '1:54',
+    desc: '위로와 평안이 흐르는 피아노·현악 기악 반주 (100% 오프라인)',
+    icon: '🕊️',
+    url: './audio/hymns/pd-what-a-friend__piano_strings.mp3',
+  },
+  {
+    id: 'holy-holy-holy-piano-strings',
+    type: 'mp3',
+    name: '거룩 거룩 거룩 · 피아노 & 스트링 (오프라인 내장)',
+    artist: 'Public Domain 찬송 (John B. Dykes, 1861) · 자체 기악 연주',
+    duration: '1:50',
+    desc: '경건하고 깊은 예배 묵상 기악 반주 (100% 오프라인)',
+    icon: '✨',
+    url: './audio/hymns/pd-holy-holy-holy__piano_strings.mp3',
   },
   {
     id: 'impromptu-1',
     type: 'mp3',
     name: '고요한 피아노 즉흥곡 1',
-    artist: 'Kevin MacLeod',
+    artist: 'Kevin MacLeod (CC BY 4.0)',
     duration: '3:33',
     desc: '따뜻하고 잔잔한 묵상 솔로 피아노',
-    icon: '🎹',
+    icon: '🎼',
     url: `${INCOMPETECH_BASE}Meditation%20Impromptu%2001.mp3`,
   },
   {
@@ -159,7 +189,7 @@ export function loadSavedMeditationBgmId() {
   } catch {
     // Ignore storage errors
   }
-  return 'impromptu-1';
+  return 'nearer-my-god-piano-strings';
 }
 
 export function saveMeditationBgmId(trackId) {

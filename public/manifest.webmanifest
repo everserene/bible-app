@@ -1,12 +1,11 @@
 {
-  "name": "말씀 — 개역개정 성경",
-  "short_name": "말씀 성경",
-  "description": "개역개정 성경 읽기, 검색, 하이라이트, 묵상 노트, 통독표, 말씀 카드 제작 앱",
+  "name": "함께하는 오늘의 묵상 (퍼블릭 도메인)",
+  "short_name": "함께 묵상",
+  "description": "저작권 없는 퍼블릭 도메인 성경과 무료 배경음악으로 함께하는 오늘의 말씀 묵상",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "orientation": "portrait-primary",
-  "background_color": "#faf7f2",
+  "background_color": "#f6f1e7",
   "theme_color": "#8b5e34",
   "lang": "ko",
   "icons": [

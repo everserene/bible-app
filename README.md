@@ -1,16 +1,27 @@
-# React + Vite
+# 함께하는 오늘의 묵상 (퍼블릭 도메인 공개 에디션 · `meditation-public`)
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+가족·목장·소그룹·지인과 저작권 걱정 없이 함께 말씀 묵상을 나눌 수 있도록 구성된 **100% 퍼블릭 도메인 / 자유 이용 라이선스 전용 브랜치**입니다.
 
-Currently, two official plugins are available:
+## 포함된 기능 (저작권 없는 기능 전용)
+- **퍼블릭 도메인 성경 본문**
+  - 한국어: **개역한글** (저작재산권 보호기간 만료 · Free Use Bible API `bible.helloao.org` / eBible.org)
+  - 영문 병기(선택): **BSB** (CC0 1.0 Public Domain), **WEB** (Public Domain), **KJV** (Public Domain)
+  - 12개 기본 묵상 본문은 오프라인 시드로 즉시 열리며, 성경 66권 전체 어떤 구절이든 자유롭게 지정 가능
+- **함께 묵상하기 (그룹 공유)**
+  - 모임 이름과 오늘 본문을 담은 초대 링크 생성 (`?b=...&c=...&s=...&e=...&g=...`)
+  - 묵상 후 마음에 새긴 말씀·한 문장·기도문·(선택)나의 고백을 카카오톡/문자로 간편 공유
+- **5단계 가이드 묵상**
+  1. 손가락/S펜 전체화면 형광펜 읽기 (두 손가락 스크롤 지원)
+  2. 말씀 속 하나님의 뜻 해석
+  3. 삶 적용 질문 & 음성/글 고백 (내 기기에만 저장)
+  4. 나눈 고백이 반영된 맞춤 삶 적용 가이드
+  5. 맞춤 적용 기도문 & 나의 묵상 노트 & 함께 나눔
+- **저작권 없는 무료 배경음악**
+  - 퍼블릭 도메인 전통 찬송 기악 연주 (오프라인 내장 · CC0 샘플 자체 렌더링)
+  - Kevin MacLeod 피아노 연주 (CC BY 4.0) · 내장 오프라인 빗소리/예배 패드 · 내 MP3 추가
+- **퍼블릭 도메인 말씀 카드 (PNG 제작)**
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+## 제외된 항목 (개인 `main` 브랜치 전용)
+- 개역개정(저작권 보호 번역본) 연동 및 비공개 GitHub 저장소 연결
+- 특정 교회 피드·설교 요약(산호세 새누리교회, 사랑의교회 외부 QT 링크)
+- 현대 CCM 찬양 악보·음원 감지 기능

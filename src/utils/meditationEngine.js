@@ -752,11 +752,11 @@ export async function generateMeditationGuidanceAndPrayer({
   }
 }
 
-// Profile-scoped in-progress meditation draft persistence (survives back-nav, tab switch, background suspend)
+// Isolated in-progress meditation draft persistence for Public Meditation Edition
 function draftStorageKey(profileId) {
   return !profileId || profileId === 'default'
-    ? 'bible_meditation_draft_v1'
-    : `bible_meditation_draft_v1__${profileId}`;
+    ? 'medpub_meditation_draft_v1'
+    : `medpub_meditation_draft_v1__${profileId}`;
 }
 
 export function loadMeditationDraft(profileId = 'default', todayDateKey = '') {
@@ -766,7 +766,6 @@ export function loadMeditationDraft(profileId = 'default', todayDateKey = '') {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return null;
-    // Keep same-day drafts (or drafts updated within the last 18 hours across midnight)
     const ageMs = Date.now() - (Number(parsed.updatedAt) || 0);
     if (todayDateKey && parsed.dateKey && parsed.dateKey !== todayDateKey && ageMs > 18 * 3600 * 1000) {
       return null;
@@ -802,11 +801,11 @@ export function clearMeditationDraft(profileId = 'default') {
   }
 }
 
-// Profile-scoped meditation journal storage
+// Isolated meditation journal storage for Public Meditation Edition
 function journalStorageKey(profileId) {
   return !profileId || profileId === 'default'
-    ? 'bible_meditation_journal_v1'
-    : `bible_meditation_journal_v1__${profileId}`;
+    ? 'medpub_meditation_journal_v1'
+    : `medpub_meditation_journal_v1__${profileId}`;
 }
 
 export function loadMeditationJournal(profileId = 'default') {
