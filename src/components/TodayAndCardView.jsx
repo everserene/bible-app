@@ -120,9 +120,24 @@ export default function TodayAndCardView({
   onOpenConnectModal,
   onNotify,
   onMeditationActiveChange,
+  onRegisterBackHandler,
 }) {
   const [subMode, setSubMode] = useState(() => (initialCardVerse?.text ? 'card' : 'meditation'));
   const [dailyOffset, setDailyOffset] = useState(0);
+
+  useEffect(() => {
+    if (!onRegisterBackHandler || subMode !== 'card') return undefined;
+    if (initialCardVerse?.text) {
+      onRegisterBackHandler(null, false);
+      return undefined;
+    }
+    const handler = () => {
+      setSubMode('meditation');
+      return true;
+    };
+    onRegisterBackHandler(handler, true);
+    return () => onRegisterBackHandler(null, false);
+  }, [onRegisterBackHandler, subMode, initialCardVerse]);
   const dailyMeta = getTodayDailyVerse(dailyOffset);
   const dailyText =
     bibleData?.[dailyMeta.bookId]?.chapters?.[dailyMeta.chapter - 1]?.[dailyMeta.verse - 1] || '';
@@ -310,6 +325,7 @@ export default function TodayAndCardView({
           onOpenConnectModal={onOpenConnectModal}
           onNotify={onNotify}
           onMeditationActiveChange={onMeditationActiveChange}
+          onRegisterBackHandler={onRegisterBackHandler}
         />
       ) : (
         <>

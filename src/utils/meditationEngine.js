@@ -357,11 +357,43 @@ export function extractPassageVerses(bibleData, passage) {
 }
 
 /**
+ * Safely merges newly recognized voice transcript (including unfinalized interim text)
+ * into the existing confession without dropping words or duplicating overlapping tails.
+ */
+export function mergeConfessionText(existing, incoming) {
+  const base = String(existing || '').replace(/\s+/g, ' ').trim();
+  const add = String(incoming || '').replace(/\s+/g, ' ').trim();
+  if (!add) return base;
+  if (!base) return add;
+  if (base === add || base.endsWith(add)) return base;
+  if (add.startsWith(base)) return add;
+
+  // Deduplicate partial suffix/prefix overlap (common on Android SpeechRecognition restarts)
+  const maxOverlap = Math.min(base.length, add.length, 48);
+  for (let len = maxOverlap; len >= 4; len -= 1) {
+    if (base.slice(-len) === add.slice(0, len)) {
+      const tail = add.slice(len).trim();
+      return tail ? `${base} ${tail}` : base;
+    }
+  }
+  return `${base} ${add}`;
+}
+
+function summarizeConfessionSnippet(cleanConfession, maxLen = 110) {
+  const normalized = cleanConfession.replace(/\s+/g, ' ').trim();
+  if (normalized.length <= maxLen) return normalized;
+  const cut = normalized.slice(0, maxLen);
+  const lastBreak = Math.max(cut.lastIndexOf('.'), cut.lastIndexOf('?'), cut.lastIndexOf('!'), cut.lastIndexOf(' '));
+  return `${(lastBreak > maxLen * 0.6 ? cut.slice(0, lastBreak) : cut).trim()}…`;
+}
+
+/**
  * Offline smart Korean pastoral personalization when user shares a confession without Gemini API / offline.
+ * Reflects the user's actual spoken/written confession across empathy, action steps, anchor sentence, and prayer.
  */
 export function buildOfflineGuidanceAndPrayer({ passage, highlightedText, confession }) {
-  const cleanConfession = String(confession || '').trim();
-  const cleanHighlight = String(highlightedText || '').trim();
+  const cleanConfession = String(confession || '').replace(/\s+/g, ' ').trim();
+  const cleanHighlight = String(highlightedText || '').replace(/\s+/g, ' ').trim();
   const ref = formatPassageRef(passage);
 
   if (!cleanConfession) {
@@ -370,6 +402,7 @@ export function buildOfflineGuidanceAndPrayer({ passage, highlightedText, confes
       : `${ref} 말씀에 담긴 주님의 마음을 오늘 일상 속에서 작게라도 살아내 보세요.`;
     return {
       source: 'offline',
+      appliedConfession: '',
       empathy: highlightNote,
       actionSteps: passage.actionSteps,
       anchorSentence: passage.anchorSentence,
@@ -379,86 +412,113 @@ export function buildOfflineGuidanceAndPrayer({ passage, highlightedText, confes
     };
   }
 
-  // Detect emotional & life themes from user's spoken/written confession
+  // Detect emotional & life themes from user's spoken/written confession (can match up to 2 themes!)
   const themeMatchers = [
     {
-      re: /불안|걱정|염려|두렵|두려움|초조|무섭|긴장/,
+      id: 'anxiety',
+      re: /불안|걱정|염려|두렵|두려움|초조|무섭|긴장|막막|무서/,
       empathy:
         '마음 깊은 곳의 불안과 염려를 솔직하게 나눠 주셔서 감사합니다. 감정을 억누르지 않고 주님 앞에 그대로 꺼내놓은 것 자체가 이미 믿음의 귀한 첫걸음입니다.',
-      step: '오늘 불안한 생각이 올라올 때마다 10초만 멈추고, 오늘 묵상한 말씀 한 구절을 소리 내어 읽으며 마음을 주님께 맡겨보세요.',
-      prayerLine: '제 마음을 흔드는 불안과 염려를 주님의 평안으로 덮어 주시고, 두려움 대신 신뢰로 오늘을 걷게 하옵소서.',
+      step: '나누어 주신 염려가 다시 떠오를 때마다 10초만 멈추고, 오늘 묵상한 말씀 한 구절을 소리 내어 읽으며 그 걱정을 주님 손에 맡겨 보세요.',
+      anchor: '불안이 찾아오는 순간마다 주님께 맡기며 오늘의 평안을 지켜냅니다.',
+      prayerLine:
+        '제 마음을 흔드는 불안과 염려를 주님의 평안으로 덮어 주시고, 두려움 대신 주님을 신뢰하며 오늘을 걷게 하옵소서.',
     },
     {
-      re: /피곤|지침|지쳤|힘들|버겁|지쳐|번아웃|쉬고|고단|지친/,
+      id: 'fatigue',
+      re: /피곤|지침|지쳤|힘들|버겁|지쳐|번아웃|쉬고|고단|지친|아프|건강|병|체력/,
       empathy:
         '그동안 참 많은 무게를 혼자 견디며 애써 오셨군요. 지친 마음을 숨기지 않고 솔직하게 고백한 당신을 주님은 책망하지 않고 따뜻한 품으로 안아 주십니다.',
-      step: '오늘은 모든 일을 완벽하게 해내려 애쓰기보다, 꼭 필요한 일 외의 부담 하나를 내려놓고 15분이라도 몸과 영혼이 쉬는 시간을 확보해 보세요.',
-      prayerLine: '지치고 메마른 제 심령에 주님의 새 힘과 깊은 안식을 부어 주시고, 억지로 버티는 삶이 아닌 은혜로 숨 쉬는 하루가 되게 하옵소서.',
+      step: '오늘은 모든 것을 완벽하게 해내려 애쓰기보다, 꼭 필요한 일 외의 부담 하나를 내려놓고 15분이라도 몸과 영혼이 주님 안에서 쉬는 시간을 확보해 보세요.',
+      anchor: '내 힘으로 버티지 않고 주님이 부어 주시는 새 힘으로 오늘을 살아갑니다.',
+      prayerLine:
+        '지치고 고단한 제 몸과 심령에 주님의 새 힘과 깊은 안식을 부어 주시고, 억지로 버티는 삶이 아닌 은혜로 숨 쉬는 하루가 되게 하옵소서.',
     },
     {
-      re: /관계|가족|남편|아내|부모|자녀|아이|동료|사람|갈등|화|짜증|서운|용서|미움|다툼/,
+      id: 'relationship',
+      re: /관계|가족|남편|아내|부모|어머니|아버지|자녀|아이|아들|딸|동료|친구|사람|갈등|화|짜증|서운|용서|미움|다툼|사랑/,
       empathy:
-        '가까운 관계 속에서의 아픔과 갈등은 마음을 가장 크게 흔들곤 합니다. 그 어려운 마음을 주님 앞에서 정직하게 나누신 것만으로도 회복의 문이 열리고 있습니다.',
-      step: '오늘 그 사람을 떠올릴 때 판단이나 억울함보다 먼저 “주님, 저 사람과 제 마음을 불쌍히 여겨 주소서”라고 짧게 축복하며 부드러운 말 한마디를 선택해 보세요.',
-      prayerLine: '어긋나고 서운했던 관계 속에 주님의 온유함과 화해의 마음을 부어 주시고, 제가 먼저 주님의 사랑으로 반응하는 통로가 되게 하옵소서.',
+        '가까운 관계 속에서의 아픔과 마음의 짐은 우리를 가장 크게 흔들곤 합니다. 그 어려운 이야기를 주님 앞에서 정직하게 나누신 것만으로도 회복의 문이 열리고 있습니다.',
+      step: '오늘 마음 쓰이는 그 사람을 떠올릴 때 판단이나 서운함보다 먼저 “주님, 저 사람과 제 마음을 긍휼히 여겨 주소서”라고 짧게 축복하며 부드러운 말 한마디를 선택해 보세요.',
+      anchor: '내 힘으로 바꾸려 하기보다 주님의 온유함과 사랑으로 관계를 품겠습니다.',
+      prayerLine:
+        '제 마음 쓰이는 관계 속에 주님의 온유함과 화해의 은혜를 부어 주시고, 제가 먼저 주님의 사랑으로 반응하는 평화의 통로가 되게 하옵소서.',
     },
     {
-      re: /일|직장|회사|사업|돈|재정|진로|결정|선택|미래|앞날|고민|계획|시험/,
+      id: 'work',
+      re: /일|직장|회사|업무|사업|돈|재정|경제|진로|결정|선택|미래|앞날|고민|계획|시험|공부|프로젝트/,
       empathy:
         '앞날과 맡겨진 일 앞에서 지혜를 구하며 고민하는 마음이 고스란히 전해집니다. 결과에 대한 부담을 안고서도 주님의 뜻을 구하는 그 태도를 하나님이 기뻐하십니다.',
-      step: '오늘 내 결정과 일의 결과를 주님께 맡기며, 지금 당장 내 손에 주어진 가장 성실한 한 가지 일에 평안한 마음으로 집중해 보세요.',
-      prayerLine: '앞날의 선택과 일터의 모든 걸음 위에 주님의 선명한 지혜를 부어 주시고, 제 계산을 넘어 주님께서 열어 주시는 바른 길로 인도해 주소서.',
+      step: '오늘 맡겨진 일과 결정의 결과를 주님께 맡겨 드리고, 지금 당장 내 손에 주어진 가장 성실한 한 가지 일에 조급함 없이 집중해 보세요.',
+      anchor: '결과에 매이지 않고 오늘 내 자리에서 주님과 동행하며 성실히 걸어갑니다.',
+      prayerLine:
+        '제가 고민하는 선택과 일터·앞날의 모든 걸음 위에 주님의 선명한 지혜를 부어 주시고, 제 계산을 넘어 주님께서 열어 주시는 바른 길로 인도해 주소서.',
     },
     {
-      re: /죄|부족|연약|후회|미안|잘못|회개|게으|실수|넘어/,
+      id: 'repentance',
+      re: /죄|부족|연약|후회|미안|잘못|회개|게으|실수|넘어|유혹|고집|교만|욕심/,
       empathy:
         '자신의 연약함과 부족함을 정직하게 마주하고 고백하는 것은 큰 용기입니다. 주님은 정죄하려 하시는 분이 아니라, 회개하는 마음을 깨끗하게 씻으시고 다시 일으키시는 분입니다.',
-      step: '죄책감 속에 머무르지 말고 주님의 용서를 믿음으로 받아들이며, 오늘 같은 유혹이나 습관이 찾아올 때 구체적으로 피할 작은 행동 1가지를 정해 실천해 보세요.',
-      prayerLine: '제 연약함과 실수를 주님의 십자가 은혜로 씻어 주시고, 정죄감이 아닌 새로운 순종의 기쁨으로 다시 일어서게 하옵소서.',
+      step: '죄책감 속에 머무르지 말고 주님의 용서를 믿음으로 받아들이며, 고백한 연약함이 찾아오는 순간에 바꿀 구체적인 작은 행동 1가지를 오늘 바로 실천해 보세요.',
+      anchor: '정죄감이 아닌 주님의 용서와 새 은혜를 의지해 오늘 다시 일어섭니다.',
+      prayerLine:
+        '제가 솔직히 아뢴 연약함과 실수를 주님의 십자가 은혜로 씻어 주시고, 정죄감이 아닌 새로운 순종의 기쁨으로 다시 일어서게 하옵소서.',
     },
     {
-      re: /감사|기쁨|은혜|좋았|행복|축복|평안/,
+      id: 'gratitude',
+      re: /감사|기쁨|은혜|좋았|행복|축복|평안|기도|응답|찬양/,
       empathy:
         '일상 속에서 주님의 은혜와 감사를 발견하고 고백해 주셔서 참 아름답습니다. 감사는 우리 마음을 더 넓은 은혜의 자리로 열어 줍니다.',
-      step: '오늘 느끼신 그 감사와 기쁨을 마음속에만 두지 말고, 가까운 한 사람에게 따뜻한 메시지나 작은 친절로 나누어 보세요.',
-      prayerLine: '제 삶에 베푸신 크고 작은 은혜를 기억하며 감사하게 하시고, 오늘 제게 주신 기쁨이 주변 이웃에게도 따뜻한 축복으로 흘러가게 하옵소서.',
+      step: '오늘 고백한 감사와 은혜를 마음속에만 두지 말고, 가까운 한 사람에게 따뜻한 메시지나 작은 친절로 흘려보내 보세요.',
+      anchor: '오늘 주신 은혜를 기억하며 감사와 기쁨을 이웃에게 흘려보냅니다.',
+      prayerLine:
+        '제 삶에 베푸신 크고 작은 은혜를 기억하며 감사하게 하시고, 오늘 제게 주신 기쁨이 주변 이웃에게도 따뜻한 축복으로 흘러가게 하옵소서.',
     },
   ];
 
-  const matched = themeMatchers.find((m) => m.re.test(cleanConfession));
-  const snippet =
-    cleanConfession.length > 52 ? `${cleanConfession.slice(0, 52)}…` : cleanConfession;
+  const matchedList = themeMatchers.filter((m) => m.re.test(cleanConfession)).slice(0, 2);
+  const primary = matchedList[0] || null;
+  const secondary = matchedList[1] || null;
 
-  const empathy = matched
-    ? `${matched.empathy} 나누어 주신 고백(“${snippet}”) 위에 오늘 ${ref} 말씀이 주님의 따뜻한 응답으로 다가옵니다.`
-    : `솔직한 삶의 이야기(“${snippet}”)를 주님 앞에 나누어 주셔서 감사합니다. ${ref} 말씀처럼 하나님은 당신의 일상을 세심하게 보고 계시며 오늘도 가장 선한 길로 동행하십니다.`;
+  const snippet = summarizeConfessionSnippet(cleanConfession, 110);
+  const shortSnippet = summarizeConfessionSnippet(cleanConfession, 54);
 
-  const actionSteps = [
-    matched ? matched.step : passage.actionSteps[0],
-    passage.actionSteps[1] || passage.actionSteps[0],
-    cleanHighlight
-      ? `오늘 마음에 와닿은 “${cleanHighlight.slice(0, 42)}${cleanHighlight.length > 42 ? '…' : ''}” 말씀을 하루 중 세 번 조용히 되뇌며 주님과 호흡을 맞춰 보세요.`
-      : passage.actionSteps[2] || passage.actionSteps[0],
-  ];
+  const empathy = primary
+    ? `${primary.empathy} 나누어 주신 고백(“${snippet}”) 위에 오늘 ${ref} 말씀이 주님의 따뜻한 응답으로 다가옵니다.`
+    : `솔직한 삶의 고백(“${snippet}”)을 주님 앞에 나누어 주셔서 감사합니다. ${ref} 말씀처럼 하나님은 지금 당신이 지나고 있는 이 자리와 마음을 세심하게 살피고 계시며, 오늘도 가장 선한 길로 동행하십니다.`;
 
-  const prayerBody = [
+  const step1 = primary
+    ? primary.step
+    : `오늘 나눈 고백(“${shortSnippet}”)을 마음에 품고, 그 상황 속에서 주님이라면 어떻게 반응하실지 10초만 먼저 물어본 뒤 행동해 보세요.`;
+  const step2 = secondary
+    ? secondary.step
+    : `고백하신 상황(“${shortSnippet}”)에 대해 ${passage.actionSteps[0]}`;
+  const step3 = cleanHighlight
+    ? `오늘 마음에 새긴 “${cleanHighlight.slice(0, 42)}${cleanHighlight.length > 42 ? '…' : ''}” 말씀을 하루 중 세 번 조용히 되뇌며 나눈 고백을 주님께 맡겨 보세요.`
+    : passage.actionSteps[1] || passage.actionSteps[0];
+
+  const anchorSentence = primary ? primary.anchor : passage.anchorSentence;
+
+  const prayerParts = [
     `사랑의 하나님, 오늘 ${ref} 말씀을 통해 저에게 말씀해 주시니 감사합니다.`,
-    `주님 앞에 제 삶과 마음을 솔직히 아룁니다. (“${snippet}”)`,
-    matched
-      ? matched.prayerLine
-      : '이 상황 가운데서도 주님의 선하신 뜻과 임재를 보게 하시고, 제 마음을 주님의 평안으로 붙들어 주소서.',
+    `주님 앞에 오늘 제 삶의 솔직한 마음을 그대로 아룁니다.\n“${snippet}”`,
+    primary
+      ? primary.prayerLine
+      : '제가 아뢴 이 상황과 마음 한가운데 주님께서 친히 찾아와 주셔서, 주님의 선하신 뜻과 평안으로 저를 붙들어 주소서.',
+    secondary ? secondary.prayerLine : '',
     cleanHighlight
-      ? `오늘 제 마음에 깊이 새겨진 “${cleanHighlight.slice(0, 44)}${cleanHighlight.length > 44 ? '…' : ''}” 말씀이 머리에만 머물지 않고 오늘 저의 말과 선택, 생활 속에 살아 움직이게 하옵소서.`
-      : '오늘 묵상한 말씀이 생각에만 머물지 않고 제 가정과 일터, 오늘의 작은 생활 속에서 온전히 실천되게 하옵소서.',
+      ? `오늘 제 마음에 깊이 새겨진 “${cleanHighlight.slice(0, 44)}${cleanHighlight.length > 44 ? '…' : ''}” 말씀이 머리에만 머물지 않고, 제가 고백한 오늘의 현실과 말과 선택 속에 살아 움직이게 하옵소서.`
+      : '오늘 묵상한 말씀이 생각에만 머물지 않고 제가 아뢴 삶의 자리와 오늘의 작은 생활 속에서 온전히 실천되게 하옵소서.',
     '예수님의 이름으로 기도합니다. 아멘.',
-  ].join('\n\n');
+  ].filter(Boolean);
 
   return {
     source: 'offline',
+    appliedConfession: cleanConfession,
     empathy,
-    actionSteps,
-    anchorSentence: passage.anchorSentence,
-    prayer: prayerBody,
+    actionSteps: [step1, step2, step3],
+    anchorSentence,
+    prayer: prayerParts.join('\n\n'),
   };
 }
 
@@ -482,7 +542,13 @@ async function callGeminiMeditationJson({
 
   const preferred = String(model || '').trim() || 'gemini-3.5-flash-lite';
   const candidates = [
-    ...new Set([preferred, 'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite', 'gemini-2.5-flash']),
+    ...new Set([
+      preferred,
+      'gemini-3.8-flash',
+      'gemini-3.7-flash',
+      'gemini-3.6-flash',
+      'gemini-3.5-flash-lite',
+    ]),
   ].slice(0, 3);
 
   const deadline = Date.now() + totalBudgetMs;
@@ -632,7 +698,12 @@ export async function generateMeditationGuidanceAndPrayer({
   confession,
   signal = null,
 }) {
-  const fallback = buildOfflineGuidanceAndPrayer({ passage, highlightedText, confession });
+  const cleanConfession = String(confession || '').replace(/\s+/g, ' ').trim();
+  const fallback = buildOfflineGuidanceAndPrayer({
+    passage,
+    highlightedText,
+    confession: cleanConfession,
+  });
   if (!apiKey || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
     return fallback;
   }
@@ -644,20 +715,20 @@ export async function generateMeditationGuidanceAndPrayer({
     passageText,
     highlightedText ? `마음에 와닿아 형광펜으로 칠한 부분: "${highlightedText}"` : '',
     questions?.length ? `묵상 질문:\n- ${questions.join('\n- ')}` : '',
-    confession
-      ? `사용자가 음성/글로 나눈 삶의 고백과 상황:\n"${confession}"`
+    cleanConfession
+      ? `사용자가 음성/글로 나눈 실제 삶의 고백과 상황:\n"${cleanConfession}"\n\n[필수 지침] 사용자가 나눈 구체적인 상황·감정·고민·기도 제목을 empathy, actionSteps 3가지, anchorSentence, prayer 모두에 구체적이고 자연스럽게 반드시 반영해 주세요.`
       : '사용자가 별도 고백을 적지 않고 조용히 말씀만 묵상했습니다. 오늘 본문 말씀 중심으로 따뜻하고 구체적인 삶 적용 가이드와 기도문을 작성해 주세요.',
     '',
     '위 말씀과 사용자의 상황을 진심으로 연결하여, 아래 JSON 형식으로만 답해 주세요:',
     '{',
-    '  "empathy": "오늘 말씀이 사용자의 하루에 건네는 따뜻한 위로와 격려 2~3문장",',
+    '  "empathy": "사용자가 나눈 고백에 깊이 공감하며 오늘 말씀이 건네는 따뜻한 위로와 응답 2~3문장",',
     '  "actionSteps": [',
-    '    "오늘 일상(가정·일터·관계·마음)에서 바로 실천할 수 있는 구체적이고 작은 적용 1",',
+    '    "사용자가 나눈 상황과 직접 연결되어 오늘 바로 실천할 수 있는 구체적 적용 1",',
     '    "적용 2",',
     '    "적용 3"',
     '  ],',
     '  "anchorSentence": "오늘 하루 마음에 품고 다닐 한 문장 고백",',
-    '  "prayer": "오늘의 묵상 말씀과 생활 속에서 말씀을 실제로 살아내려는 다짐이 자연스럽게 녹아든 진심 어린 한국어 기도문 (4~6문장, 예수님의 이름으로 기도합니다. 아멘. 으로 마무리)"',
+    '  "prayer": "사용자가 나눈 삶의 고백과 오늘 묵상 말씀이 자연스럽게 녹아들어 생활 속에서 말씀을 살아내게 하는 진심 어린 한국어 기도문 (4~6문장, 예수님의 이름으로 기도합니다. 아멘. 으로 마무리)"',
     '}',
   ]
     .filter(Boolean)
@@ -667,6 +738,7 @@ export async function generateMeditationGuidanceAndPrayer({
     const { data, usedModel } = await callGeminiMeditationJson({ apiKey, model, prompt, signal });
     return {
       source: `gemini:${usedModel}`,
+      appliedConfession: cleanConfession,
       empathy: data?.empathy || fallback.empathy,
       actionSteps:
         Array.isArray(data?.actionSteps) && data.actionSteps.length >= 2
@@ -677,6 +749,56 @@ export async function generateMeditationGuidanceAndPrayer({
     };
   } catch {
     return fallback;
+  }
+}
+
+// Profile-scoped in-progress meditation draft persistence (survives back-nav, tab switch, background suspend)
+function draftStorageKey(profileId) {
+  return !profileId || profileId === 'default'
+    ? 'bible_meditation_draft_v1'
+    : `bible_meditation_draft_v1__${profileId}`;
+}
+
+export function loadMeditationDraft(profileId = 'default', todayDateKey = '') {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(draftStorageKey(profileId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    // Keep same-day drafts (or drafts updated within the last 18 hours across midnight)
+    const ageMs = Date.now() - (Number(parsed.updatedAt) || 0);
+    if (todayDateKey && parsed.dateKey && parsed.dateKey !== todayDateKey && ageMs > 18 * 3600 * 1000) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function saveMeditationDraft(profileId = 'default', draft) {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    if (!draft) {
+      window.localStorage.removeItem(draftStorageKey(profileId));
+      return;
+    }
+    window.localStorage.setItem(
+      draftStorageKey(profileId),
+      JSON.stringify({ ...draft, updatedAt: Date.now() })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearMeditationDraft(profileId = 'default') {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    window.localStorage.removeItem(draftStorageKey(profileId));
+  } catch {
+    // Ignore
   }
 }
 

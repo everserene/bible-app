@@ -129,8 +129,29 @@ function loadSavedFollowLang() {
   }
 }
 
+const VALID_TABS = new Set(['read', 'search', 'hymns', 'praise', 'library', 'plan', 'today', 'church']);
+const LAST_TAB_STORAGE_KEY = 'bible_nkrv_last_tab_v1';
+
+function loadSavedActiveTab() {
+  try {
+    const raw = window.localStorage.getItem(LAST_TAB_STORAGE_KEY);
+    if (!raw) return 'read';
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      VALID_TABS.has(parsed.tab) &&
+      Date.now() - (Number(parsed.updatedAt) || 0) <= 12 * 3600 * 1000
+    ) {
+      return parsed.tab;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return 'read';
+}
+
 export default function App() {
-  const [activeTab, setActiveTab] = useState('read'); // 'read' | 'search' | 'hymns' | 'praise' | 'library' | 'plan' | 'today' | 'church'
+  const [activeTab, setActiveTab] = useState(() => loadSavedActiveTab()); // 'read' | 'search' | 'hymns' | 'praise' | 'library' | 'plan' | 'today' | 'church'
 
   // Multi-profile state (existing user data migrates cleanly to 'default' profile)
   const [profiles, setProfiles] = useState(() => loadProfiles());
@@ -311,6 +332,152 @@ export default function App() {
     const t = setTimeout(() => setToastMsg(''), 2800);
     return () => clearTimeout(t);
   }, [toastMsg]);
+
+  // Persist current active tab so returning from Android background resumes right where the user left off
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        LAST_TAB_STORAGE_KEY,
+        JSON.stringify({ tab: activeTab, updatedAt: Date.now() })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [activeTab]);
+
+  // Centralized Hardware/Gesture Back Button Controller:
+  // Walks back through open modals -> meditation fullscreen/steps -> tabs -> main Bible screen.
+  // Once at the root screen with nothing left to go back to, does NOT trap history so Android
+  // naturally sends the PWA to background while keeping all meditation/reading progress auto-saved!
+  const childBackRef = useRef({ handler: null, hasBack: false });
+  const [childHasBack, setChildHasBack] = useState(false);
+  const [backGuardTick, setBackGuardTick] = useState(0);
+
+  const handleRegisterChildBack = useCallback((handler, hasBack) => {
+    childBackRef.current = { handler: handler || null, hasBack: Boolean(hasBack) };
+    setChildHasBack(Boolean(hasBack));
+  }, []);
+
+  const hasInAppBackTarget = Boolean(
+    recordingDraft ||
+      studyModal.open ||
+      voiceModalOpen ||
+      bookPickerOpen ||
+      importModalState.open ||
+      profileModalOpen ||
+      settingsOpen ||
+      childHasBack ||
+      activeTab !== 'read'
+  );
+
+  const backStateRef = useRef({
+    recordingDraft: null,
+    studyOpen: false,
+    voiceOpen: false,
+    bookPickerOpen: false,
+    importOpen: false,
+    profileOpen: false,
+    settingsOpen: false,
+    activeTab: 'read',
+  });
+  useEffect(() => {
+    backStateRef.current = {
+      recordingDraft,
+      studyOpen: studyModal.open,
+      voiceOpen: voiceModalOpen,
+      bookPickerOpen,
+      importOpen: importModalState.open,
+      profileOpen: profileModalOpen,
+      settingsOpen,
+      activeTab,
+    };
+  }, [
+    recordingDraft,
+    studyModal.open,
+    voiceModalOpen,
+    bookPickerOpen,
+    importModalState.open,
+    profileModalOpen,
+    settingsOpen,
+    activeTab,
+  ]);
+
+  // Stamp root history entry on mount
+  useEffect(() => {
+    try {
+      if (!window.history.state?.bibleAppNav) {
+        window.history.replaceState(
+          { ...(window.history.state || {}), bibleAppNav: 'root' },
+          ''
+        );
+      }
+    } catch {
+      // Ignore restricted history APIs
+    }
+  }, []);
+
+  // Maintain a single history guard entry whenever there is an in-app screen/step/modal to go back from
+  useEffect(() => {
+    if (!hasInAppBackTarget) return;
+    try {
+      if (window.history.state?.bibleAppNav !== 'guard') {
+        window.history.pushState({ bibleAppNav: 'guard', ts: Date.now() }, '');
+      }
+    } catch {
+      // Ignore restricted history APIs
+    }
+  }, [hasInAppBackTarget, backGuardTick]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const s = backStateRef.current;
+      let handled = false;
+      let landedAtRoot = false;
+
+      if (s.recordingDraft) {
+        setRecordingDraft(null);
+        handled = true;
+      } else if (s.studyOpen) {
+        setStudyModal((prev) => ({ ...prev, open: false }));
+        handled = true;
+      } else if (s.voiceOpen) {
+        setVoiceModalOpen(false);
+        handled = true;
+      } else if (s.bookPickerOpen) {
+        setBookPickerOpen(false);
+        handled = true;
+      } else if (s.importOpen) {
+        setImportModalState((prev) => ({ ...prev, open: false }));
+        handled = true;
+      } else if (s.profileOpen) {
+        setProfileModalOpen(false);
+        handled = true;
+      } else if (s.settingsOpen) {
+        setSettingsOpen(false);
+        handled = true;
+      } else if (childBackRef.current.handler && childBackRef.current.handler()) {
+        handled = true;
+      } else if (s.activeTab !== 'read') {
+        setActiveTab('read');
+        handled = true;
+        landedAtRoot = true;
+      }
+
+      if (handled) {
+        // Trigger re-evaluation so guard is re-pushed ONLY if more in-app back steps remain
+        setBackGuardTick((n) => n + 1);
+        if (landedAtRoot) {
+          showToast('메인 화면입니다. 뒤로가기를 한 번 더 누르면 백그라운드로 전환됩니다(묵상 자동 저장됨).');
+        }
+      } else {
+        // Already at root with no more in-app back targets: stay on root so next Back naturally backgrounds the PWA
+        showToast('더 이상 이전 화면이 없습니다. 한 번 더 뒤로가기를 누르면 백그라운드로 전환됩니다.');
+      }
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [showToast]);
 
   // Apply active profile's reading theme to document root
   useEffect(() => {
@@ -3321,6 +3488,7 @@ export default function App() {
                   onOpenConnectModal={openConnectModal}
                   onNotify={showToast}
                   onMeditationActiveChange={setMeditationActive}
+                  onRegisterBackHandler={handleRegisterChildBack}
                 />
               )}
 

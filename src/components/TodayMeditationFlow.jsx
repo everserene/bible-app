@@ -44,13 +44,17 @@ import {
 } from '../utils/meditationBgmStore';
 import {
   buildOfflineGuidanceAndPrayer,
+  clearMeditationDraft,
   deleteMeditationJournalEntry,
   extractPassageVerses,
   formatPassageRef,
   generateMeditationGuidanceAndPrayer,
   generateMeditationInterpretation,
   getTodayMeditationPassage,
+  loadMeditationDraft,
   loadMeditationJournal,
+  mergeConfessionText,
+  saveMeditationDraft,
   saveMeditationJournalEntry,
 } from '../utils/meditationEngine';
 import {
@@ -113,9 +117,20 @@ export default function TodayMeditationFlow({
   onOpenConnectModal,
   onNotify,
   onMeditationActiveChange,
+  onRegisterBackHandler,
 }) {
-  const [passageOffset, setPassageOffset] = useState(0);
-  const [step, setStep] = useState(0); // 0: intro, 1: read+highlight, 2: God's will, 3: questions+voice, 4: guide, 5: prayer
+  const [todayDateKey] = useState(() => getLocalDateKey());
+  const [initDraft] = useState(() => loadMeditationDraft(activeProfileId, todayDateKey));
+
+  const [passageOffset, setPassageOffset] = useState(() => Number(initDraft?.passageOffset) || 0);
+  const [step, setStep] = useState(() => {
+    const s = Number(initDraft?.step) || 0;
+    return s >= 0 && s <= 5 ? s : 0;
+  }); // 0: intro, 1: read+highlight, 2: God's will, 3: questions+voice, 4: guide, 5: prayer
+  const [lastPausedStep, setLastPausedStep] = useState(() => {
+    const s = Number(initDraft?.lastPausedStep || initDraft?.step) || 0;
+    return s >= 1 && s <= 5 ? s : 0;
+  });
   const [bgmTrack, setBgmTrack] = useState(() => loadSavedMeditationBgmId());
   const [bgmVolume, setBgmVolume] = useState(0.32);
   const [bgmPlaying, setBgmPlaying] = useState(false);
@@ -126,7 +141,6 @@ export default function TodayMeditationFlow({
   const qtScheduleFileRef = useRef(null);
 
   // 1) Custom passage selector (Sarang Church QT / any Bible range)
-  const [todayDateKey] = useState(() => getLocalDateKey());
   const [customPassage, setCustomPassage] = useState(() => loadTodayCustomPassage(getLocalDateKey()));
   const [passagePanelMode, setPassagePanelMode] = useState(''); // '' | 'custom' | 'github'
   const [quickRangeInput, setQuickRangeInput] = useState('');
@@ -146,7 +160,9 @@ export default function TodayMeditationFlow({
   const [hlFullscreen, setHlFullscreen] = useState(false);
   const [hlColor, setHlColor] = useState('amber');
   const [eraserMode, setEraserMode] = useState(false);
-  const [paintedChars, setPaintedChars] = useState({}); // { "verse:charIdx": colorId }
+  const [paintedChars, setPaintedChars] = useState(() =>
+    initDraft?.paintedChars && typeof initDraft.paintedChars === 'object' ? initDraft.paintedChars : {}
+  ); // { "verse:charIdx": colorId }
   const dragActiveRef = useRef(false);
   const lastDragPosRef = useRef(null); // { verse, idx }
   const hlFullscreenScrollRef = useRef(null);
@@ -156,24 +172,26 @@ export default function TodayMeditationFlow({
 
   // Step 2: Interpretation
   const [interpLoading, setInterpLoading] = useState(false);
-  const [interpretation, setInterpretation] = useState(null);
+  const [interpretation, setInterpretation] = useState(() => initDraft?.interpretation || null);
   const interpReqIdRef = useRef(0);
   const interpAbortRef = useRef(null);
 
-  // Step 3: Voice / text confession
-  const [confession, setConfession] = useState('');
+  // Step 3: Voice / text confession (refs prevent losing unfinalized interim text on stop or Android restart!)
+  const [confession, setConfession] = useState(() => String(initDraft?.confession || ''));
   const [interimVoice, setInterimVoice] = useState('');
   const [voiceListening, setVoiceListening] = useState(false);
+  const confessionRef = useRef(String(initDraft?.confession || ''));
+  const interimVoiceRef = useRef('');
   const speechRecRef = useRef(null);
   const offlineSttRef = useRef(null);
   const voiceWantedRef = useRef(false);
 
   // Step 4 & 5: Guidance & Prayer
   const [guideLoading, setGuideLoading] = useState(false);
-  const [guidance, setGuidance] = useState(null);
+  const [guidance, setGuidance] = useState(() => initDraft?.guidance || null);
   const guideReqIdRef = useRef(0);
   const guideAbortRef = useRef(null);
-  const [savedEntryId, setSavedEntryId] = useState('');
+  const [savedEntryId, setSavedEntryId] = useState(() => String(initDraft?.savedEntryId || ''));
   const [copiedPrayer, setCopiedPrayer] = useState(false);
 
   // Journal history
@@ -183,6 +201,33 @@ export default function TodayMeditationFlow({
 
   // Audio engine instance
   const audioRef = useRef(null);
+
+  const updateConfessionState = useCallback((nextVal) => {
+    const val = typeof nextVal === 'function' ? nextVal(confessionRef.current) : nextVal;
+    const str = String(val || '');
+    confessionRef.current = str;
+    setConfession(str);
+    return str;
+  }, []);
+
+  const updateInterimState = useCallback((nextVal) => {
+    const str = String(nextVal || '');
+    interimVoiceRef.current = str;
+    setInterimVoice(str);
+    return str;
+  }, []);
+
+  // Synchronously commit any live interim speech into confession so NOT A SINGLE WORD is lost!
+  const flushInterimToConfession = useCallback(() => {
+    const pending = interimVoiceRef.current.trim();
+    if (!pending) return confessionRef.current;
+    const merged = mergeConfessionText(confessionRef.current, pending);
+    confessionRef.current = merged;
+    interimVoiceRef.current = '';
+    setConfession(merged);
+    setInterimVoice('');
+    return merged;
+  }, []);
 
   // Load persisted Pixabay / local MP3 tracks from IndexedDB
   useEffect(() => {
@@ -253,6 +298,78 @@ export default function TodayMeditationFlow({
   );
   const highlightedText = useMemo(() => highlightedPhrases.join(' / '), [highlightedPhrases]);
 
+  const hasSavedDraftWork = Boolean(
+    step > 0 ||
+      lastPausedStep > 0 ||
+      Object.keys(paintedChars).length > 0 ||
+      confession.trim() ||
+      interpretation ||
+      guidance
+  );
+
+  // Auto-save in-progress meditation continuously so back navigation, tab switches, or backgrounding NEVER lose work!
+  const latestDraftRef = useRef(null);
+  useEffect(() => {
+    const liveConfession = mergeConfessionText(confession, interimVoice);
+    const hasProgress = Boolean(
+      step > 0 ||
+        lastPausedStep > 0 ||
+        Object.keys(paintedChars).length > 0 ||
+        liveConfession ||
+        interpretation ||
+        guidance
+    );
+    const payload = hasProgress
+      ? {
+          dateKey: todayDateKey,
+          passageOffset,
+          step,
+          lastPausedStep: step > 0 ? step : lastPausedStep,
+          paintedChars,
+          interpretation,
+          confession: liveConfession,
+          guidance,
+          savedEntryId,
+        }
+      : null;
+    latestDraftRef.current = payload;
+    saveMeditationDraft(activeProfileId, payload);
+  }, [
+    activeProfileId,
+    todayDateKey,
+    passageOffset,
+    step,
+    lastPausedStep,
+    paintedChars,
+    interpretation,
+    confession,
+    interimVoice,
+    guidance,
+    savedEntryId,
+  ]);
+
+  // Extra flush on pagehide / visibilitychange when Android backgrounds or suspends the PWA
+  useEffect(() => {
+    const flushNow = () => {
+      const merged = flushInterimToConfession();
+      if (latestDraftRef.current) {
+        saveMeditationDraft(activeProfileId, {
+          ...latestDraftRef.current,
+          confession: merged || latestDraftRef.current.confession || '',
+        });
+      }
+    };
+    const onVisChange = () => {
+      if (document.visibilityState === 'hidden') flushNow();
+    };
+    window.addEventListener('pagehide', flushNow);
+    document.addEventListener('visibilitychange', onVisChange);
+    return () => {
+      window.removeEventListener('pagehide', flushNow);
+      document.removeEventListener('visibilitychange', onVisChange);
+    };
+  }, [activeProfileId, flushInterimToConfession]);
+
   // Keep Screen Wake Lock active while user is inside steps 1..5
   useEffect(() => {
     onMeditationActiveChange?.(step > 0);
@@ -261,11 +378,11 @@ export default function TodayMeditationFlow({
     };
   }, [step, onMeditationActiveChange]);
 
-  // Cleanup audio and voice recognition cleanly on unmount
+  // Cleanup audio and voice recognition cleanly (always flushing unfinalized speech first!)
   const stopVoiceConfession = useCallback(() => {
+    const merged = flushInterimToConfession();
     voiceWantedRef.current = false;
     setVoiceListening(false);
-    setInterimVoice('');
     audioRef.current?.setDucked(false);
     if (speechRecRef.current) {
       try {
@@ -286,7 +403,8 @@ export default function TodayMeditationFlow({
       }
       offlineSttRef.current = null;
     }
-  }, []);
+    return merged;
+  }, [flushInterimToConfession]);
 
   // Inside Step 1 Highlighter Mode (both full-screen window and inline):
   // - 1-finger / S-Pen drags highlight continuously without drifting the screen
@@ -546,13 +664,15 @@ export default function TodayMeditationFlow({
       setPaintedChars({});
       setInterpretation(null);
       setGuidance(null);
-      setConfession('');
+      updateConfessionState('');
+      updateInterimState('');
       setSavedEntryId('');
+      setLastPausedStep(0);
       setPassagePanelMode('');
       if (step > 1) setStep(1);
       if (notifyMsg) onNotify?.(notifyMsg);
     },
-    [stopVoiceConfession, todayDateKey, step, onNotify]
+    [stopVoiceConfession, todayDateKey, step, onNotify, updateConfessionState, updateInterimState]
   );
 
   const handleApplyQuickRange = (e) => {
@@ -662,17 +782,7 @@ export default function TodayMeditationFlow({
     audioRef.current?.setVolume(vol);
   }, []);
 
-  // Begin guided meditation (keeps preview track flowing seamlessly if already playing!)
-  const handleStartMeditation = () => {
-    setPaintedChars({});
-    setInterpretation(null);
-    setGuidance(null);
-    setConfession('');
-    setInterimVoice('');
-    setSavedEntryId('');
-    setHlFullscreen(false);
-    setHlModeActive(false);
-    setStep(1);
+  const startBgmForMeditation = () => {
     if (bgmTrack === 'none') {
       audioRef.current?.fadeOutAndStop();
       setBgmPlaying(false);
@@ -686,6 +796,31 @@ export default function TodayMeditationFlow({
     }
     setPreviewTrackId('');
     startTrackWithCallbacks(bgmTrack);
+  };
+
+  // Resume saved in-progress meditation without wiping highlights, confession, or guidance!
+  const handleResumeMeditation = () => {
+    const targetStep = lastPausedStep >= 1 && lastPausedStep <= 5 ? lastPausedStep : 1;
+    setHlFullscreen(false);
+    setHlModeActive(false);
+    setStep(targetStep);
+    startBgmForMeditation();
+  };
+
+  // Begin fresh guided meditation (explicitly starts from Step 1)
+  const handleStartMeditation = () => {
+    stopVoiceConfession();
+    setPaintedChars({});
+    setInterpretation(null);
+    setGuidance(null);
+    updateConfessionState('');
+    updateInterimState('');
+    setSavedEntryId('');
+    setLastPausedStep(1);
+    setHlFullscreen(false);
+    setHlModeActive(false);
+    setStep(1);
+    startBgmForMeditation();
   };
 
   const openHighlighterFullscreen = useCallback(() => {
@@ -709,8 +844,10 @@ export default function TodayMeditationFlow({
     setPaintedChars({});
     setInterpretation(null);
     setGuidance(null);
-    setConfession('');
+    updateConfessionState('');
+    updateInterimState('');
     setSavedEntryId('');
+    setLastPausedStep(0);
     if (step > 1) setStep(1);
   };
 
@@ -872,14 +1009,14 @@ export default function TodayMeditationFlow({
     const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
     voiceWantedRef.current = true;
     setVoiceListening(true);
-    setInterimVoice('');
+    updateInterimState('');
     audioRef.current?.setDucked(true);
 
     const startOfflineWhisperConfession = () => {
       const session = new OfflineFollowSttSession({
         onTranscript: (deltaText) => {
           if (!voiceWantedRef.current || !deltaText) return;
-          setConfession((prev) => (prev ? `${prev.trim()} ${deltaText}` : deltaText));
+          updateConfessionState((prev) => mergeConfessionText(prev, deltaText));
         },
         onStatus: (st) => {
           if (st === 'ready') {
@@ -926,9 +1063,9 @@ export default function TodayMeditationFlow({
           }
           if (finals.trim()) {
             const add = finals.trim();
-            setConfession((prev) => (prev ? `${prev.trim()} ${add}` : add));
+            updateConfessionState((prev) => mergeConfessionText(prev, add));
           }
-          setInterimVoice(interim.trim());
+          updateInterimState(interim.trim());
         };
 
         rec.onerror = (ev) => {
@@ -937,13 +1074,15 @@ export default function TodayMeditationFlow({
             stopVoiceConfession();
             onNotify?.('마이크 권한이 필요합니다. 브라우저 권한을 허용해 주세요.');
           } else if (ev?.error === 'network') {
+            flushInterimToConfession();
             speechRecRef.current = null;
             startOfflineWhisperConfession();
           }
         };
 
         rec.onend = () => {
-          setInterimVoice('');
+          // Crucial on Android/Samsung Internet: commit any unfinalized interim speech BEFORE restarting!
+          flushInterimToConfession();
           if (voiceWantedRef.current && !offlineSttRef.current) {
             setTimeout(() => {
               if (voiceWantedRef.current && !offlineSttRef.current) {
@@ -966,13 +1105,13 @@ export default function TodayMeditationFlow({
 
   // Step 3 -> Step 4: Generate personalized life-application guide + application prayer
   const handleProceedToGuidance = async () => {
-    stopVoiceConfession();
+    const mergedConfession = stopVoiceConfession();
     guideAbortRef.current?.abort();
     const ctrl = new AbortController();
     guideAbortRef.current = ctrl;
     const reqId = ++guideReqIdRef.current;
 
-    const cleanConfession = confession.trim();
+    const cleanConfession = String(mergedConfession || confessionRef.current || '').trim();
     setStep(4);
     setGuideLoading(true);
     try {
@@ -1013,13 +1152,14 @@ export default function TodayMeditationFlow({
       buildOfflineGuidanceAndPrayer({
         passage,
         highlightedText,
-        confession: confession.trim(),
+        confession: confessionRef.current.trim(),
       })
     );
     setGuideLoading(false);
   };
 
   const handleSaveToJournal = () => {
+    const finalConfession = flushInterimToConfession().trim();
     const entryId = savedEntryId || `med_${Date.now()}`;
     const entry = {
       id: entryId,
@@ -1028,7 +1168,7 @@ export default function TodayMeditationFlow({
       passageRef,
       theme: passage.theme,
       highlightedText,
-      confession: confession.trim(),
+      confession: finalConfession,
       empathy: guidance?.empathy || '',
       actionSteps: guidance?.actionSteps || passage.actionSteps,
       anchorSentence: guidance?.anchorSentence || passage.anchorSentence,
@@ -1052,14 +1192,72 @@ export default function TodayMeditationFlow({
     }
   };
 
+  // Return to prep screen WITHOUT erasing progress (user can resume right where they left off!)
+  const handleReturnToPrepScreen = useCallback(() => {
+    stopVoiceConfession();
+    setHlFullscreen(false);
+    setHlModeActive(false);
+    setLastPausedStep((prev) => (step > 0 ? step : prev));
+    setStep(0);
+  }, [step, stopVoiceConfession]);
+
+  // Explicit finish button ("아멘 · 묵상 마치기"): completes meditation and clears temporary draft
   const handleFinishMeditation = () => {
     stopVoiceConfession();
     audioRef.current?.fadeOutAndStop();
     setBgmPlaying(false);
+    setHlFullscreen(false);
+    setHlModeActive(false);
+    setPaintedChars({});
+    setInterpretation(null);
+    setGuidance(null);
+    updateConfessionState('');
+    updateInterimState('');
+    setSavedEntryId('');
+    setLastPausedStep(0);
     setStep(0);
+    clearMeditationDraft(activeProfileId);
     onNotify?.('오늘의 묵상을 마쳤습니다. 주님의 평안이 하루 종일 함께하시길 축복합니다.');
   };
 
+  // Register hardware/gesture Back handler so Back steps gracefully through highlighter -> steps -> prep without losing work
+  useEffect(() => {
+    if (!onRegisterBackHandler) return undefined;
+    const handler = () => {
+      if (hlFullscreen) {
+        closeHighlighterFullscreen();
+        return true;
+      }
+      if (passagePanelMode) {
+        setPassagePanelMode('');
+        return true;
+      }
+      if (step > 1) {
+        stopVoiceConfession();
+        setStep(step - 1);
+        return true;
+      }
+      if (step === 1) {
+        handleReturnToPrepScreen();
+        return true;
+      }
+      return false;
+    };
+    const hasBack = Boolean(hlFullscreen || passagePanelMode || step > 0);
+    onRegisterBackHandler(handler, hasBack);
+    return () => onRegisterBackHandler(null, false);
+  }, [
+    onRegisterBackHandler,
+    hlFullscreen,
+    passagePanelMode,
+    step,
+    closeHighlighterFullscreen,
+    stopVoiceConfession,
+    handleReturnToPrepScreen,
+  ]);
+
+  const effectiveConfession = mergeConfessionText(confession, interimVoice);
+  const appliedConfessionText = String(guidance?.appliedConfession || confession || '').trim();
   const activeColorBg = (HL_COLORS.find((c) => c.id === hlColor) || HL_COLORS[0]).bg;
 
   return (
@@ -1600,15 +1798,37 @@ export default function TodayMeditationFlow({
               </div>
 
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 18 }}>
-                <button
-                  id="start-meditation-btn"
-                  type="button"
-                  className="btn-primary meditation-start-cta"
-                  onClick={handleStartMeditation}
-                >
-                  <Play size={17} />
-                  오늘의 묵상 시작하기
-                </button>
+                {hasSavedDraftWork ? (
+                  <>
+                    <button
+                      id="resume-meditation-btn"
+                      type="button"
+                      className="btn-primary meditation-start-cta"
+                      onClick={handleResumeMeditation}
+                    >
+                      <Play size={17} />
+                      진행 중인 묵상 이어서 하기 (STEP {lastPausedStep || 1})
+                    </button>
+                    <button
+                      id="start-meditation-btn"
+                      type="button"
+                      className="btn-secondary"
+                      onClick={handleStartMeditation}
+                    >
+                      <RotateCcw size={14} /> 처음부터 새로 시작
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    id="start-meditation-btn"
+                    type="button"
+                    className="btn-primary meditation-start-cta"
+                    onClick={handleStartMeditation}
+                  >
+                    <Play size={17} />
+                    오늘의 묵상 시작하기
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn-secondary"
@@ -1772,7 +1992,7 @@ export default function TodayMeditationFlow({
           )}
 
           <div className="meditation-nav-footer">
-            <button type="button" className="btn-secondary" onClick={handleFinishMeditation}>
+            <button type="button" className="btn-secondary" onClick={handleReturnToPrepScreen}>
               <ArrowLeft size={15} /> 준비 화면
             </button>
             <button
@@ -2056,7 +2276,7 @@ export default function TodayMeditationFlow({
               className="med-confession-textarea"
               rows={4}
               value={confession}
-              onChange={(e) => setConfession(e.target.value)}
+              onChange={(e) => updateConfessionState(e.target.value)}
               placeholder="예: 요즘 직장 일과 가족 문제로 마음이 조급하고 불안합니다. 오늘 말씀처럼 주님께 맡기고 평안을 찾고 싶어요... (비워두고 바로 넘어가셔도 됩니다)"
             />
           </div>
@@ -2078,7 +2298,7 @@ export default function TodayMeditationFlow({
               className="btn-primary"
               onClick={handleProceedToGuidance}
             >
-              {confession.trim() ? '고백 바탕 적용 가이드 받기' : '말씀 적용 가이드 보기'}
+              {effectiveConfession ? '고백 바탕 적용 가이드 받기' : '말씀 적용 가이드 보기'}
               <ArrowRight size={16} />
             </button>
           </div>
@@ -2100,7 +2320,7 @@ export default function TodayMeditationFlow({
             <div className="med-loading-box">
               <Loader2 size={24} className="spin" style={{ color: 'var(--accent)' }} />
               <span>
-                {confession.trim()
+                {effectiveConfession
                   ? '나누어 주신 고백과 말씀을 바탕으로 삶의 적용 가이드를 준비하고 있습니다...'
                   : '오늘의 묵상 말씀을 바탕으로 삶의 적용 가이드를 준비하고 있습니다...'}
               </span>
@@ -2116,6 +2336,16 @@ export default function TodayMeditationFlow({
             </div>
           ) : (
             <div className="med-content-stack">
+              {appliedConfessionText && (
+                <div className="med-captured-box">
+                  <div className="med-captured-label">나눈 음성·글 고백이 반영되었습니다</div>
+                  <div className="med-captured-text">
+                    “{appliedConfessionText.slice(0, 120)}
+                    {appliedConfessionText.length > 120 ? '…' : ''}”
+                  </div>
+                </div>
+              )}
+
               <div className="med-insight-card highlight">
                 <div className="med-insight-title">
                   <Heart size={15} style={{ color: 'var(--accent)' }} />
@@ -2173,6 +2403,16 @@ export default function TodayMeditationFlow({
             </div>
             <span className="med-ref-chip">{passageRef}</span>
           </div>
+
+          {appliedConfessionText && (
+            <div className="med-captured-box" style={{ marginBottom: 14 }}>
+              <div className="med-captured-label">나눈 고백이 기도문에 반영되었습니다</div>
+              <div className="med-captured-text">
+                “{appliedConfessionText.slice(0, 120)}
+                {appliedConfessionText.length > 120 ? '…' : ''}”
+              </div>
+            </div>
+          )}
 
           <div className="med-prayer-paper font-serif">
             {(guidance?.prayer || passage.prayer).split('\n').map((line, i) =>
