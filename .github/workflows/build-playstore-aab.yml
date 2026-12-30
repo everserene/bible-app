@@ -1,0 +1,69 @@
+name: Build Google Play Store AAB (Meditation Public)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-aab:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout meditation-public branch
+        uses: actions/checkout@v4
+        with:
+          ref: meditation-public
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install web dependencies & sync Android assets
+        run: |
+          npm install
+          npm run android:sync
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.8'
+
+      - name: Decode release keystore from GitHub Secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/release.keystore
+            echo "KEYSTORE_FILE=$PWD/android/release.keystore" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build signed Play Store Android App Bundle (.aab)
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          gradle -p android bundleRelease
+          ls -lh android/app/build/outputs/bundle/release/*.aab
+          jarsigner -verify android/app/build/outputs/bundle/release/app-release.aab
+
+      - name: Upload signed Play Store AAB artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: meditation-playstore-aab
+          path: android/app/build/outputs/bundle/release/app-release.aab
+
+      - name: Upload Play Store graphics & screenshots bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: meditation-playstore-assets
+          path: |
+            playstore-assets/app-icon-512x512.png
+            playstore-assets/feature-graphic-1024x500.png
+            playstore-assets/screenshots/*.png
+            PLAYSTORE_RELEASE_GUIDE.md
