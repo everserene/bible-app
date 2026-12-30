@@ -227,7 +227,7 @@ function swPrecacheManifestPlugin() {
           const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
           const full = path.join(dir, entry.name);
           if (entry.isDirectory()) {
-            if (rel === 'versions') continue;
+            if (rel === 'versions' || rel === 'meditation') continue;
             walk(full, rel);
           } else if (entry.isFile()) {
             if (

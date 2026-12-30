@@ -275,6 +275,46 @@ function main() {
 
   fs.writeFileSync(path.join(DIST_DIR, 'versions.json'), JSON.stringify(manifest, null, 2), 'utf8');
   console.log(`[build-versions] Wrote dist/versions.json (${manifest.versions.length} versions)`);
+
+  // Also publish the copyright-free `meditation-public` branch at ./meditation/ for easy group sharing
+  const meditationRefCandidates = ['refs/remotes/origin/meditation-public', 'refs/heads/meditation-public'];
+  let meditationRef = '';
+  for (const ref of meditationRefCandidates) {
+    try {
+      execFileSync('git', ['cat-file', '-e', `${ref}^{commit}`], {
+        cwd: ROOT_DIR,
+        stdio: 'ignore',
+      });
+      meditationRef = ref;
+      break;
+    } catch {
+      // Try next ref
+    }
+  }
+
+  if (meditationRef) {
+    const tmpMedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bible-app-meditation-public-'));
+    try {
+      const tarBuf = execFileSync('git', ['archive', '--format=tar', meditationRef], {
+        cwd: ROOT_DIR,
+        maxBuffer: 50 * 1024 * 1024,
+      });
+      execFileSync('tar', ['-xf', '-', '-C', tmpMedDir], { input: tarBuf });
+      fs.symlinkSync(nodeModulesDir, path.join(tmpMedDir, 'node_modules'), 'dir');
+      execFileSync(viteBin, ['build'], {
+        cwd: tmpMedDir,
+        stdio: 'pipe',
+      });
+      const targetMedDir = path.join(DIST_DIR, 'meditation');
+      fs.rmSync(targetMedDir, { recursive: true, force: true });
+      fs.cpSync(path.join(tmpMedDir, 'dist'), targetMedDir, { recursive: true });
+      console.log(`[build-versions] Built meditation-public (${meditationRef}) -> dist/meditation/`);
+    } catch (err) {
+      console.warn(`[build-versions] Skipped meditation-public: ${err.message}`);
+    } finally {
+      fs.rmSync(tmpMedDir, { recursive: true, force: true });
+    }
+  }
 }
 
 main();
