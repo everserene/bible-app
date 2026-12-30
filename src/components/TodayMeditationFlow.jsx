@@ -6,7 +6,6 @@ import {
   Check,
   Copy,
   Eraser,
-  ExternalLink,
   FileUp,
   Globe,
   Hand,
@@ -36,7 +35,6 @@ import {
   loadSavedMeditationBgmId,
   MEDITATION_BGM_TRACKS,
   MeditationAudioEngine,
-  PIXABAY_MEDITATION_LINKS,
   saveMeditationBgmId,
 } from '../utils/meditationAudio';
 import {
@@ -510,6 +508,13 @@ export default function TodayMeditationFlow({
     voiceWantedRef.current = false;
     setVoiceListening(false);
     audioRef.current?.setDucked(false);
+    if (window.AndroidNativeBridge?.stopVoiceRecognition) {
+      try {
+        window.AndroidNativeBridge.stopVoiceRecognition();
+      } catch {
+        // Ignore
+      }
+    }
     if (speechRecRef.current) {
       try {
         speechRecRef.current.onend = null;
@@ -907,13 +912,18 @@ export default function TodayMeditationFlow({
       ? `[${groupName}] 함께 묵상해요 · ${passageRef}`
       : `오늘의 말씀 함께 묵상해요 · ${passageRef}`;
     const text = `${title}\n아래 링크를 열면 같은 본문(${passageRef})으로 바로 함께 묵상할 수 있습니다.`;
+    const fullShare = `${text}\n${groupShareUrl}`;
     try {
+      if (window.AndroidNativeBridge?.shareText) {
+        window.AndroidNativeBridge.shareText(title, fullShare);
+        return;
+      }
       if (navigator.share) {
         await navigator.share({ title, text, url: groupShareUrl });
         onNotify?.('함께 묵상 초대 링크를 공유했습니다.');
         return;
       }
-      await navigator.clipboard.writeText(`${text}\n${groupShareUrl}`);
+      await navigator.clipboard.writeText(fullShare);
       onNotify?.('함께 묵상 초대 링크를 복사했습니다! 카톡이나 문자로 붙여넣어 보세요.');
     } catch (err) {
       if (err?.name !== 'AbortError') {
@@ -929,6 +939,9 @@ export default function TodayMeditationFlow({
 
   const handleShareGroupReflection = async () => {
     const finalConfession = flushInterimToConfession().trim();
+    const shareTitle = groupName
+      ? `[${groupName}] 묵상 나눔 · ${passageRef}`
+      : `오늘의 묵상 나눔 · ${passageRef}`;
     const message = buildMeditationShareMessage({
       passageRef,
       groupName,
@@ -940,11 +953,12 @@ export default function TodayMeditationFlow({
       shareUrl: groupShareUrl,
     });
     try {
+      if (window.AndroidNativeBridge?.shareText) {
+        window.AndroidNativeBridge.shareText(shareTitle, message);
+        return;
+      }
       if (navigator.share) {
-        await navigator.share({
-          title: groupName ? `[${groupName}] 묵상 나눔 · ${passageRef}` : `오늘의 묵상 나눔 · ${passageRef}`,
-          text: message,
-        });
+        await navigator.share({ title: shareTitle, text: message });
         onNotify?.('묵상 나눔을 공유했습니다.');
         return;
       }
@@ -1101,10 +1115,67 @@ export default function TodayMeditationFlow({
     }
   };
 
-  // Step 3: Voice confession (standard browser SpeechRecognition with zero-loss interim flush)
+  // Register global callbacks for native Android SpeechRecognizer when running inside the Play Store app
+  useEffect(() => {
+    window.__onAndroidVoicePartial = (text) => {
+      if (!voiceWantedRef.current) return;
+      updateInterimState(String(text || '').trim());
+    };
+    window.__onAndroidVoiceFinal = (text) => {
+      if (!voiceWantedRef.current) return;
+      const clean = String(text || '').trim();
+      updateInterimState('');
+      if (clean) {
+        updateConfessionState((prev) => mergeConfessionText(prev, clean));
+      }
+    };
+    window.__onAndroidVoiceEnd = () => {
+      flushInterimToConfession();
+      if (voiceWantedRef.current && window.AndroidNativeBridge?.startVoiceRecognition) {
+        setTimeout(() => {
+          if (voiceWantedRef.current) {
+            try {
+              window.AndroidNativeBridge.startVoiceRecognition();
+            } catch {
+              stopVoiceConfession();
+            }
+          }
+        }, 160);
+      } else {
+        setVoiceListening(false);
+        audioRef.current?.setDucked(false);
+      }
+    };
+    window.__onAndroidVoiceError = (msg) => {
+      stopVoiceConfession();
+      if (msg) onNotify?.(String(msg));
+    };
+    return () => {
+      delete window.__onAndroidVoicePartial;
+      delete window.__onAndroidVoiceFinal;
+      delete window.__onAndroidVoiceEnd;
+      delete window.__onAndroidVoiceError;
+    };
+  }, [flushInterimToConfession, onNotify, stopVoiceConfession, updateConfessionState, updateInterimState]);
+
+  // Step 3: Voice confession (Native Android SpeechRecognizer in Play Store app, or Web SpeechRecognition on web)
   const handleStartVoiceConfession = () => {
     if (voiceListening) {
       stopVoiceConfession();
+      return;
+    }
+
+    if (window.AndroidNativeBridge?.startVoiceRecognition) {
+      voiceWantedRef.current = true;
+      setVoiceListening(true);
+      updateInterimState('');
+      audioRef.current?.setDucked(true);
+      try {
+        window.AndroidNativeBridge.startVoiceRecognition();
+      } catch {
+        stopVoiceConfession();
+        onNotify?.('음성 인식을 시작하지 못했습니다. 아래 입력창에 글로 나눠 주세요.');
+      }
       return;
     }
 
@@ -1669,22 +1740,6 @@ export default function TodayMeditationFlow({
                   />
                 </div>
 
-                <div className="med-pixabay-bar">
-                  <span className="med-pixabay-label">무료 음원(Pixabay):</span>
-                  {PIXABAY_MEDITATION_LINKS.map((px) => (
-                    <a
-                      key={px.id}
-                      href={px.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="med-pixabay-link"
-                    >
-                      {px.label}
-                      <ExternalLink size={10} />
-                    </a>
-                  ))}
-                </div>
-
                 {savedUserTracks.length > 0 && (
                   <div className="med-saved-bgm-list">
                     {savedUserTracks.map((ut) => {
@@ -1782,7 +1837,7 @@ export default function TodayMeditationFlow({
                   })}
                 </div>
                 <div className="med-bgm-credit">
-                  내장 찬송 기악곡: 퍼블릭 도메인 원곡 · CC0 샘플 자체 연주 · 피아노 스트리밍: Kevin MacLeod (incompetech.com, CC BY 4.0)
+                  100% 오프라인 내장 음원: 퍼블릭 도메인 전통 찬송 원곡 · CC0/MIT 샘플 자체 기악 렌더링 및 내장 Web Audio 빗소리·패드
                 </div>
               </div>
 

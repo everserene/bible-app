@@ -1,30 +1,17 @@
-/* Meditation Background Music Engine:
-   - Plays verified royalty-free (CC BY 4.0, Kevin MacLeod / incompetech.com) studio piano,
-     classical, and serene ambient MP3 recordings via HTML5 Audio with smooth fade-in/fade-out
-     and automatic voice ducking.
-   - Supports user's own local MP3/M4A/WAV audio files on device.
-   - Includes built-in 100% offline procedural ambient tracks (Dawn Rain & Worship Pad) and
-     automatically falls back to offline ambience if the network is unavailable. */
+/* Meditation Background Music Engine (Play Store Public-Domain Edition):
+   - Plays 100% self-contained offline public-domain traditional hymn instrumental MP3s
+     (rendered from CC0/MIT samples) via HTML5 Audio with smooth fade-in/fade-out and voice ducking.
+   - Supports user's own local MP3/M4A/WAV audio files stored on device.
+   - Includes built-in 100% offline procedural Web Audio ambient tracks (Dawn Rain & Worship Pad). */
 
-const INCOMPETECH_BASE = 'https://incompetech.com/music/royalty-free/mp3-royaltyfree/';
 const LAST_BGM_PREF_KEY = 'medpub_bgm_track_v1';
 
 export const MEDITATION_BGM_TRACKS = [
   {
-    id: 'amazing-grace-orchestra',
-    type: 'mp3',
-    name: '놀라운 은혜 · 시네마틱 오케스트라 (오프라인 내장)',
-    artist: 'Public Domain 찬송 · VSCO-2-CE CC0 샘플 자체 연주',
-    duration: '4:20',
-    desc: '저작권 없는 전통 찬송가 Amazing Grace 웅장한 오케스트라 기악 연주',
-    icon: '🎻',
-    url: './audio/hymns/pd-amazing-grace__orchestra.mp3',
-  },
-  {
     id: 'nearer-my-god-piano-strings',
     type: 'mp3',
-    name: '내 주를 가까이하게 함은 · 피아노 & 스트링 (오프라인 내장)',
-    artist: 'Public Domain 찬송 (Lowell Mason, 1856) · 자체 기악 연주',
+    name: '내 주를 가까이하게 함은 · 피아노 & 스트링',
+    artist: 'Public Domain 찬송 (Lowell Mason, 1856) · 오프라인 내장',
     duration: '1:58',
     desc: '조용하고 따뜻한 묵상용 피아노·현악 편곡 (100% 오프라인)',
     icon: '🎹',
@@ -33,8 +20,8 @@ export const MEDITATION_BGM_TRACKS = [
   {
     id: 'what-a-friend-piano-strings',
     type: 'mp3',
-    name: '죄짐 맡은 우리 구주 · 피아노 & 스트링 (오프라인 내장)',
-    artist: 'Public Domain 찬송 (Charles Converse, 1868) · 자체 기악 연주',
+    name: '죄짐 맡은 우리 구주 · 피아노 & 스트링',
+    artist: 'Public Domain 찬송 (Charles Converse, 1868) · 오프라인 내장',
     duration: '1:54',
     desc: '위로와 평안이 흐르는 피아노·현악 기악 반주 (100% 오프라인)',
     icon: '🕊️',
@@ -43,109 +30,59 @@ export const MEDITATION_BGM_TRACKS = [
   {
     id: 'holy-holy-holy-piano-strings',
     type: 'mp3',
-    name: '거룩 거룩 거룩 · 피아노 & 스트링 (오프라인 내장)',
-    artist: 'Public Domain 찬송 (John B. Dykes, 1861) · 자체 기악 연주',
+    name: '거룩 거룩 거룩 · 피아노 & 스트링',
+    artist: 'Public Domain 찬송 (John B. Dykes, 1861) · 오프라인 내장',
     duration: '1:50',
     desc: '경건하고 깊은 예배 묵상 기악 반주 (100% 오프라인)',
     icon: '✨',
     url: './audio/hymns/pd-holy-holy-holy__piano_strings.mp3',
   },
   {
-    id: 'impromptu-1',
+    id: 'rock-of-ages-piano-strings',
     type: 'mp3',
-    name: '고요한 피아노 즉흥곡 1',
-    artist: 'Kevin MacLeod (CC BY 4.0)',
-    duration: '3:33',
-    desc: '따뜻하고 잔잔한 묵상 솔로 피아노',
-    icon: '🎼',
-    url: `${INCOMPETECH_BASE}Meditation%20Impromptu%2001.mp3`,
+    name: '만세반석 열리니 · 피아노 & 스트링',
+    artist: 'Public Domain 찬송 (Thomas Hastings, 1830) · 오프라인 내장',
+    duration: '1:48',
+    desc: '차분하고 든든한 신뢰의 묵상 반주 (100% 오프라인)',
+    icon: '⛰️',
+    url: './audio/hymns/pd-rock-of-ages__piano_strings.mp3',
   },
   {
-    id: 'gymnopedie-1',
+    id: 'amazing-grace-piano',
     type: 'mp3',
-    name: '짐노페디 1번 (에릭 사티)',
-    artist: 'Erik Satie · Kevin MacLeod',
-    duration: '3:07',
-    desc: '새벽 기도와 묵상에 어울리는 클래식 피아노',
+    name: '놀라운 은혜 · 고요한 솔로 피아노',
+    artist: 'Public Domain 찬송 (New Britain, 1835) · 오프라인 내장',
+    duration: '1:44',
+    desc: '부드럽고 잔잔한 묵상 피아노 연주 (100% 오프라인)',
     icon: '🌙',
-    url: `${INCOMPETECH_BASE}Gymnopedie%20No%201.mp3`,
+    url: './audio/hymns/pd-amazing-grace__piano.mp3',
   },
   {
-    id: 'at-rest',
+    id: 'amazing-grace-orchestra',
     type: 'mp3',
-    name: '주님 안의 쉼 (At Rest)',
-    artist: 'Kevin MacLeod',
-    duration: '3:27',
-    desc: '온유하고 깊은 평안이 흐르는 느린 선율',
-    icon: '🕊️',
-    url: `${INCOMPETECH_BASE}At%20Rest.mp3`,
-  },
-  {
-    id: 'calmant',
-    type: 'mp3',
-    name: '잔잔한 평온 (Calmant)',
-    artist: 'Kevin MacLeod',
-    duration: '3:24',
-    desc: '여백과 고요함이 어우러진 피아노 앰비언트',
-    icon: '✨',
-    url: `${INCOMPETECH_BASE}Calmant.mp3`,
-  },
-  {
-    id: 'higher',
-    type: 'mp3',
-    name: '은혜의 순간 (Higher)',
-    artist: 'Kevin MacLeod',
-    duration: '2:55',
-    desc: '감사와 위로가 번지는 따뜻한 서정 피아노',
-    icon: '🌅',
-    url: `${INCOMPETECH_BASE}Touching%20Moments%20Two%20-%20Higher.mp3`,
-  },
-  {
-    id: 'canon-d',
-    type: 'mp3',
-    name: '파헬벨 캐논 변주곡',
-    artist: 'Pachelbel · Kevin MacLeod',
-    duration: '5:56',
-    desc: '온화하고 영원한 울림의 클래식 명곡',
+    name: '놀라운 은혜 · 시네마틱 오케스트라',
+    artist: 'Public Domain 찬송 · VSCO-2-CE CC0 샘플 자체 연주',
+    duration: '4:20',
+    desc: '저작권 없는 전통 찬송가 웅장한 오케스트라 기악 연주 (오프라인)',
     icon: '🎻',
-    url: `${INCOMPETECH_BASE}Canon%20in%20D%20Major.mp3`,
-  },
-  {
-    id: 'impromptu-2',
-    type: 'mp3',
-    name: '고요한 피아노 즉흥곡 2',
-    artist: 'Kevin MacLeod',
-    duration: '4:09',
-    desc: '마음이 차분히 가라앉는 깊은 묵상 피아노',
-    icon: '🎼',
-    url: `${INCOMPETECH_BASE}Meditation%20Impromptu%2002.mp3`,
-  },
-  {
-    id: 'morning',
-    type: 'mp3',
-    name: '이른 새벽의 빛 (Morning)',
-    artist: 'Kevin MacLeod',
-    duration: '1:32',
-    desc: '맑고 가볍게 하루를 여는 새벽 묵상곡',
-    icon: '🌿',
-    url: `${INCOMPETECH_BASE}Morning.mp3`,
+    url: './audio/hymns/pd-amazing-grace__orchestra.mp3',
   },
   {
     id: 'rain',
     type: 'synth',
     name: '새벽 빗소리',
-    artist: '오프라인 내장',
+    artist: '오프라인 내장 Web Audio',
     duration: '무한',
-    desc: '네트워크 없이도 재생되는 부드러운 빗소리',
+    desc: '네트워크 없이 재생되는 부드러운 빗소리',
     icon: '🌧️',
   },
   {
     id: 'pad',
     type: 'synth',
     name: '고요한 예배 패드',
-    artist: '오프라인 내장',
+    artist: '오프라인 내장 Web Audio',
     duration: '무한',
-    desc: '네트워크 없이도 재생되는 따뜻한 워십 화음',
+    desc: '네트워크 없이 재생되는 따뜻한 워십 화음',
     icon: '🎶',
   },
   {
@@ -159,23 +96,7 @@ export const MEDITATION_BGM_TRACKS = [
   },
 ];
 
-export const PIXABAY_MEDITATION_LINKS = [
-  {
-    id: 'px-piano',
-    label: '🎹 Pixabay 피아노 묵상',
-    url: 'https://pixabay.com/music/search/meditation%20piano/',
-  },
-  {
-    id: 'px-worship',
-    label: '🙏 Pixabay 찬양·워십',
-    url: 'https://pixabay.com/music/search/christian%20piano/',
-  },
-  {
-    id: 'px-calm',
-    label: '🌿 Pixabay 평안·자연',
-    url: 'https://pixabay.com/music/search/peaceful%20ambient/',
-  },
-];
+export const PIXABAY_MEDITATION_LINKS = [];
 
 export function loadSavedMeditationBgmId() {
   try {

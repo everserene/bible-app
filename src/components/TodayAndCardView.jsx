@@ -256,10 +256,21 @@ export default function TodayAndCardView({
   const handleDownloadPng = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const link = document.createElement('a');
     const safeName = (cardRef || 'verse-card').replace(/[^가-힣a-zA-Z0-9_-]/g, '_').slice(0, 40);
-    link.download = `말씀카드_${safeName}.png`;
-    link.href = canvas.toDataURL('image/png');
+    const filename = `말씀카드_${safeName}.png`;
+    const dataUrl = canvas.toDataURL('image/png');
+    if (window.AndroidNativeBridge?.savePngDataUrl) {
+      const ok = window.AndroidNativeBridge.savePngDataUrl(dataUrl, filename);
+      onNotify?.(
+        ok
+          ? '고화질 말씀 카드를 기기 갤러리(Pictures/함께묵상)에 저장했습니다.'
+          : '갤러리 저장에 실패했습니다. 기기 저장 공간을 확인해 주세요.'
+      );
+      return;
+    }
+    const link = document.createElement('a');
+    link.download = filename;
+    link.href = dataUrl;
     link.click();
     onNotify?.('고화질 말씀 카드 이미지(PNG)를 저장했습니다.');
   };

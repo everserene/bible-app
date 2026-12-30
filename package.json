@@ -7,7 +7,10 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "oxlint",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "android:sync": "npm run build && node scripts/sync-android-assets.mjs",
+    "android:aab": "npm run android:sync && gradle -p android bundleRelease",
+    "android:apk": "npm run android:sync && gradle -p android assembleDebug"
   },
   "dependencies": {
     "lucide-react": "^1.96.0",

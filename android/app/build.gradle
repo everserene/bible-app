@@ -1,0 +1,72 @@
+plugins {
+    id 'com.android.application'
+}
+
+def keystorePropsFile = rootProject.file('keystore.properties')
+def keystoreProps = new Properties()
+if (keystorePropsFile.exists()) {
+    keystorePropsFile.withInputStream { keystoreProps.load(it) }
+}
+
+def ksPath = System.getenv('KEYSTORE_FILE') ?: keystoreProps.getProperty('storeFile', '')
+def ksPass = System.getenv('KEYSTORE_PASSWORD') ?: keystoreProps.getProperty('storePassword', '')
+def ksAlias = System.getenv('KEY_ALIAS') ?: keystoreProps.getProperty('keyAlias', '')
+def ksKeyPass = System.getenv('KEY_PASSWORD') ?: keystoreProps.getProperty('keyPassword', '')
+def hasReleaseKeystore = ksPath && file(ksPath).exists() && ksPass && ksAlias && ksKeyPass
+
+android {
+    namespace 'com.everserene.meditation'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.everserene.meditation'
+        minSdk 24
+        targetSdk 35
+        versionCode 1
+        versionName '1.0.0'
+    }
+
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            release {
+                storeFile file(ksPath)
+                storePassword ksPass
+                keyAlias ksAlias
+                keyPassword ksKeyPass
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (hasReleaseKeystore) {
+                signingConfig signingConfigs.release
+            }
+        }
+        debug {
+            applicationIdSuffix '.debug'
+            versionNameSuffix '-debug'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    packaging {
+        resources {
+            excludes += ['/META-INF/{AL2.0,LGPL2.1}']
+        }
+    }
+}
+
+dependencies {
+    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    implementation 'androidx.activity:activity:1.9.3'
+    implementation 'androidx.webkit:webkit:1.12.1'
+}

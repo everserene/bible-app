@@ -155,13 +155,21 @@ export async function fetchPublicDomainChapter(translationId, bookId, chapter, s
 /**
  * Builds a shareable URL so friends, family, or small groups open the EXACT same meditation passage together.
  */
+export const PUBLIC_SHARE_BASE_URL = 'https://everserene.github.io/bible-app/meditation/';
+
 export function buildGroupMeditationShareUrl({ passage, groupName = '', baseUrl = '' }) {
-  if (!passage) return baseUrl || '';
+  if (!passage) return baseUrl || PUBLIC_SHARE_BASE_URL;
+  const runtimeOrigin =
+    typeof window !== 'undefined' ? window.location.origin : '';
+  const isPublicWeb =
+    runtimeOrigin.startsWith('https://') &&
+    !runtimeOrigin.includes('appassets.androidplatform.net') &&
+    !runtimeOrigin.includes('localhost');
   const originUrl =
     baseUrl ||
-    (typeof window !== 'undefined'
+    (isPublicWeb
       ? `${window.location.origin}${window.location.pathname}`
-      : 'https://everserene.github.io/bible-app/meditation/');
+      : PUBLIC_SHARE_BASE_URL);
   const params = new URLSearchParams();
   if (passage.id && !String(passage.id).startsWith('custom-')) {
     params.set('pid', String(passage.id));
